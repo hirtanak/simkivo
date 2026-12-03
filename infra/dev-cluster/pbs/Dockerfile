@@ -1,6 +1,6 @@
 # Single-node OpenPBS (server + sched + comm + mom) reachable over SSH, for development.
 # Built from source: OpenPBS has no apt package. Ubuntu 22.04 is the newest release it builds on cleanly.
-FROM ubuntu:22.04 AS build
+FROM ubuntu:25.10 AS build
 ARG OPENPBS_VERSION=23.06.06
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -15,7 +15,7 @@ RUN curl -fsSL https://github.com/openpbs/openpbs/archive/refs/tags/v${OPENPBS_V
     && ./autogen.sh && ./configure --prefix=/opt/pbs \
     && make -j"$(nproc)" && make install DESTDIR=/stage
 
-FROM ubuntu:22.04
+FROM ubuntu:25.10
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         expat libedit2 postgresql postgresql-contrib python3 libpython3.10 sudo tcl tk libical3 \

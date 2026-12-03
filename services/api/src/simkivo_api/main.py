@@ -66,6 +66,7 @@ class StudyCreate(BaseModel):
     objectives: list[str] | None = None
     baseline_run_id: str | None = None
     description: str = Field("", max_length=4000)
+    budget: dict | None = Field(None, description="{max_cost_usd, max_runs}; omit for the defaults")
 
 
 class StudyPatch(BaseModel):
@@ -74,6 +75,7 @@ class StudyPatch(BaseModel):
     baseline_run_id: str | None = None
     description: str | None = Field(None, max_length=4000)
     status: str | None = None
+    budget: dict | None = None  # null resets to the defaults
 
 
 class TrialCreate(BaseModel):
@@ -258,10 +260,14 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         return _public(await request.app.state.runner.cancel(run.id))
 
     @app.post("/api/runs/{run_id}/restart", status_code=201)
-    async def restart_run(body: RunRestart, request: Request, run: RunDep) -> dict:
+    async def restart_run(body: RunRestart, request: Request, run: RunDep, user: UserDep) -> dict:
         """retry = a fresh case and job; resume = the same job directory, from its last
         checkpoint (products whose script can continue)."""
         try:
+            if run.study_id:  # the new run counts against the study's budget
+                svc = _studies(request)
+                svc.check_budget(user, svc.get(user, run.study_id), run.cluster, run.ntasks, 1,
+                                 body.walltime or run.walltime)
             return _public(request.app.state.runner.restart(run.id, body.mode, body.walltime))
         except ValueError as e:
             raise HTTPException(422, str(e)) from e
@@ -325,7 +331,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     def create_study(body: StudyCreate, request: Request, user: UserDep) -> dict:
         svc = _studies(request)
         st = _study_call(svc.create, user, body.name, body.product, body.objectives,
-                         body.baseline_run_id, body.description)
+                         body.baseline_run_id, body.description, body.budget)
         return svc.summary(user, st, detail=True)
 
     @app.get("/api/studies/{study_id}")
@@ -346,10 +352,17 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
 
     @app.post("/api/studies/{study_id}/trials/preview")
     def preview_trial(study_id: str, body: TrialCreate, request: Request, user: UserDep) -> dict:
-        """The designs a trial would submit, without submitting anything."""
-        return _study_call(_studies(request).plan, user, study_id, body.kind,
+        """The designs a trial would submit and their estimated cost against the study's budget,
+        without submitting anything."""
+        svc = _studies(request)
+        plan = _study_call(svc.plan, user, study_id, body.kind,
                            {**body.spec, "include_baseline": body.include_baseline},
                            body.parent_trial_id)
+        if body.cluster in request.app.state.config.clusters:
+            plan["estimate"] = svc.check_budget(
+                user, svc.get(user, study_id), body.cluster, body.ntasks,
+                len(plan["designs"]) + body.include_baseline, raise_error=False)
+        return plan
 
     @app.post("/api/studies/{study_id}/trials", status_code=201)
     async def create_trial(study_id: str, body: TrialCreate, request: Request, user: UserDep) -> dict:

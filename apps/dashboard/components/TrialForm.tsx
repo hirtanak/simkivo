@@ -1,11 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, useJson, type Cluster, type JsonSchema, type Product, type Run, type Study, type Trial } from "@/lib/api";
+import { api, useJson, type Cluster, type Estimate, type JsonSchema, type Product, type Run, type Study, type Trial } from "@/lib/api";
 import { fmt } from "@/lib/format";
 
 type Kind = "doe" | "manual" | "refine";
-interface Plan { designs: Record<string, unknown>[]; spec: { ranges?: Record<string, [number, number]>; elite_run_ids?: string[] } }
+interface Plan {
+  designs: Record<string, unknown>[];
+  spec: { ranges?: Record<string, [number, number]>; elite_run_ids?: string[] };
+  estimate?: Estimate;
+}
 
 const bound = (s: JsonSchema, k: "min" | "max"): number | undefined =>
   k === "min" ? s.minimum ?? s.exclusiveMinimum : s.maximum ?? s.exclusiveMaximum;
@@ -42,7 +46,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
   const [busy, setBusy] = useState(false);
   const clusterName = cluster || clusters.data?.[0]?.name || "";
   // a preview only holds for the inputs it was made from
-  useEffect(() => setPlan(null), [kind, n, seed, ranges, designsText, parent, topK, shrink, baseRun, includeBaseline]);
+  useEffect(() => setPlan(null), [kind, n, seed, ranges, designsText, parent, topK, shrink, baseRun, includeBaseline, clusterName, ntasks]);
 
   function body() {
     let spec: Record<string, unknown>;
@@ -206,13 +210,32 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
           </div>
         </div>
       )}
+      {plan?.estimate && <EstimateNote e={plan.estimate} />}
       <div className="row">
         <button disabled={busy || !clusterName} onClick={() => send("trials/preview")}>Preview designs</button>
-        <button className="primary" disabled={busy || !plan} onClick={() => send("trials")}
+        <button className="primary" disabled={busy || !plan || plan.estimate?.ok === false} onClick={() => send("trials")}
                 title={plan ? "" : "Preview first"}>
           Submit {plan ? `${plan.designs.length + (includeBaseline ? 1 : 0)} runs` : ""}
         </button>
       </div>
+    </div>
+  );
+}
+
+function EstimateNote({ e }: { e: Estimate }) {
+  const b = e.budget;
+  return (
+    <div className="stack" style={{ gap: 4, fontSize: 13 }}>
+      <span className="secondary">
+        Estimate: {e.runs} runs · {fmt(e.core_hours)} core-h
+        {e.cost_usd !== null ? ` · ≈ $${e.cost_usd.toFixed(2)}` : " · no price set for this cluster"}
+        <span className="muted"> ({e.basis})</span>
+      </span>
+      <span className="muted">
+        Budget: ${b.spent_usd.toFixed(2)} spent{b.committed_usd ? ` + $${b.committed_usd.toFixed(2)} running` : ""} of
+        ${b.max_cost_usd.toFixed(2)} · {b.runs} of {b.max_runs} runs
+      </span>
+      {e.problems.map((p) => <span key={p} className="error">{p}. Raise the study&apos;s budget to continue.</span>)}
     </div>
   );
 }

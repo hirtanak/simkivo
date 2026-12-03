@@ -187,6 +187,8 @@ export interface ChatPreview {
   study?: string;
   kind?: string;
   ranges?: Record<string, [number, number]> | null;
+  estimated_cost_usd?: number | null;
+  budget_remaining_usd?: number | null;
   include_baseline?: boolean;
   designs?: Record<string, unknown>[];
   action: string;
@@ -235,6 +237,24 @@ export interface Trial extends RunCounts {
   created_at: string;
 }
 
+export interface Budget {
+  max_cost_usd: number;
+  max_runs: number;
+  /** limits set on the study (else the server defaults) */
+  custom: boolean;
+  runs: number;
+  spent_usd: number;
+  /** estimate for runs still queued or running */
+  committed_usd: number;
+  remaining_usd: number;
+  core_hours: number;
+}
+
+export interface Estimate {
+  runs: number; core_hours: number; cost_usd: number | null; basis: string; priced: boolean;
+  budget: Budget; ok: boolean; problems: string[];
+}
+
 export interface Study extends RunCounts {
   id: string;
   name: string;
@@ -246,6 +266,7 @@ export interface Study extends RunCounts {
   description: string;
   status: "active" | "done" | "archived";
   trials_count: number;
+  budget: Budget;
   /** trial id -> sequence number (T1, T2, ...) */
   trial_seq: Record<string, number>;
   created_at: string;

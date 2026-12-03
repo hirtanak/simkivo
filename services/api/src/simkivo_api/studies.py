@@ -8,13 +8,21 @@ Trial kinds:
 - import  runs grouped by label in v0.1.0 (made by the migration, never submitted)
 
 All kinds take an optional "base_run_id": the designs change that run's parameters.
+Budget: each study has a spending limit (USD) and a run limit; `budget` on the study overrides
+the defaults SIMKIVO_STUDY_BUDGET_USD (100) and SIMKIVO_STUDY_MAX_RUNS (1000). Spent = the cost of
+finished runs (core-hours x the cluster's price_per_core_hour); committed = the estimate for runs
+still queued or running. A trial or retry that would go over either limit is refused before any
+run is queued. Clusters without a price cost nothing in this sense; the run limit still applies.
+
 The API routes and the chat tools both go through `Studies`.
 """
 
 from __future__ import annotations
 
 import copy
+import os
 import random
+import statistics
 from datetime import UTC, datetime
 from typing import Any
 
@@ -27,6 +35,22 @@ from .products import PRODUCTS
 
 MAX_TRIAL = 30  # runs per trial (one approval in chat)
 KINDS = ("doe", "manual", "refine")
+
+
+class BudgetError(ValueError):
+    """A submission would exceed the study's budget."""
+
+
+def default_budget() -> dict[str, float]:
+    return {"max_cost_usd": float(os.environ.get("SIMKIVO_STUDY_BUDGET_USD", "100")),
+            "max_runs": int(os.environ.get("SIMKIVO_STUDY_MAX_RUNS", "1000"))}
+
+
+def walltime_hours(w: str) -> float:
+    """"[D-]HH:MM:SS" -> hours."""
+    days, _, hms = w.rpartition("-")
+    h, m, sec = (int(x) for x in hms.split(":"))
+    return (int(days) if days else 0) * 24 + h + m / 60 + sec / 3600
 
 
 def deep_merge(base: dict, patch: dict) -> dict:
@@ -154,7 +178,8 @@ class Studies:
         return list(objectives)
 
     def create(self, owner: str, name: str, product: str, objectives: list[str] | None = None,
-               baseline_run_id: str | None = None, description: str = "") -> Study:
+               baseline_run_id: str | None = None, description: str = "",
+               budget: dict | None = None) -> Study:
         if product not in PRODUCTS:
             raise ValueError(f"unknown product {product!r} (known: {', '.join(PRODUCTS)})")
         if not name.strip():
@@ -164,13 +189,92 @@ class Studies:
         with self.db.session() as s:
             st = Study(owner_id=owner, name=name.strip(), product=product,
                        objectives=self._check_objectives(product, objectives),
-                       baseline_run_id=baseline_run_id, description=description, status="active")
+                       baseline_run_id=baseline_run_id, description=description, status="active",
+                       budget=self._check_budget_fields(budget))
             s.add(st)
             s.commit()
             s.refresh(st)
         if baseline_run_id:
             self.attach(owner, st.id, [baseline_run_id])
         return st
+
+    @staticmethod
+    def _check_budget_fields(budget: dict | None) -> dict | None:
+        """Only the limits that differ from the defaults are stored; None = defaults."""
+        if not budget:
+            return None
+        if bad := sorted(set(budget) - {"max_cost_usd", "max_runs"}):
+            raise ValueError(f"unknown budget fields {bad} (max_cost_usd, max_runs)")
+        out = {}
+        if budget.get("max_cost_usd") is not None:
+            if float(budget["max_cost_usd"]) < 0:
+                raise ValueError("max_cost_usd must be >= 0")
+            out["max_cost_usd"] = round(float(budget["max_cost_usd"]), 2)
+        if budget.get("max_runs") is not None:
+            if int(budget["max_runs"]) < 1:
+                raise ValueError("max_runs must be >= 1")
+            out["max_runs"] = int(budget["max_runs"])
+        return out or None
+
+    # budget -----------------------------------------------------------------------------
+
+    def limits(self, study: Study) -> dict:
+        return default_budget() | (study.budget or {})
+
+    def estimate(self, owner: str, product: str, cluster: str, ntasks: int,
+                 walltime: str | None = None) -> dict:
+        """Core-hours and cost of one run: the median wall time of this owner's completed runs of
+        the product on the cluster, else the wall-clock limit (an upper bound)."""
+        walls = [r.kpis["_usage"]["wall_s"] for r in self.db.list(owner, product, 2000)
+                 if r.cluster == cluster and r.state == "COMPLETED"
+                 and isinstance((r.kpis or {}).get("_usage"), dict) and r.kpis["_usage"].get("wall_s")]
+        if walls:
+            hours, basis = statistics.median(walls) / 3600, f"median of {len(walls)} completed runs"
+        else:
+            hours = walltime_hours(walltime or PRODUCTS[product].walltime)
+            basis = "wall-clock limit (upper bound; no completed runs on this cluster yet)"
+        core_hours = hours * ntasks
+        price = self.runner.config.clusters[cluster].price_per_core_hour
+        return {"core_hours": round(core_hours, 3), "basis": basis, "price_per_core_hour": price,
+                "cost_usd": round(core_hours * price, 2) if price is not None else None}
+
+    def budget_status(self, owner: str, study: Study, runs: list[Run] | None = None) -> dict:
+        runs = runs if runs is not None else self.db.list(owner, study_id=study.id, limit=100000)
+        spent = committed = core_hours = 0.0
+        for r in runs:
+            usage = (r.kpis or {}).get("_usage") or {}
+            if r.is_terminal:
+                spent += usage.get("cost_usd") or 0.0
+                core_hours += usage.get("core_hours") or 0.0
+            else:
+                est = self.estimate(owner, r.product, r.cluster, r.ntasks, r.walltime)
+                committed += est["cost_usd"] or 0.0
+        lim = self.limits(study)
+        return {**lim, "custom": bool(study.budget), "runs": len(runs),
+                "spent_usd": round(spent, 2), "committed_usd": round(committed, 2),
+                "remaining_usd": round(lim["max_cost_usd"] - spent - committed, 2),
+                "core_hours": round(core_hours, 2)}
+
+    def check_budget(self, owner: str, study: Study, cluster: str, ntasks: int, n: int,
+                     walltime: str | None = None, raise_error: bool = True) -> dict:
+        """Estimate for n more runs and whether the study's limits allow them."""
+        status = self.budget_status(owner, study)
+        est = self.estimate(owner, study.product, cluster, ntasks, walltime)
+        cost = round(est["cost_usd"] * n, 2) if est["cost_usd"] is not None else None
+        problems = []
+        if status["runs"] + n > status["max_runs"]:
+            problems.append(f"{status['runs']} runs + {n} new would exceed the study's limit of "
+                            f"{status['max_runs']} runs")
+        if cost is not None and cost > status["remaining_usd"]:
+            problems.append(f"the estimated ${cost:,.2f} for {n} runs would exceed the remaining "
+                            f"${max(status['remaining_usd'], 0):,.2f} of the ${status['max_cost_usd']:,.2f} "
+                            f"budget (spent ${status['spent_usd']:,.2f}, running ${status['committed_usd']:,.2f})")
+        out = {"runs": n, "core_hours": round(est["core_hours"] * n, 2), "cost_usd": cost,
+               "basis": est["basis"], "priced": est["price_per_core_hour"] is not None,
+               "budget": status, "ok": not problems, "problems": problems}
+        if problems and raise_error:
+            raise BudgetError("; ".join(problems) + ". Raise the study's budget to continue.")
+        return out
 
     def get(self, owner: str, study_id: str) -> Study:
         with self.db.session() as s:
@@ -188,6 +292,8 @@ class Studies:
         st = self.get(owner, study_id)
         if "objectives" in fields:
             fields["objectives"] = self._check_objectives(st.product, fields["objectives"])
+        if "budget" in fields:
+            fields["budget"] = self._check_budget_fields(fields["budget"])
         if fields.get("status") not in (None, "active", "done", "archived"):
             raise ValueError("status must be active, done or archived")
         if fields.get("baseline_run_id"):
@@ -316,6 +422,7 @@ class Studies:
         # validate everything before the first run is queued
         designs = [(patch, *resolve_design(self.db, owner, st.product, patch, options, base))
                    for patch in planned["designs"]]
+        self.check_budget(owner, st, cluster, ntasks, len(designs) + bool(include_baseline))
         seq = max((t.seq for t in self.trials(study_id)), default=0) + 1
         n = len(designs)
         with self.db.session() as s:
@@ -395,7 +502,8 @@ class Studies:
             return {"run_id": r.id, "label": r.label, "kpi": objs[0], "value": r.kpis[objs[0]]}
 
         d = study.to_dict() | {"objectives": objs, "objectives_set": bool(study.objectives),
-                               **counts(runs), "best": best(runs)}
+                               **counts(runs), "best": best(runs),
+                               "budget": self.budget_status(owner, study, runs)}
         trials = self.trials(study.id)
         d["trials_count"] = len(trials)
         d["trial_seq"] = {t.id: t.seq for t in trials}  # T1, T2 ... for run lists

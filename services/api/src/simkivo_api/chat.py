@@ -254,7 +254,11 @@ class Toolbox:
                                      "maxItems": 2, "description": "KPI keys to optimise, most "
                                      "important first; omit for the product defaults"},
                       "baseline_run_id": {"type": "string"},
-                      "description": {"type": "string"}}, ["name", "product"])), self.create_study),
+                      "description": {"type": "string"},
+                      "max_cost_usd": {"type": "number", "minimum": 0,
+                                       "description": "spending limit; omit for the default"},
+                      "max_runs": {"type": "integer", "minimum": 1}}, ["name", "product"])),
+                     self.create_study),
             ChatTool(ToolSpec(
                 "create_trial",
                 "Add a trial (one batch of runs, ONE approval) to a study. kind 'doe': Latin hypercube, "
@@ -404,7 +408,7 @@ class Toolbox:
                 "description": st.description, "objectives": d["objectives"],
                 "baseline": {"id": base.id, "label": base.label} if base else None,
                 "trials_count": d["trials_count"], "runs_total": d["runs"],
-                "runs_completed": d["completed"], "best": d["best"],
+                "runs_completed": d["completed"], "best": d["best"], "budget": d["budget"],
                 "trials": [{k: t.get(k) for k in ("id", "seq", "label", "kind", "parent_trial_id",
                                                    "note", "runs", "completed", "active", "best")}
                            | {"spec": {k: v for k, v in t["spec"].items()
@@ -414,10 +418,13 @@ class Toolbox:
                 "url": f"/studies?id={st.id}"}
 
     async def create_study(self, name: str, product: str, objectives: list[str] | None = None,
-                           baseline_run_id: str | None = None, description: str = "") -> dict:
-        st = self.studies.create(self.owner, name, product, objectives, baseline_run_id, description)
+                           baseline_run_id: str | None = None, description: str = "",
+                           max_cost_usd: float | None = None, max_runs: int | None = None) -> dict:
+        budget = {"max_cost_usd": max_cost_usd, "max_runs": max_runs}
+        st = self.studies.create(self.owner, name, product, objectives, baseline_run_id, description,
+                                 budget if any(v is not None for v in budget.values()) else None)
         return {"study_id": st.id, "name": st.name, "objectives": self.studies.objectives(st),
-                "url": f"/studies?id={st.id}"}
+                "budget": self.studies.limits(st), "url": f"/studies?id={st.id}"}
 
     async def create_trial(self, kind: str, spec: dict, cluster: str, study_id: str | None = None,
                            parent_trial_id: str | None = None, ntasks: int = 4,
@@ -503,7 +510,11 @@ class Toolbox:
         }
 
     async def restart_run(self, run_id: str, mode: str, walltime: str | None = None) -> dict:
-        run = self.runner.restart(self._run(run_id).id, mode, walltime)
+        old = self._run(run_id)
+        if old.study_id:
+            self.studies.check_budget(self.owner, self._study(old.study_id), old.cluster,
+                                      old.ntasks, 1, walltime or old.walltime)
+        run = self.runner.restart(old.id, mode, walltime)
         return {"run_id": run.id, "label": run.label, "mode": mode, "url": f"/runs/{run.id}",
                 "hint": "call wait_for_runs to get the KPIs once it finishes"}
 
@@ -543,6 +554,16 @@ class Toolbox:
                     patches, spec = planned["designs"], planned["spec"]
             except (ValidationError, ValueError, KeyError) as e:
                 return {"error": str(e)}
+            n = len(patches) + bool(a.get("include_baseline"))
+            if study is not None:  # an existing study: the trial must fit its budget
+                est = self.studies.check_budget(self.owner, study, a["cluster"], a.get("ntasks", 4),
+                                                n, raise_error=False)
+            else:
+                est = {"cost_usd": None, "ok": True, "problems": [], **self.studies.estimate(
+                    self.owner, a["product"], a["cluster"], a.get("ntasks", 4))}
+                est["cost_usd"] = round(est["cost_usd"] * n, 2) if est["cost_usd"] is not None else None
+            if not est["ok"]:
+                return {"error": "; ".join(est["problems"]) + ". Ask the user to raise the budget."}
             base_id = spec.get("base_run_id") or a.get("base_run_id") or (a.get("spec") or {}).get("base_run_id")
             base = self._run(base_id) if base_id else None
             return {"action": "Submit study" if call.name == "submit_study" else "Add trial",
@@ -554,7 +575,9 @@ class Toolbox:
                     "base_run": base.label if base else None,
                     "count": len(patches) + bool(a.get("include_baseline")),
                     "include_baseline": bool(a.get("include_baseline")),
-                    "ranges": spec.get("ranges"), "designs": patches}
+                    "ranges": spec.get("ranges"), "designs": patches,
+                    "estimated_cost_usd": est.get("cost_usd"),
+                    "budget_remaining_usd": (est.get("budget") or {}).get("remaining_usd")}
         if call.name == "restart_run":
             run = self.runner.db.get(a["run_id"])
             if run is None or run.owner_id != self.owner:

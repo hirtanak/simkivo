@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import StudyAnalysis from "@/components/StudyAnalysis";
 import TrialForm from "@/components/TrialForm";
 import {
-  api, useJson, useRuns, type ChatSummary, type Product, type Run, type Study, type Trial,
+  api, useJson, useRuns, type Budget, type ChatSummary, type Product, type Run, type Study, type Trial,
 } from "@/lib/api";
 import { ago, fmt, kpiLabel } from "@/lib/format";
 import { betterOf } from "@/lib/study";
@@ -214,6 +214,7 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
             {" · baseline: "}{baseline ? <Link href={`/runs/${baseline.id}`}>{baseline.label}</Link> : "none"}
           </span>
           {study.description && <p className="secondary" style={{ margin: "4px 0 0" }}>{study.description}</p>}
+          <BudgetLine study={study} onSave={(budget) => patch({ budget } as Partial<Study>)} />
         </div>
         <div className="row">
           <select value={study.status} aria-label="Study status"
@@ -301,6 +302,55 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
                          trialLabel={trialSel === "all" ? (r) => (r.trial_id ? `T${trialById.get(r.trial_id)?.seq ?? "?"}` : undefined) : undefined} />
         </>
       )}
+    </div>
+  );
+}
+
+/** Spending and run count against the study's limits, with an inline editor. */
+function BudgetLine({ study, onSave }: {
+  study: Study; onSave: (b: Partial<Budget> | null) => void;
+}) {
+  const b = study.budget;
+  const [editing, setEditing] = useState(false);
+  const [cost, setCost] = useState(String(b.max_cost_usd));
+  const [runs, setRuns] = useState(String(b.max_runs));
+  const used = b.spent_usd + b.committed_usd;
+  const pct = b.max_cost_usd > 0 ? Math.min(100, (used / b.max_cost_usd) * 100) : 0;
+  const tight = used > 0.8 * b.max_cost_usd || b.runs > 0.8 * b.max_runs;
+
+  if (editing) {
+    return (
+      <div className="row" style={{ gap: 8, marginTop: 6, fontSize: 13 }}>
+        <label className="row secondary" style={{ gap: 4 }}>Budget $
+          <input type="number" min={0} step="any" value={cost} onChange={(e) => setCost(e.target.value)}
+                 style={{ width: 100 }} aria-label="Budget in USD" /></label>
+        <label className="row secondary" style={{ gap: 4 }}>Max runs
+          <input type="number" min={1} value={runs} onChange={(e) => setRuns(e.target.value)}
+                 style={{ width: 90 }} aria-label="Maximum runs" /></label>
+        <button className="primary" onClick={() => {
+          onSave({ max_cost_usd: Number(cost), max_runs: Number(runs) }); setEditing(false);
+        }}>Save</button>
+        {b.custom && <button onClick={() => { onSave(null); setEditing(false); }}>Use defaults</button>}
+        <button className="ghost" onClick={() => setEditing(false)}>Cancel</button>
+      </div>
+    );
+  }
+  return (
+    <div className="row" style={{ gap: 10, marginTop: 6, fontSize: 13 }}>
+      <span className="secondary">Budget</span>
+      <span className="progress" style={{ width: 120 }} aria-hidden>
+        <span style={{ display: "block", height: "100%", width: `${pct}%`,
+                       background: tight ? "var(--delta-bad)" : "var(--accent)" }} />
+      </span>
+      <span className={tight ? "error" : "secondary"}>
+        ${used.toFixed(2)} of ${b.max_cost_usd.toFixed(2)}
+        {b.committed_usd > 0 && ` (incl. $${b.committed_usd.toFixed(2)} running)`}
+        {" · "}{b.runs} of {b.max_runs} runs · {fmt(b.core_hours)} core-h
+      </span>
+      {!b.custom && <span className="muted">(defaults)</span>}
+      <button className="link" onClick={() => {
+        setCost(String(b.max_cost_usd)); setRuns(String(b.max_runs)); setEditing(true);
+      }}>Edit</button>
     </div>
   );
 }

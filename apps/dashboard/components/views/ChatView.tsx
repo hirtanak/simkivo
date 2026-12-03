@@ -273,6 +273,9 @@ function ApprovalCard({ preview, call, onDecide }: { preview: ChatPreview; call:
             {preview.base_run !== undefined && <tr><td className="secondary">Based on</td><td>{preview.base_run ?? "product defaults"}</td></tr>}
             {changed.length > 0 && <tr><td className="secondary">{preview.base_run ? "Changes" : "Changes from defaults"}</td>
               <td className="num" style={{ whiteSpace: "normal" }}>{changed.map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(", ")}</td></tr>}
+            {preview.estimated_cost_usd != null && <tr><td className="secondary">Estimated cost</td>
+              <td className="num">≈ ${preview.estimated_cost_usd.toFixed(2)}
+                {preview.budget_remaining_usd != null && ` (study budget left: $${preview.budget_remaining_usd.toFixed(2)})`}</td></tr>}
             {preview.count !== undefined && <tr><td className="secondary">Runs</td>
               <td className="num">{preview.count}{preview.include_baseline ? " (incl. baseline)" : ""}</td></tr>}
           </tbody>

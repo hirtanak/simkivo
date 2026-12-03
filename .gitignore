@@ -24,3 +24,6 @@ node_modules/
 .DS_Store
 # local design notes for unreleased versions (dev branch stays local)
 docs/design/
+# Playwright output (apps/dashboard e2e)
+test-results/
+playwright-report/

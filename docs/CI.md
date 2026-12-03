@@ -4,7 +4,7 @@
 
 | Workflow | When | What |
 |---|---|---|
-| [`ci.yml`](../.github/workflows/ci.yml) | Every push to `main`, every pull request, manual | **python**: Ubuntu 24.04, Python from `.python-version` (3.12), exact versions from `uv.lock` (`uv sync --locked`), `ruff check`, `pytest`. **dashboard**: Node 22, `npm ci`, `tsc --noEmit`, `npm run build`. **audit**: `pip-audit` and `npm audit` |
+| [`ci.yml`](../.github/workflows/ci.yml) | Every push to `main`, every pull request, manual | **python**: Ubuntu 24.04, Python from `.python-version` (3.12), exact versions from `uv.lock` (`uv sync --locked`), `ruff check`, `pytest`. **dashboard**: Node 22, `npm ci`, `tsc --noEmit`, `npm run build`, then the Playwright end-to-end tests (`apps/dashboard/e2e`, Chromium, the API mocked in the browser). **audit**: `pip-audit` and `npm audit` |
 | [`release.yml`](../.github/workflows/release.yml) | Push of a tag `vX.Y.Z` | Checks that the tag matches every package version and that `CHANGELOG.md` has a section for it, builds the Python wheels and source distributions, then creates the GitHub Release with them (release notes taken from `CHANGELOG.md`). The release job waits for approval in the `release` environment |
 | [`integration.yml`](../.github/workflows/integration.yml) | Mondays 03:17 UTC, manual | Builds the Docker dev clusters, installs OpenCourant, runs `simkivo check` and one crash box (Slurm) plus one short OpenFOAM motorBike job (PBS). About 10 min |
 | [`dependabot.yml`](../.github/dependabot.yml) | Weekly (Docker monthly) | Update pull requests for uv, npm, GitHub Actions and the dev-cluster base images |
@@ -21,6 +21,8 @@ Design rules:
 ```bash
 uv sync --locked && uv run ruff check . && uv run pytest -q
 (cd apps/dashboard && npm ci && npx tsc --noEmit && npm run build)
+# end-to-end tests; PW_CHANNEL=chrome uses an installed Chrome instead of `npx playwright install chromium`
+(cd apps/dashboard && PW_CHANNEL=chrome npm run e2e)
 ```
 
 ## Making a release
@@ -48,7 +50,7 @@ Minutes: on a private repository the Free plan includes 2,000 Linux minutes per 
 
 | ワークフロー | 実行のタイミング | 内容 |
 |---|---|---|
-| [`ci.yml`](../.github/workflows/ci.yml) | `main` への push、すべての Pull Request、手動 | **python**：Ubuntu 24.04、Python は `.python-version`（3.12）、依存は `uv.lock` どおり（`uv sync --locked`）、`ruff check`、`pytest`。**dashboard**：Node 22、`npm ci`、`tsc --noEmit`、`npm run build`。**audit**：`pip-audit` と `npm audit` |
+| [`ci.yml`](../.github/workflows/ci.yml) | `main` への push、すべての Pull Request、手動 | **python**：Ubuntu 24.04、Python は `.python-version`（3.12）、依存は `uv.lock` どおり（`uv sync --locked`）、`ruff check`、`pytest`。**dashboard**：Node 22、`npm ci`、`tsc --noEmit`、`npm run build`、続いて Playwright の E2E テスト（`apps/dashboard/e2e`、Chromium、API はブラウザ内でモック）。**audit**：`pip-audit` と `npm audit` |
 | [`release.yml`](../.github/workflows/release.yml) | タグ `vX.Y.Z` の push | タグとすべてのパッケージのバージョンが一致すること、`CHANGELOG.md` にその版の節があることを確認し、Python の wheel と sdist を作って GitHub Release を作成（リリースノートは `CHANGELOG.md` から）。Release を作るジョブは `release` 環境での承認を待つ |
 | [`integration.yml`](../.github/workflows/integration.yml) | 毎週月曜 03:17 UTC、手動 | Docker の開発用クラスタを作り、OpenCourant を導入し、`simkivo check`、クラッシュボックス 1 件（Slurm）、短い OpenFOAM の motorBike 1 件（PBS）を流す。約 10 分 |
 | [`dependabot.yml`](../.github/dependabot.yml) | 毎週（Docker は毎月） | uv・npm・GitHub Actions・開発用クラスタのベースイメージの更新 PR |
@@ -65,6 +67,8 @@ Minutes: on a private repository the Free plan includes 2,000 Linux minutes per 
 ```bash
 uv sync --locked && uv run ruff check . && uv run pytest -q
 (cd apps/dashboard && npm ci && npx tsc --noEmit && npm run build)
+# E2E テスト。PW_CHANNEL=chrome でインストール済みの Chrome を使う（`npx playwright install chromium` の代わり）
+(cd apps/dashboard && PW_CHANNEL=chrome npm run e2e)
 ```
 
 ## リリースの手順

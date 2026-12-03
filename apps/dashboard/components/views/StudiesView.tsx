@@ -18,7 +18,7 @@ export default function StudiesView() {
   const router = useRouter();
   const studyId = params.get("id");
   const products = useJson<Product[]>("/products");
-  const { runs } = useRuns();
+  const { runs, reload: reloadRuns } = useRuns();
   const [studies, setStudies] = useState<Study[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -77,7 +77,7 @@ export default function StudiesView() {
         )}
         {studyId && products.data
           ? <StudyDetail key={studyId} id={studyId} products={products.data} runs={runs ?? []}
-                         runsKey={runsKey} onChanged={reload} />
+                         runsKey={runsKey} onChanged={() => { reload(); reloadRuns(); }} />
           : !creating && (
             <div className="card stack" style={{ maxWidth: 680 }}>
               <h1>Studies</h1>

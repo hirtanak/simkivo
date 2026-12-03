@@ -39,9 +39,10 @@ jobs:
         run: uv run pytest -q
 
   dashboard:
+    # name kept: it is a required status check in the main ruleset (the job also runs the e2e tests)
     name: Dashboard (types + build)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/dashboard
@@ -59,6 +60,11 @@ jobs:
         run: npx tsc --noEmit
       - name: Build
         run: npm run build
+      # browser tests against an in-browser mock of the API (e2e/mock-api.ts): no backend needed
+      - name: Playwright browser
+        run: npx playwright install --with-deps chromium
+      - name: End-to-end tests
+        run: npx playwright test --trace off
 
   audit:
     name: Dependency audit

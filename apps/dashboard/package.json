@@ -13,7 +13,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "NODE_ENV=production node server.mjs",
-    "start:http": "next start -H 127.0.0.1 -p 3000"
+    "start:http": "next start -H 127.0.0.1 -p 3000",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "next": "16.4.6",
@@ -22,6 +23,7 @@
     "three": "^0.180.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",

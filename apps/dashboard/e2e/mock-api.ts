@@ -1,0 +1,144 @@
+// In-browser mock of the Simkivo API for end-to-end tests: every /api request of the page is
+// answered here, so the dashboard runs without the Python backend or a cluster. State lives in
+// memory per test; `calls` records the requests a test may assert on.
+import type { Page, Route } from "@playwright/test";
+import products from "./fixtures/products.json" with { type: "json" };
+
+type Json = Record<string, unknown>;
+type Run = Json & { id: string; product: string; state: string; kpis: Json; params: Json };
+type Study = Json & { id: string; name: string; product: string; budget: Json | null; trials: Json[] };
+
+const NOW = "2026-12-01T10:00:00+00:00";
+const crashKpis = (e: number, f: number) => ({ absorbed_energy_J: e, peak_force_kN: f, max_crush_mm: 20,
+  mean_force_kN: 120, crush_force_efficiency: 0.5 });
+
+export function run(id: string, label: string, over: Partial<Run> = {}): Run {
+  return { id, label, product: "crashbox", params: { width: 60, depth: 60, length: 200, thickness: 1.6, beads: [] },
+    options: {}, cluster: "dev-slurm", ntasks: 4, state: "COMPLETED", job_id: "42", workdir: "/w/" + id,
+    kpis: crashKpis(2465, 212), build_info: {}, error: null, created_at: NOW, updated_at: NOW, finished_at: NOW,
+    owner_id: "tester", study_id: null, trial_id: null, walltime: null, failure: null, restart_of: null,
+    restart_mode: null, ...over } as Run;
+}
+
+export class MockApi {
+  runs: Run[] = [];
+  studies: Study[] = [];
+  chats: Json[] = [];
+  chatConfig: Json = { mode: "offline", default_provider: "ollama", providers: [
+    { name: "ollama", online: false, available: true, default_model: "qwen3.5:35b", models: ["qwen3.5:35b"],
+      pricing_usd_per_mtok: { input: 0, output: 0 } }] };
+  maxRuns = 1000;
+  calls: { method: string; path: string; body: unknown }[] = [];
+  private seq = 0;
+
+  async install(page: Page): Promise<void> {
+    await page.route("**/api/**", (route) => this.handle(route));
+  }
+
+  private id(prefix: string) { return `${prefix}${String(++this.seq).padStart(4, "0")}`; }
+
+  private studyView(s: Study, detail = true): Json {
+    const runs = this.runs.filter((r) => r.study_id === s.id);
+    const done = runs.filter((r) => r.state === "COMPLETED");
+    const counts = (rs: Run[]) => ({ runs: rs.length, completed: rs.filter((r) => r.state === "COMPLETED").length,
+      failed: rs.filter((r) => r.state === "FAILED").length, active: 0, best: null });
+    const max = (s.budget as { max_runs?: number } | null)?.max_runs ?? this.maxRuns;
+    return { ...s, ...counts(runs), objectives: ["absorbed_energy_J", "peak_force_kN"], objectives_set: false,
+      baseline_run_id: s.baseline_run_id ?? null, description: s.description ?? "", status: s.status ?? "active",
+      trials_count: s.trials.length, trial_seq: Object.fromEntries(s.trials.map((t) => [t.id, t.seq])),
+      budget: { max_cost_usd: 100, max_runs: max, custom: !!s.budget, runs: runs.length, spent_usd: 0,
+                committed_usd: 0, remaining_usd: 100, core_hours: done.length * 0.02 },
+      unassigned_runs: 0, created_at: NOW, updated_at: NOW,
+      trials: detail ? s.trials.map((t) => ({ ...t, ...counts(runs.filter((r) => r.trial_id === t.id)) })) : undefined };
+  }
+
+  private async handle(route: Route): Promise<void> {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname.replace(/^\/api/, "");
+    const method = req.method();
+    let body: Json = {};
+    try { body = req.postDataJSON() ?? {}; } catch { /* no body */ }
+    this.calls.push({ method, path, body });
+    const ok = (data: unknown, status = 200) =>
+      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) });
+    const m = (re: RegExp) => path.match(re);
+    let g: RegExpMatchArray | null;
+
+    if (path === "/events") return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": ok\n\n" });
+    if (path === "/auth/me") return ok({ user: "tester" });
+    if (path === "/products") return ok(products);
+    if (path === "/clusters") return ok([
+      { name: "dev-slurm", scheduler: "slurm", provider: "onprem", description: "test", host: "127.0.0.1",
+        defaults: { queue: null, walltime: "00:30:00" }, price_per_core_hour: null, max_tasks_per_node: 8 }]);
+    if (path === "/runs" && method === "GET") {
+      const sid = url.searchParams.get("study_id");
+      return ok(this.runs.filter((r) => !sid || r.study_id === sid));
+    }
+    if ((g = m(/^\/runs\/(\w+)$/)) && method === "GET") {
+      const r = this.runs.find((x) => x.id === g![1]);
+      return r ? ok(r) : ok({ detail: "run not found" }, 404);
+    }
+    if ((g = m(/^\/runs\/(\w+)\/restart$/))) {
+      const old = this.runs.find((x) => x.id === g![1])!;
+      const r = run(this.id("r"), `${old.label} · ${body.mode} 1`, { state: "PENDING", restart_of: old.id,
+        restart_mode: body.mode as string, walltime: (body.walltime as string) ?? null, kpis: {} });
+      this.runs.unshift(r);
+      return ok(r, 201);
+    }
+    if (m(/^\/runs\/\w+\/(log|series|views)/)) return ok(path.endsWith("views") ? [] : path.includes("log") ? { text: "" } : {});
+    if (path === "/studies" && method === "GET") return ok(this.studies.map((s) => this.studyView(s, false)));
+    if (path === "/studies" && method === "POST") {
+      const s: Study = { id: this.id("s"), name: body.name as string, product: body.product as string,
+        description: (body.description as string) ?? "", budget: null, trials: [] };
+      this.studies.unshift(s);
+      return ok(this.studyView(s), 201);
+    }
+    if ((g = m(/^\/studies\/(\w+)$/))) {
+      const s = this.studies.find((x) => x.id === g![1]);
+      if (!s) return ok({ detail: "study not found" }, 404);
+      if (method === "PATCH") Object.assign(s, body);
+      return ok(this.studyView(s));
+    }
+    if ((g = m(/^\/studies\/(\w+)\/chats$/))) {
+      if (method === "POST") {
+        const c = { id: this.id("c"), title: "New chat", model: "qwen3.5:35b", provider: "ollama", status: "idle",
+          messages: [], pending: null, usage: {}, updated_at: NOW, study_id: g[1] };
+        this.chats.unshift(c);
+        return ok(c, 201);
+      }
+      return ok(this.chats.filter((c) => c.study_id === g![1]));
+    }
+    if ((g = m(/^\/studies\/(\w+)\/trials(\/preview)?$/))) {
+      const s = this.studies.find((x) => x.id === g![1])!;
+      const spec = body.spec as { n?: number; ranges?: Record<string, [number, number]>; designs?: Json[] };
+      const designs = spec.designs ?? Array.from({ length: spec.n ?? 2 }, (_, i) =>
+        Object.fromEntries(Object.entries(spec.ranges ?? {}).map(([k, [lo, hi]]) =>
+          [k, +(lo + ((i + 0.5) / (spec.n ?? 2)) * (hi - lo)).toFixed(3)])));
+      const n = designs.length + (body.include_baseline ? 1 : 0);
+      const runsNow = this.runs.filter((r) => r.study_id === s.id).length;
+      const max = (s.budget as { max_runs?: number } | null)?.max_runs ?? this.maxRuns;
+      const problems = runsNow + n > max ? [`${runsNow} runs + ${n} new would exceed the study's limit of ${max} runs`] : [];
+      if (g[2]) {
+        return ok({ designs, spec: { ...spec, ranges: spec.ranges }, estimate: { runs: n, core_hours: n * 0.02,
+          cost_usd: null, basis: "median of 3 completed runs", priced: false, ok: !problems.length, problems,
+          budget: this.studyView(s).budget } });
+      }
+      if (problems.length) return ok({ detail: problems[0] }, 422);
+      const seq = s.trials.length + 1;
+      const trial = { id: this.id("t"), study_id: s.id, parent_trial_id: body.parent_trial_id ?? null, seq,
+        kind: body.kind, label: `T${seq} ${body.kind} (${designs.length} designs)`, spec, note: body.note ?? "",
+        chat_session_id: null, created_at: NOW };
+      s.trials.push(trial);
+      const made = designs.map((d, i) => run(this.id("r"), `${s.name} T${seq} D${String(i + 1).padStart(2, "0")}`,
+        { study_id: s.id, trial_id: trial.id, params: { ...run("x", "x").params, ...d },
+          kpis: crashKpis(2460 + i, 200 + 10 * i) }));
+      this.runs.unshift(...made);
+      return ok({ trial, runs: made }, 201);
+    }
+    if (path === "/chat/config") return ok(this.chatConfig);
+    if (path === "/chats" && method === "GET") return ok(this.chats);
+    if ((g = m(/^\/chats\/(\w+)$/))) return ok({ ...this.chats.find((c) => c.id === g![1]) });
+    return ok({ detail: `mock: no handler for ${method} ${path}` }, 404);
+  }
+}

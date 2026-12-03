@@ -1,0 +1,730 @@
+[
+ {
+  "name": "crashbox",
+  "title": "Crash box (axial impact)",
+  "solver": "opencourant",
+  "params_schema": {
+   "$defs": {
+    "Bead": {
+     "properties": {
+      "z": {
+       "description": "axial position of the bead centre [mm]",
+       "title": "Z",
+       "type": "number"
+      },
+      "depth": {
+       "default": 4.0,
+       "description": "inward indent of the side walls [mm]",
+       "exclusiveMinimum": 0,
+       "title": "Depth",
+       "type": "number"
+      },
+      "width": {
+       "default": 12.0,
+       "description": "axial length of the bead [mm]",
+       "exclusiveMinimum": 0,
+       "title": "Width",
+       "type": "number"
+      },
+      "faces": {
+       "default": "x",
+       "description": "which wall pairs are indented",
+       "pattern": "^(x|y|xy)$",
+       "title": "Faces",
+       "type": "string"
+      }
+     },
+     "required": [
+      "z"
+     ],
+     "title": "Bead",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "width": {
+     "default": 60.0,
+     "description": "section size along X [mm]",
+     "exclusiveMinimum": 0,
+     "title": "Width",
+     "type": "number"
+    },
+    "depth": {
+     "default": 60.0,
+     "description": "section size along Y [mm]",
+     "exclusiveMinimum": 0,
+     "title": "Depth",
+     "type": "number"
+    },
+    "length": {
+     "default": 200.0,
+     "description": "tube length along Z [mm]",
+     "exclusiveMinimum": 0,
+     "title": "Length",
+     "type": "number"
+    },
+    "thickness": {
+     "default": 1.6,
+     "description": "wall thickness [mm] (shell property)",
+     "exclusiveMinimum": 0,
+     "title": "Thickness",
+     "type": "number"
+    },
+    "beads": {
+     "items": {
+      "$ref": "#/$defs/Bead"
+     },
+     "title": "Beads",
+     "type": "array"
+    }
+   },
+   "title": "CrashBoxParams",
+   "type": "object"
+  },
+  "options_schema": {
+   "$defs": {
+    "ImpactLoad": {
+     "properties": {
+      "mass_kg": {
+       "default": 50.0,
+       "exclusiveMinimum": 0,
+       "title": "Impactor mass (kg)",
+       "type": "number"
+      },
+      "velocity_ms": {
+       "default": 10.0,
+       "exclusiveMinimum": 0,
+       "title": "Impact speed (m/s)",
+       "type": "number"
+      },
+      "gap_mm": {
+       "default": 0.5,
+       "description": "between impactor and tube top",
+       "minimum": 0,
+       "title": "Initial gap (mm)",
+       "type": "number"
+      }
+     },
+     "title": "ImpactLoad",
+     "type": "object"
+    },
+    "RunControl": {
+     "properties": {
+      "end_time_ms": {
+       "default": 20.0,
+       "exclusiveMinimum": 0,
+       "title": "End time (ms)",
+       "type": "number"
+      },
+      "anim_frames": {
+       "default": 20,
+       "minimum": 1,
+       "title": "Animation frames",
+       "type": "integer"
+      },
+      "th_dt_ms": {
+       "default": 0.01,
+       "exclusiveMinimum": 0,
+       "title": "Time-history interval (ms)",
+       "type": "number"
+      },
+      "integration_points": {
+       "default": 5,
+       "maximum": 10,
+       "minimum": 1,
+       "title": "Through-thickness integration points",
+       "type": "integer"
+      }
+     },
+     "title": "RunControl",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "element_size_mm": {
+     "default": 5.0,
+     "exclusiveMinimum": 0.5,
+     "maximum": 20,
+     "title": "Element size (mm)",
+     "type": "number"
+    },
+    "load": {
+     "$ref": "#/$defs/ImpactLoad",
+     "title": "Impact load"
+    },
+    "run": {
+     "$ref": "#/$defs/RunControl",
+     "title": "Run control"
+    }
+   },
+   "title": "CrashOptions",
+   "type": "object"
+  },
+  "defaults": {
+   "params": {
+    "width": 60.0,
+    "depth": 60.0,
+    "length": 200.0,
+    "thickness": 1.6,
+    "beads": []
+   },
+   "options": {
+    "element_size_mm": 5.0,
+    "load": {
+     "mass_kg": 50.0,
+     "velocity_ms": 10.0,
+     "gap_mm": 0.5
+    },
+    "run": {
+     "end_time_ms": 20.0,
+     "anim_frames": 20,
+     "th_dt_ms": 0.01,
+     "integration_points": 5
+    }
+   }
+  },
+  "kpi_columns": [
+   {
+    "key": "absorbed_energy_J",
+    "unit": "J",
+    "better": "higher"
+   },
+   {
+    "key": "max_crush_mm",
+    "unit": "mm",
+    "better": "lower"
+   },
+   {
+    "key": "peak_force_kN",
+    "unit": "kN",
+    "better": "lower"
+   },
+   {
+    "key": "mean_force_kN",
+    "unit": "kN",
+    "better": "higher"
+   },
+   {
+    "key": "crush_force_efficiency",
+    "unit": "",
+    "better": "higher"
+   }
+  ],
+  "objectives": [
+   "absorbed_energy_J",
+   "peak_force_kN"
+  ],
+  "walltime": "02:00:00",
+  "resumable": false
+ },
+ {
+  "name": "ahmed",
+  "title": "Ahmed body (external aero)",
+  "solver": "openfoam",
+  "params_schema": {
+   "properties": {
+    "length": {
+     "default": 1044.0,
+     "description": "[mm]",
+     "exclusiveMinimum": 0,
+     "title": "Length",
+     "type": "number"
+    },
+    "width": {
+     "default": 389.0,
+     "description": "[mm]",
+     "exclusiveMinimum": 0,
+     "title": "Width",
+     "type": "number"
+    },
+    "height": {
+     "default": 288.0,
+     "description": "[mm]",
+     "exclusiveMinimum": 0,
+     "title": "Height",
+     "type": "number"
+    },
+    "nose_radius": {
+     "default": 100.0,
+     "description": "front edge radius [mm]",
+     "exclusiveMinimum": 0,
+     "title": "Nose Radius",
+     "type": "number"
+    },
+    "slant_angle": {
+     "default": 25.0,
+     "description": "rear slant angle [deg]",
+     "maximum": 45,
+     "minimum": 0,
+     "title": "Slant Angle",
+     "type": "number"
+    },
+    "slant_length": {
+     "default": 222.0,
+     "description": "length of the slanted surface [mm]",
+     "exclusiveMinimum": 0,
+     "title": "Slant Length",
+     "type": "number"
+    },
+    "clearance": {
+     "default": 50.0,
+     "description": "ground clearance [mm]",
+     "minimum": 0,
+     "title": "Clearance",
+     "type": "number"
+    }
+   },
+   "title": "AhmedParams",
+   "type": "object"
+  },
+  "options_schema": {
+   "properties": {
+    "iterations": {
+     "default": 400,
+     "maximum": 20000,
+     "minimum": 10,
+     "title": "Solver iterations",
+     "type": "integer"
+    },
+    "velocity_ms": {
+     "default": 40.0,
+     "exclusiveMinimum": 0,
+     "title": "Free-stream speed (m/s)",
+     "type": "number"
+    }
+   },
+   "title": "AeroOptions",
+   "type": "object"
+  },
+  "defaults": {
+   "params": {
+    "length": 1044.0,
+    "width": 389.0,
+    "height": 288.0,
+    "nose_radius": 100.0,
+    "slant_angle": 25.0,
+    "slant_length": 222.0,
+    "clearance": 50.0
+   },
+   "options": {
+    "iterations": 400,
+    "velocity_ms": 40.0
+   }
+  },
+  "kpi_columns": [
+   {
+    "key": "Cd",
+    "unit": "",
+    "better": "lower"
+   },
+   {
+    "key": "Cl",
+    "unit": "",
+    "better": "lower"
+   },
+   {
+    "key": "cells",
+    "unit": "",
+    "better": "none"
+   },
+   {
+    "key": "iterations",
+    "unit": "",
+    "better": "none"
+   }
+  ],
+  "objectives": [
+   "Cd",
+   "Cl"
+  ],
+  "walltime": "02:00:00",
+  "resumable": false
+ },
+ {
+  "name": "motorbike_screen",
+  "title": "Motorbike windscreen (steady aero)",
+  "solver": "openfoam",
+  "params_schema": {
+   "properties": {
+    "length": {
+     "default": 0.2,
+     "description": "along the plate, from the fairing edge to the top",
+     "maximum": 0.4,
+     "minimum": 0.08,
+     "title": "Screen length (m)",
+     "type": "number"
+    },
+    "rake_deg": {
+     "default": 40.0,
+     "description": "lean back from vertical",
+     "maximum": 65.0,
+     "minimum": 15.0,
+     "title": "Rake angle (deg)",
+     "type": "number"
+    },
+    "width": {
+     "default": 0.32,
+     "maximum": 0.5,
+     "minimum": 0.2,
+     "title": "Base width (m)",
+     "type": "number"
+    },
+    "top_ratio": {
+     "default": 0.7,
+     "maximum": 1.0,
+     "minimum": 0.4,
+     "title": "Top width / base width",
+     "type": "number"
+    },
+    "thickness": {
+     "default": 0.012,
+     "description": "thicker than the finest mesh cell so it stays watertight",
+     "maximum": 0.03,
+     "minimum": 0.008,
+     "title": "Plate thickness (m)",
+     "type": "number"
+    },
+    "stock": {
+     "default": false,
+     "description": "baseline case: ignores the screen dimensions",
+     "title": "Keep the tutorial's original windshield",
+     "type": "boolean"
+    }
+   },
+   "title": "ScreenParams",
+   "type": "object"
+  },
+  "options_schema": {
+   "properties": {
+    "iterations": {
+     "default": 500,
+     "maximum": 5000,
+     "minimum": 50,
+     "title": "Solver iterations",
+     "type": "integer"
+    },
+    "velocity_ms": {
+     "default": 20.0,
+     "exclusiveMinimum": 0,
+     "title": "Riding speed (m/s)",
+     "type": "number"
+    }
+   },
+   "title": "ScreenOptions",
+   "type": "object"
+  },
+  "defaults": {
+   "params": {
+    "length": 0.2,
+    "rake_deg": 40.0,
+    "width": 0.32,
+    "top_ratio": 0.7,
+    "thickness": 0.012,
+    "stock": false
+   },
+   "options": {
+    "iterations": 500,
+    "velocity_ms": 20.0
+   }
+  },
+  "kpi_columns": [
+   {
+    "key": "Cd",
+    "unit": "",
+    "better": "lower"
+   },
+   {
+    "key": "Cl",
+    "unit": "",
+    "better": "lower"
+   },
+   {
+    "key": "Cd_screen",
+    "unit": "",
+    "better": "lower"
+   },
+   {
+    "key": "Cd_helmet",
+    "unit": "",
+    "better": "lower"
+   },
+   {
+    "key": "Cd_rider",
+    "unit": "",
+    "better": "lower"
+   },
+   {
+    "key": "cells",
+    "unit": "",
+    "better": "none"
+   }
+  ],
+  "objectives": [
+   "Cd",
+   "Cd_helmet"
+  ],
+  "walltime": "02:00:00",
+  "resumable": false
+ },
+ {
+  "name": "motorbike_les",
+  "title": "Motorbike transient DDES (long run)",
+  "solver": "openfoam",
+  "params_schema": {
+   "properties": {
+    "end_time": {
+     "default": 10.0,
+     "exclusiveMinimum": 0,
+     "maximum": 60,
+     "title": "Physical time (s)",
+     "type": "number"
+    },
+    "max_co": {
+     "default": 1.0,
+     "description": "sets the adaptive time step",
+     "exclusiveMinimum": 0,
+     "maximum": 5,
+     "title": "Max Courant number",
+     "type": "number"
+    },
+    "frame_dt": {
+     "default": 0.05,
+     "exclusiveMinimum": 0,
+     "title": "Animation frame interval (s)",
+     "type": "number"
+    },
+    "avg_start": {
+     "default": 2.0,
+     "description": "skip the start-up transient",
+     "minimum": 0,
+     "title": "Start of time averaging (s)",
+     "type": "number"
+    },
+    "checkpoint_dt": {
+     "default": 0.5,
+     "exclusiveMinimum": 0,
+     "title": "Checkpoint interval (s)",
+     "type": "number"
+    },
+    "steady_iterations": {
+     "default": 300,
+     "maximum": 5000,
+     "minimum": 50,
+     "title": "Steady initialisation iterations",
+     "type": "integer"
+    },
+    "surface_levels": {
+     "default": [
+      6,
+      7
+     ],
+     "maxItems": 2,
+     "minItems": 2,
+     "prefixItems": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "integer"
+      }
+     ],
+     "title": "Surface refinement levels (min, max)",
+     "type": "array"
+    },
+    "box_level": {
+     "default": 4,
+     "maximum": 7,
+     "minimum": 2,
+     "title": "Wake box refinement level",
+     "type": "integer"
+    },
+    "q_iso": {
+     "default": 1000.0,
+     "exclusiveMinimum": 0,
+     "title": "Q-criterion iso value for vortex surfaces",
+     "type": "number"
+    }
+   },
+   "title": "LesParams",
+   "type": "object"
+  },
+  "options_schema": {
+   "properties": {},
+   "title": "LesOptions",
+   "type": "object"
+  },
+  "defaults": {
+   "params": {
+    "end_time": 10.0,
+    "max_co": 1.0,
+    "frame_dt": 0.05,
+    "avg_start": 2.0,
+    "checkpoint_dt": 0.5,
+    "steady_iterations": 300,
+    "surface_levels": [
+     6,
+     7
+    ],
+    "box_level": 4,
+    "q_iso": 1000.0
+   },
+   "options": {}
+  },
+  "kpi_columns": [
+   {
+    "key": "Cd_mean",
+    "unit": "",
+    "better": "lower"
+   },
+   {
+    "key": "Cd_rms",
+    "unit": "",
+    "better": "lower"
+   },
+   {
+    "key": "Cl_mean",
+    "unit": "",
+    "better": "lower"
+   },
+   {
+    "key": "strouhal",
+    "unit": "",
+    "better": "none"
+   },
+   {
+    "key": "sim_time_s",
+    "unit": "s",
+    "better": "none"
+   },
+   {
+    "key": "cells",
+    "unit": "",
+    "better": "none"
+   }
+  ],
+  "objectives": [
+   "Cd_mean",
+   "Cd_rms"
+  ],
+  "walltime": "24:00:00",
+  "resumable": true
+ },
+ {
+  "name": "motorbike_splash",
+  "title": "Water dumped on the motorbike (VOF)",
+  "solver": "openfoam",
+  "params_schema": {
+   "properties": {
+    "end_time": {
+     "default": 2.0,
+     "exclusiveMinimum": 0,
+     "maximum": 10,
+     "title": "Physical time (s)",
+     "type": "number"
+    },
+    "frame_dt": {
+     "default": 0.02,
+     "exclusiveMinimum": 0,
+     "title": "Animation frame interval (s)",
+     "type": "number"
+    },
+    "drop_height": {
+     "default": 1.5,
+     "description": "the bike is 1.35 m tall; the domain is 2 m high",
+     "exclusiveMinimum": 0,
+     "maximum": 1.95,
+     "title": "Bottom of the water block (m)",
+     "type": "number"
+    },
+    "water_depth": {
+     "default": 0.25,
+     "exclusiveMinimum": 0.02,
+     "maximum": 0.45,
+     "title": "Water block thickness (m)",
+     "type": "number"
+    },
+    "water_start": {
+     "default": 0.0,
+     "maximum": 2.5,
+     "minimum": -0.9,
+     "title": "Water block front x (m)",
+     "type": "number"
+    },
+    "water_length": {
+     "default": 2.0,
+     "exclusiveMinimum": 0.1,
+     "maximum": 3.9,
+     "title": "Water block length (m)",
+     "type": "number"
+    },
+    "max_refinement": {
+     "default": 4,
+     "maximum": 5,
+     "minimum": 1,
+     "title": "Interface refinement levels",
+     "type": "integer"
+    },
+    "max_cells": {
+     "default": 2000000,
+     "maximum": 5000000,
+     "minimum": 100000,
+     "title": "Cell limit",
+     "type": "integer"
+    }
+   },
+   "title": "SplashParams",
+   "type": "object"
+  },
+  "options_schema": {
+   "properties": {},
+   "title": "LesOptions",
+   "type": "object"
+  },
+  "defaults": {
+   "params": {
+    "end_time": 2.0,
+    "frame_dt": 0.02,
+    "drop_height": 1.5,
+    "water_depth": 0.25,
+    "water_start": 0.0,
+    "water_length": 2.0,
+    "max_refinement": 4,
+    "max_cells": 2000000
+   },
+   "options": {}
+  },
+  "kpi_columns": [
+   {
+    "key": "peak_down_N_total",
+    "unit": "N",
+    "better": "lower"
+   },
+   {
+    "key": "peak_down_N_rider",
+    "unit": "N",
+    "better": "lower"
+   },
+   {
+    "key": "impulse_Ns_total",
+    "unit": "N\u00b7s",
+    "better": "lower"
+   },
+   {
+    "key": "peak_time_s_total",
+    "unit": "s",
+    "better": "none"
+   },
+   {
+    "key": "final_cells",
+    "unit": "",
+    "better": "none"
+   }
+  ],
+  "objectives": [
+   "peak_down_N_total",
+   "impulse_Ns_total"
+  ],
+  "walltime": "24:00:00",
+  "resumable": false
+ }
+]

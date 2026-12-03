@@ -1,0 +1,124 @@
+import { expect, test, type Page } from "@playwright/test";
+import { MockApi, run } from "./mock-api";
+
+async function open(page: Page, api: MockApi, path: string) {
+  // no console errors on any page
+  const errors: string[] = [];
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  await api.install(page);
+  await page.goto(path);
+  return errors;
+}
+
+test("runs: product tabs, study column and study filter", async ({ page }) => {
+  const api = new MockApi();
+  api.studies.push({ id: "s1", name: "Thickness", product: "crashbox", budget: null,
+                     trials: [{ id: "t1", study_id: "s1", seq: 2, kind: "doe", label: "T2 doe", spec: {}, note: "" }] });
+  api.runs.push(run("r1", "Box D01", { study_id: "s1", trial_id: "t1" }), run("r2", "Hand made"),
+                run("r3", "Ahmed 25", { product: "ahmed", kpis: { Cd: 0.28, Cl: 0.1 } }));
+  const errors = await open(page, api, "/");
+  await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
+  await expect(page.getByText("3 runs")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Thickness · T2" })).toHaveAttribute("href", "/studies?id=s1&trial=t1");
+
+  await page.getByRole("tab", { name: "crashbox" }).click();
+  await expect(page.getByRole("columnheader", { name: /Absorbed energy/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Ahmed 25" })).toHaveCount(0);
+  await page.getByLabel("Filter by study").selectOption("s1");
+  await expect(page.getByRole("link", { name: "Box D01" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Hand made" })).toHaveCount(0);
+  await page.getByLabel("Filter by study").selectOption("none");
+  await expect(page.getByRole("link", { name: "Hand made" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("studies: create two, switch, add a DOE trial after previewing it", async ({ page }) => {
+  const api = new MockApi();
+  const errors = await open(page, api, "/studies");
+  for (const name of ["Box A", "Box B"]) {
+    await page.getByRole("button", { name: "New study" }).click();
+    await page.getByLabel("Name").fill(name);
+    await page.getByRole("button", { name: "Create" }).click();
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+  }
+  const list = page.getByRole("navigation", { name: "Studies" });
+  await list.getByRole("link", { name: /Box A/ }).click();
+  await expect(page.getByRole("heading", { name: "Box A" })).toBeVisible();
+  await expect(page.getByText("(product defaults)")).toBeVisible();
+  await expect(page.getByText(/\$0\.00 of \$100\.00 · 0 of 1000 runs/)).toBeVisible();
+
+  await page.getByRole("button", { name: "New trial" }).click();
+  await page.getByRole("checkbox", { name: /Wall thickness|thickness/i }).check();
+  await page.getByLabel("Designs", { exact: true }).fill("4");
+  await page.getByRole("button", { name: "Preview designs" }).click();
+  await expect(page.getByRole("cell", { name: "D04" })).toBeVisible();
+  // a study without a baseline also runs the unchanged design by default: 4 + 1
+  await expect(page.getByLabel("Also run the unchanged baseline")).toBeChecked();
+  await expect(page.getByText(/Estimate: 5 runs/)).toBeVisible();
+  await page.getByRole("button", { name: "Submit 5 runs" }).click();
+
+  await expect(page.getByRole("button", { name: "T1 doe (4 designs)" })).toBeVisible();
+  await expect(page).toHaveURL(/trial=t/);
+  const submitted = api.calls.find((c) => c.method === "POST" && /\/trials$/.test(c.path))!;
+  expect(submitted.body).toMatchObject({ kind: "doe", include_baseline: true, cluster: "dev-slurm",
+                                         spec: { n: 4, ranges: { thickness: [expect.any(Number), expect.any(Number)] } } });
+  // the ranking shows the trial's designs, best absorbed energy first
+  await expect(page.getByRole("link", { name: "Box A T1 D04" }).first()).toBeVisible();
+  // the other study has no trials: switching shows it empty
+  await list.getByRole("link", { name: /Box B/ }).click();
+  await expect(page.getByText("No trials yet.")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("studies: a trial over the run limit cannot be submitted", async ({ page }) => {
+  const api = new MockApi();
+  api.studies.push({ id: "s1", name: "Tight", product: "crashbox", budget: { max_runs: 3 }, trials: [] });
+  await open(page, api, "/studies?id=s1");
+  await expect(page.getByText(/0 of 3 runs/)).toBeVisible();
+  await page.getByRole("button", { name: "New trial" }).click();
+  await page.getByRole("tab", { name: "Hand-picked designs" }).click();
+  await page.locator("textarea").fill(JSON.stringify([1.5, 1.6, 1.7, 1.8].map((t) => ({ thickness: t }))));
+  await page.getByRole("button", { name: "Preview designs" }).click();
+  await expect(page.getByText(/would exceed the study's limit of 3 runs/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Submit/ })).toBeDisabled();
+});
+
+test("run detail: a walltime failure offers a retry with twice the limit", async ({ page }) => {
+  const api = new MockApi();
+  api.runs.push(run("r1", "Long box", { state: "FAILED", failure: "walltime", walltime: "00:30:00",
+    error: "scheduler state TIMEOUT: the job stopped at the wall-clock limit (00:30:00). Retry it with a longer walltime.",
+    kpis: {} }));
+  const errors = await open(page, api, "/runs/r1");
+  await expect(page.getByText(/stopped at the wall-clock limit/)).toBeVisible();
+  // the crash box cannot continue a job: only Retry is offered
+  await expect(page.getByRole("button", { name: "Resume…" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry…" }).click();
+  await expect(page.getByLabel("Wall-clock limit (HH:MM:SS)")).toHaveValue("01:00:00");
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page).toHaveURL(/\/runs\/r\d+/);
+  const call = api.calls.find((c) => c.path === "/runs/r1/restart")!;
+  expect(call.body).toEqual({ mode: "retry", walltime: "01:00:00" });
+  expect(errors).toEqual([]);
+});
+
+test("chat: offline mode lists local models and locks a Claude chat", async ({ page }) => {
+  const api = new MockApi();
+  api.chats.push({ id: "c1", title: "Old Claude chat", model: "claude-opus-5-5", provider: "anthropic",
+    status: "idle", messages: [{ id: "m1", role: "user", content: "hello", ts: "2026-12-01T10:00:00Z" }],
+    pending: null, usage: {}, updated_at: "2026-12-01T10:00:00Z", study_id: null });
+  const errors = await open(page, api, "/chat?id=c1");
+  await expect(page.getByText("Offline: local LLM only, nothing leaves the site")).toBeVisible();
+  await expect(page.locator("optgroup[label='Local LLM (offline)'] option")).toHaveText(["qwen3.5:35b"]);
+  await expect(page.locator("optgroup[label='Claude API (online)']")).toHaveCount(0);
+  await expect(page.getByText(/which the server's LLM mode \(offline\) does not allow/)).toBeVisible();
+  await expect(page.locator("textarea")).toBeDisabled();
+  expect(errors).toEqual([]);
+});
+
+test("login: an expired session goes to the login page", async ({ page }) => {
+  await page.route("**/api/**", (route) => route.fulfill({ status: 401, contentType: "application/json",
+                                                            body: JSON.stringify({ detail: "login required" }) }));
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/login\?next=%2F/);
+  await expect(page.getByRole("button", { name: /log in|sign in/i })).toBeVisible();
+});

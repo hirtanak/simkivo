@@ -1,5 +1,6 @@
 # Push a tag vX.Y.Z to build the Python packages and publish a GitHub Release with them.
-# The release job runs in the "release" environment (add yourself as required reviewer).
+# The release job runs in the "release" environment; add yourself as required reviewer once the
+# repository is public (private repositories on GitHub Free cannot enforce reviewers).
 name: Release
 
 on:

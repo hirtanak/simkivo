@@ -38,6 +38,8 @@ uv sync --locked && uv run ruff check . && uv run pytest -q
 | Settings → Rules → Rulesets | Ruleset for `main`: block force pushes and deletion, **require status checks** `Python (lint + tests)`, `Dashboard (types + build)`. Pull requests optional while working alone (allow yourself to bypass) |
 | Settings → Advanced Security | Dependabot alerts and security updates: **on**. After making the repository public: CodeQL default setup, secret scanning with push protection, private vulnerability reporting: **on** |
 
+Plan limits: on the GitHub Free plan, environment protection rules (required reviewers) and rulesets / branch protection are **not enforced on private repositories**. They work for free once the repository is public (or on GitHub Pro). Until then, only people with write access can push tags, so only they can trigger a release.
+
 Minutes: on a private repository the Free plan includes 2,000 Linux minutes per month (CI uses about 5 to 8 per run, the integration test about 10). Public repositories use standard runners for free.
 
 ---
@@ -79,5 +81,7 @@ uv sync --locked && uv run ruff check . && uv run pytest -q
 | Settings → Environments | `release` を作り、自分を **Required reviewers** に追加。対象のブランチ・タグは `v*` |
 | Settings → Rules → Rulesets | `main` 用：強制 push と削除を禁止、ステータスチェック `Python (lint + tests)` と `Dashboard (types + build)` の成功を**必須**。一人で開発している間は PR を必須にせず、自分は例外（bypass）にしてよい |
 | Settings → Advanced Security | Dependabot alerts と security updates を**有効**。Public 化後に CodeQL（default setup）、Secret scanning と push protection、Private vulnerability reporting を**有効** |
+
+プランによる制限：GitHub の無料プランでは、Private のリポジトリでは Environment の承認ルール（Required reviewers）と Ruleset・ブランチ保護が**適用されない**。Public にすれば（または GitHub Pro なら）無料で使える。それまでは、タグを push できる（＝リリースを起動できる）のは書き込み権限のある人だけ。
 
 実行時間：Private のリポジトリでは無料プランで Linux 月 2,000 分（CI は 1 回 5〜8 分、結合テストは約 10 分）。Public なら標準の実行環境は無料。

@@ -95,3 +95,19 @@ def test_cluster_state_on_prem(make_client):
     with c:
         assert c.get("/api/clusters/dev/state").json() == {"state": "READY"}
         assert c.get("/api/clusters/nope/check").status_code == 404
+
+
+def test_cluster_state_error_hides_provider_details(make_client):
+    from simkivo_scheduler.providers import ProviderError
+
+    class Broken:
+        async def detail(self):
+            raise ProviderError("pcluster failed: https://internal.example/endpoint account 123456789012")
+
+    c, fake = make_client(None)
+    fake.provider = Broken()
+    with c:
+        body = c.get("/api/clusters/dev/state").json()
+    assert body["state"] == "UNKNOWN"
+    assert "internal.example" not in body["error"] and "123456789012" not in body["error"]
+    assert "simkivo cluster-status dev" in body["error"]

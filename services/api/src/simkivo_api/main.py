@@ -172,8 +172,12 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         """Provider state: always READY on-prem; head node / fleet for cloud clusters."""
         try:
             return await _cluster(request, name).provider.detail()
-        except (ProviderError, ValueError) as e:
-            return {"state": "UNKNOWN", "error": str(e)}
+        except (ProviderError, ValueError):
+            # details (CLI output, endpoints) stay in the server log, not in the response
+            logging.getLogger(__name__).warning("cluster %s: provider state failed", name, exc_info=True)
+            return {"state": "UNKNOWN",
+                    "error": f"could not read the cloud state; see the API log or run "
+                             f"`simkivo cluster-status {name}` on the server"}
 
     @app.get("/api/products")
     def products() -> list[dict]:

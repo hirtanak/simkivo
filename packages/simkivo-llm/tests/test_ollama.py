@@ -85,7 +85,8 @@ async def test_run_tools_loop_with_approval():
 def test_registry_and_pricing(monkeypatch):
     monkeypatch.setenv("SIMKIVO_OLLAMA_URL", "http://ollama.example:11434")
     p = create_provider({"type": "ollama", "model": "x"})
-    assert str(p._client.base_url).startswith("http://ollama.example:11434")
+    url = p._client.base_url
+    assert (url.scheme, url.host, url.port) == ("http", "ollama.example", 11434)
     with pytest.raises(NotImplementedError):
         create_provider({"type": "anthropic", "model": "x"})
     cost = Pricing(input=4, output=20, cache_read=0.2).cost(

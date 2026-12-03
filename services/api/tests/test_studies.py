@@ -129,3 +129,32 @@ def test_refine_on_a_wide_pareto_front_keeps_the_top_k(make_client):
         # the two highest-energy designs of the front, not the whole parent range
         assert prev["spec"]["elite_run_ids"] == [r["runs"][4]["id"], r["runs"][3]["id"]]
         assert prev["spec"]["ranges"]["thickness"] == [2.0, 2.2]
+
+
+def test_rank_runs_keeps_the_baseline_off_the_pareto_front(make_client):
+    import asyncio
+
+    from conftest import USER
+    from simkivo_api.chat import Toolbox
+
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        st = _study(client)
+        body = {"kind": "manual", "cluster": "dev", "include_baseline": True,
+                "spec": {"designs": [{"thickness": 1.8}, {"thickness": 2.0}]}}
+        runs = client.post(f"/api/studies/{st['id']}/trials", json=body).json()["runs"]
+        for run in runs:
+            wait_state(client, run["id"], DONE)
+        db = client.app.state.db
+        # the baseline (runs[0]) would dominate the 2.0 mm design if it were a candidate
+        for run, (e, f) in zip(runs, [(1000, 100), (990, 150), (1010, 160)], strict=True):
+            db.update(run["id"], kpis={"absorbed_energy_J": e, "peak_force_kN": f})
+        tb = Toolbox(client.app.state.runner, USER)
+        out = asyncio.run(tb.rank_runs(study_id=st["id"]))
+        assert out["sort_by"] == "absorbed_energy_J" and out["baseline"] == runs[0]["label"]
+        assert set(out["pareto_optimal"]) == {runs[1]["label"], runs[2]["label"]}
+        assert out["baseline_kpis"] == {"absorbed_energy_J": 1000, "peak_force_kN": 100}
+        row = next(r for r in out["ranking"] if r["id"] == runs[2]["id"])
+        assert row["vs_baseline"]["peak_force_kN"] == {"pct": 60.0, "verdict": "worse"}
+        assert row["vs_baseline"]["absorbed_energy_J"]["verdict"] == "better"
+        assert row["mass_kg"] > 0

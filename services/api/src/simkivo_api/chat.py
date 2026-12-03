@@ -34,6 +34,9 @@ from .studies import Studies, owned_run, plan_designs, resolve_design
 log = logging.getLogger(__name__)
 MAX_STEPS = 12
 WAIT_LIMIT_S = 900
+EMPTY_RETRIES = 2
+CONTINUE = ("(Your last answer was empty. Continue with the task: call the next tool, or answer "
+            "the user if it is done.)")
 
 
 def _now() -> str:
@@ -387,7 +390,8 @@ class Toolbox:
         return {"id": st.id, "name": st.name, "product": st.product, "status": st.status,
                 "description": st.description, "objectives": d["objectives"],
                 "baseline": {"id": base.id, "label": base.label} if base else None,
-                "runs": d["runs"], "completed": d["completed"], "best": d["best"],
+                "trials_count": d["trials_count"], "runs_total": d["runs"],
+                "runs_completed": d["completed"], "best": d["best"],
                 "trials": [{k: t.get(k) for k in ("id", "seq", "label", "kind", "parent_trial_id",
                                                    "note", "runs", "completed", "active", "best")}
                            | {"spec": {k: v for k, v in t["spec"].items()
@@ -460,13 +464,24 @@ class Toolbox:
         front: list[str] = []
         if second_objective:
             objs = {sort_by: better[sort_by], second_objective: better[second_objective]}
-            front = [done[i].label for i in pareto([r.kpis for r in done], objs)]
+            # designs only, as on the study page: the baseline is the reference, not a candidate
+            cands = [r for r in done if not base or r.id != base.id]
+            front = [cands[i].label for i in pareto([r.kpis for r in cands], objs)]
         return {
             "sort_by": sort_by, "better": better[sort_by], "baseline": base.label if base else None,
+            "baseline_kpis": ({k: base.kpis.get(k) for k in filter(None, (sort_by, second_objective))}
+                              if base else None),
             "pending": [r.label for r in runs if not r.is_terminal],
             "ranking": [{"rank": i + 1, "label": r.label, "id": r.id, sort_by: r.kpis[sort_by],
                          **({second_objective: r.kpis.get(second_objective)} if second_objective else {}),
-                         "change_vs_baseline_pct": pct(r, sort_by), "params": r.params}
+                         # per objective: % change and whether that is better or worse, so the
+                         # answer never has to work out the sign itself
+                         "vs_baseline": {k: {"pct": pct(r, k), "verdict": verdict(pct(r, k), better[k])}
+                                         for k in filter(None, (sort_by, second_objective))}
+                         if base and r.id != base.id else None,
+                         "params": r.params,
+                         **({"mass_kg": est["tube_mass_kg"]}
+                            if (est := _derived(product, r.params)).get("tube_mass_kg") else {})}
                         for i, r in enumerate(done[:30])],
             "pareto_optimal": front,
             "study_url": (f"/studies?id={study.id}" + (f"&trial={trial_id}" if trial_id else "")
@@ -579,11 +594,19 @@ How to work:
   parent_trial_id. submit_study (new study + first trial in one call) also works. Then
   wait_for_runs (call again if not all finished) and rank_runs with study_id/trial_id; give the
   study_url so the user can open the scatter / Pareto view.
-- submit_run, submit_study, create_trial and cancel_run ask the user for approval; if rejected,
-  ask what to change.
+- submit_run, submit_study, create_trial and cancel_run show the user an approval card with the
+  exact designs; that card IS the confirmation. When the user has asked for runs, call the tool
+  right away - never ask "shall I proceed?" in text first. If rejected, ask what to change.
+- Words: a trial is one batch of runs (T1, T2, ...); a run is one simulation. Count them apart.
+  Trial kinds: doe (ranges), manual (explicit designs the user lists), refine (narrow around
+  the best designs of a parent trial). Designs the user spells out are a manual trial.
 - After submitting, call wait_for_runs, then report the KPIs with units and compare against the
   baseline with compare_runs (baseline_run_id = the original design). Quote the
-  change_vs_baseline_pct values as given; do not recompute them.
+  change_vs_baseline_pct / vs_baseline values and verdicts as given; do not recompute them
+  (a higher peak force is worse even when it is "+%").
+- Judge differences honestly: KPI changes below about 0.5 % are within noise; say so rather
+  than calling them improvements. In the crash box the absorbed energy is capped by the impact
+  energy (initial_kinetic_energy_J), so peak force, crush length and mass usually decide.
 - Units: crash box geometry in mm, impact speed in m/s, mass in kg; Ahmed body geometry in mm.
 - Say when a number is an estimate (check_design) rather than a simulation result.
 - Mention dashboard links as plain paths like /runs/<id> or /compare?ids=a,b.
@@ -719,9 +742,19 @@ class ChatService:
             for _ in range(MAX_STEPS):
                 chat = self._set_status(self.store.get(chat_id), "thinking")
                 provider = self.provider_for(chat.model or None)
-                resp = await provider.chat([_to_message(m) for m in chat.messages],
-                                                tools=specs, system=system)
+                messages = [_to_message(m) for m in chat.messages]
+                resp = await provider.chat(messages, tools=specs, system=system)
                 usage = dict(chat.usage or {})
+                # a local model sometimes stops after tool results with neither text nor a call;
+                # ask again (not saved) instead of ending the turn silently
+                for _ in range(EMPTY_RETRIES):
+                    if resp.message.tool_calls or resp.message.content.strip():
+                        break
+                    log.info("chat %s: empty answer, asking again", chat_id)
+                    usage["input_tokens"] = usage.get("input_tokens", 0) + resp.usage.input_tokens
+                    usage["output_tokens"] = usage.get("output_tokens", 0) + resp.usage.output_tokens
+                    resp = await provider.chat(messages + [Message(role="user", content=CONTINUE)],
+                                               tools=specs, system=system)
                 usage["input_tokens"] = usage.get("input_tokens", 0) + resp.usage.input_tokens
                 usage["output_tokens"] = usage.get("output_tokens", 0) + resp.usage.output_tokens
                 usage["cost_usd"] = round(usage.get("cost_usd", 0.0)

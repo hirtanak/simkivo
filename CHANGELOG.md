@@ -7,12 +7,14 @@
 - **Database migrations** (Alembic): the API upgrades the schema when it starts and keeps a copy of the previous database (`simkivo.db.bak-<revision>`, or `.bak-v0.1.0`). A v0.1.0 database is recognised and upgraded in place. `simkivo-api db current | upgrade | history`.
 - **Product-agnostic study views**: each product declares its default objectives, and each KPI is "lower", "higher" or "none" (diagnostics such as the cell count). The Study page picks its axes and ranking from these (selectable ranking KPI), and the Pareto front handles mixed directions (for example, maximise absorbed energy and minimise peak force). Runs and Compare follow the same definitions as the chat tools.
 - **Studies and trials** (new Studies page, replaces Study): a study is one design task (product, objectives, baseline) and holds trials, each a batch of runs: a Latin-hypercube DOE, hand-picked designs, or a refinement around the best designs of an earlier trial (shown as a tree). Switch between studies in the side list, view all trials or one, preview the designs before submitting. Chats can belong to a study: the assistant knows its trials and adds new ones there (`list_studies`, `get_study`, `create_study`, `create_trial`; `submit_study` and `rank_runs` take a study). Runs grouped by label in v0.1.0 are imported as studies; old `/study` links open them. The Runs page shows each run's study and trial (linked) and filters by study.
+- **Chat assistant**: calls approval tools directly (the approval card is the confirmation) instead of asking in text; an empty model answer is retried instead of ending the turn; `rank_runs` keeps the baseline off the Pareto front and gives a better/worse verdict per objective (and the crash box mass).
 
 **日本語**
 
 - **データベースのマイグレーション**（Alembic）：API の起動時にスキーマを最新にし、更新前のデータベースの複製（`simkivo.db.bak-<リビジョン>`、v0.1.0 からは `.bak-v0.1.0`）を残す。v0.1.0 のデータベースもそのまま更新できる。`simkivo-api db current | upgrade | history`。
 - **製品に依存しない Study 画面**：製品ごとに既定の目的を定め、各 KPI を「小さいほど良い」「大きいほど良い」「なし」（セル数などの参考値）に分類した。Study 画面はこれに従って軸とランキングを決め（ランキングの KPI は選べる）、向きの異なる目的（吸収エネルギーは最大化、ピーク荷重は最小化など）のパレートにも対応した。Runs と Compare も Chat のツールと同じ定義を使う。
 - **スタディと試行**（新しい Studies 画面。Study 画面を置き換える）：スタディは 1 つの設計課題（製品、目的、基準ラン）で、ランのまとまりである試行を持つ。試行は、ラテン超方格の DOE、手で選んだ案、前の試行の上位案の周りに範囲を絞った DOE のいずれか（派生関係を木で表示）。左の一覧でスタディを切り替え、全試行または 1 つの試行を表示し、投入前に案を確認できる。Chat の会話をスタディに紐づけると、アシスタントがその試行を把握し、新しい試行をそこへ追加する（`list_studies`、`get_study`、`create_study`、`create_trial`。`submit_study` と `rank_runs` もスタディを受け取る）。v0.1.0 でラベルによってまとめていたランはスタディとして取り込み、古い `/study` のリンクはそれを開く。Runs 画面に各ランのスタディと試行（リンク付き）を表示し、スタディで絞り込める。
+- **Chat アシスタント**：承認が必要なツールは、文章で確認せずに直接呼ぶ（承認カードが確認になる）。モデルの返答が空のときは、ターンを終えずに再度問い合わせる。`rank_runs` はパレートから基準ランを除き、目的ごとに改善・悪化の判定（クラッシュボックスでは質量も）を返す。
 
 ## 0.1.0 — first public release
 

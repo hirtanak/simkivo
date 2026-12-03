@@ -225,3 +225,15 @@ def test_study_chat_adds_trials_to_its_study(make_client):
         assert f'study_id {st["id"]}' in seen_systems[0]
         ranked = last_tool(c, "rank_runs")["content"]
         assert '"sort_by": "absorbed_energy_J"' in ranked and f"/studies?id={st['id']}" in ranked
+
+
+def test_empty_answer_is_retried_not_ended(make_client):
+    llm = ScriptedLLM([say(""), say("ここまでの結果です")])
+    client, _ = make_client(None, llm=lambda *a: llm)
+    with client:
+        chat = client.post("/api/chats").json()
+        client.post(f"/api/chats/{chat['id']}/messages", json={"text": "要約して"})
+        c = wait_chat(client, chat["id"], {"idle", "error"})
+        answers = [m["content"] for m in c["messages"] if m["role"] == "assistant"]
+        assert answers == ["ここまでの結果です"]  # the empty reply is not kept
+        assert "empty" in llm.seen[1][-1].content  # the retry asked the model to continue

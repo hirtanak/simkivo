@@ -2,7 +2,7 @@ import sqlite3
 
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
-from simkivo_api import auth, clusters, migrate  # noqa: F401  (register their models)
+from simkivo_api import auth, cloud, clusters, migrate  # noqa: F401  (register their models)
 from simkivo_api.db import Base, Database, Run
 from sqlalchemy import create_engine
 

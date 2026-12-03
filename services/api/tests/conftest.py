@@ -97,7 +97,8 @@ def make_client(tmp_path):
     clusters = tmp_path / "clusters.yaml"
     clusters.write_text("clusters:\n  dev:\n    scheduler: slurm\n    transport: {type: local}\n")
 
-    def factory(result_dir: Path | None, final=JobState.COMPLETED, llm=None, reason=None):
+    def factory(result_dir: Path | None, final=JobState.COMPLETED, llm=None, reason=None,
+                cloud_loader=None):
         fake = FakeCluster(result_dir, final, reason)
 
         def runner_factory(db, config, data_dir, broker):
@@ -106,7 +107,7 @@ def make_client(tmp_path):
         if not (tmp_path / "data" / "simkivo.db").exists():
             add_user(tmp_path / "data")
         app = create_app(tmp_path / "data", str(clusters), runner_factory=runner_factory,
-                         llm_factory=llm)
+                         llm_factory=llm, cloud_loader=cloud_loader)
         return LoggedInClient(app), fake
     return factory
 

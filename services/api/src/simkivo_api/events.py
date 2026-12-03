@@ -16,7 +16,8 @@ class Broker:
         data = json.dumps({k: v for k, v in event.items() if k != "owner"}, default=str)
         for q in list(self._subs):
             sub_owner = getattr(q, "owner", None)
-            if sub_owner is not None and owner != sub_owner:  # unowned events go nowhere
+            # unowned events go nowhere; "*" = shared state (clusters, cloud servers) for everyone
+            if sub_owner is not None and owner not in (sub_owner, "*"):
                 continue
             if q.qsize() < 1000:  # drop for stalled clients instead of growing forever
                 q.put_nowait(data)

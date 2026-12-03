@@ -37,7 +37,8 @@ class CommandResult:
 
 class Transport(ABC):
     @abstractmethod
-    async def run(self, cmd: str, check: bool = True) -> CommandResult: ...
+    async def run(self, cmd: str, check: bool = True, input: str | None = None) -> CommandResult:
+        """Run in a login shell. `input` goes to stdin (keeps secrets off the command line)."""
 
     @abstractmethod
     async def write_text(self, remote_path: str, content: str, mode: int = 0o644) -> None: ...
@@ -63,12 +64,13 @@ class Transport(ABC):
 class LocalTransport(Transport):
     """Runs on this machine; for a scheduler installed locally and for tests."""
 
-    async def run(self, cmd: str, check: bool = True) -> CommandResult:
+    async def run(self, cmd: str, check: bool = True, input: str | None = None) -> CommandResult:
         proc = await asyncio.create_subprocess_exec(
-            "bash", "-lc", cmd, stdin=asyncio.subprocess.DEVNULL,
+            "bash", "-lc", cmd,
+            stdin=asyncio.subprocess.PIPE if input is not None else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
-        out, err = await proc.communicate()
+        out, err = await proc.communicate(input.encode() if input is not None else None)
         result = CommandResult(proc.returncode or 0, out.decode(), err.decode())
         return result.check(cmd) if check else result
 
@@ -113,6 +115,7 @@ class SSHTransport(Transport):
         self.known_hosts = os.path.expanduser(known_hosts) if known_hosts else ()
         self.strict_host_key = strict_host_key
         self._conn: asyncssh.SSHClientConnection | None = None
+        self._jump: asyncssh.SSHClientConnection | None = None
         self._lock = asyncio.Lock()
 
     async def _connection(self) -> asyncssh.SSHClientConnection:
@@ -126,9 +129,16 @@ class SSHTransport(Transport):
                 }
                 if self.key_file:
                     opts["client_keys"] = [self.key_file]
-                if self.jump_host:
-                    opts["tunnel"] = self.jump_host
                 try:
+                    if self.jump_host:
+                        # the jump host uses the same key and known_hosts as the target (a cloud
+                        # cluster's manager VM and its private nodes share both)
+                        juser, _, jaddr = self.jump_host.rpartition("@")
+                        jhost, _, jport = jaddr.partition(":")
+                        self._jump = await asyncssh.connect(
+                            jhost, **{**opts, "username": juser or self.user,
+                                      "port": int(jport or 22)})
+                        opts["tunnel"] = self._jump
                     self._conn = await asyncssh.connect(self.host, **opts)
                 except (OSError, asyncssh.Error) as e:
                     raise TransportError(
@@ -136,12 +146,13 @@ class SSHTransport(Transport):
                     ) from e
             return self._conn
 
-    async def run(self, cmd: str, check: bool = True) -> CommandResult:
+    async def run(self, cmd: str, check: bool = True, input: str | None = None) -> CommandResult:
         conn = await self._connection()
         # Login shell so that `module`, scheduler PATH and site profiles are loaded.
-        # stdin closed: a command that falls back to reading stdin (e.g. `tail` with no file)
-        # must not hang the connection
-        proc = await conn.run(f"bash -lc {shlex.quote(cmd)}", check=False, stdin=asyncssh.DEVNULL)
+        # stdin closed unless input is given: a command that falls back to reading stdin
+        # (e.g. `tail` with no file) must not hang the connection
+        stdin = {"input": input} if input is not None else {"stdin": asyncssh.DEVNULL}
+        proc = await conn.run(f"bash -lc {shlex.quote(cmd)}", check=False, **stdin)
         result = CommandResult(
             proc.exit_status if proc.exit_status is not None else -1,
             str(proc.stdout or ""),
@@ -169,7 +180,8 @@ class SSHTransport(Transport):
         await asyncssh.scp((conn, remote_path), str(local_path), recurse=True)
 
     async def close(self) -> None:
-        if self._conn is not None:
-            self._conn.close()
-            await self._conn.wait_closed()
-            self._conn = None
+        for conn in (self._conn, self._jump):
+            if conn is not None:
+                conn.close()
+                await conn.wait_closed()
+        self._conn = self._jump = None

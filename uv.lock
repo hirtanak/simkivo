@@ -10,6 +10,7 @@ resolution-markers = [
 [manifest]
 members = [
     "simkivo-api",
+    "simkivo-cloud",
     "simkivo-llm",
     "simkivo-model",
     "simkivo-scheduler",
@@ -2581,6 +2582,7 @@ dependencies = [
     { name = "alembic" },
     { name = "fastapi" },
     { name = "numpy" },
+    { name = "simkivo-cloud" },
     { name = "simkivo-llm" },
     { name = "simkivo-model" },
     { name = "simkivo-scheduler" },
@@ -2599,6 +2601,7 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.13" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "numpy", specifier = ">=1.26" },
+    { name = "simkivo-cloud", editable = "packages/simkivo-cloud" },
     { name = "simkivo-llm", editable = "packages/simkivo-llm" },
     { name = "simkivo-llm", extras = ["anthropic"], marker = "extra == 'online'", editable = "packages/simkivo-llm" },
     { name = "simkivo-model", editable = "packages/simkivo-model" },
@@ -2608,6 +2611,24 @@ requires-dist = [
     { name = "vtk", specifier = ">=9.3" },
 ]
 provides-extras = ["online"]
+
+[[package]]
+name = "simkivo-cloud"
+version = "0.1.1"
+source = { editable = "packages/simkivo-cloud" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "simkivo-scheduler" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "pydantic", specifier = ">=2.8" },
+    { name = "simkivo-scheduler", editable = "packages/simkivo-scheduler" },
+]
+provides-extras = ["azure"]
 
 [[package]]
 name = "simkivo-llm"
@@ -2685,6 +2706,7 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "ruff" },
     { name = "simkivo-api" },
+    { name = "simkivo-cloud" },
     { name = "simkivo-llm", extra = ["anthropic"] },
     { name = "simkivo-model" },
     { name = "simkivo-scheduler" },
@@ -2699,6 +2721,7 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=0.24" },
     { name = "ruff", specifier = ">=0.6" },
     { name = "simkivo-api", editable = "services/api" },
+    { name = "simkivo-cloud", editable = "packages/simkivo-cloud" },
     { name = "simkivo-llm", extras = ["anthropic"], editable = "packages/simkivo-llm" },
     { name = "simkivo-model", editable = "packages/simkivo-model" },
     { name = "simkivo-scheduler", editable = "packages/simkivo-scheduler" },

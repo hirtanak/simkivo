@@ -1,0 +1,559 @@
+"""Azure CycleCloud provisioner.
+
+Server: a resource group per server holding the network, the CycleCloud VM (Marketplace image,
+system-assigned identity), its public IP (HTTPS and SSH from the user's address only) and a storage
+account for the CycleCloud locker (`server.bicep`). The identity gets Contributor, Storage Account
+Contributor and Storage Blob Data Contributor on the subscription, as in Microsoft's CycleCloud
+Workspace for Slurm. CycleCloud is then set up over SSH with the same script that workspace uses
+(`cyclecloud_install.py`, pinned to a release and checked by SHA-256): admin user, terms, the
+subscription as the default account (managed identity), the locker. The admin password is sent
+on the SSH session's stdin; it never appears in the template, the VM metadata or Simkivo's logs.
+
+Clusters are created from the templates that ship with the server (Slurm, OpenPBS), placed in the
+server's resource group, and reached over SSH through the CycleCloud VM as jump host.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import re
+import secrets
+import shlex
+import string
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+import httpx
+from pydantic import BaseModel, Field
+
+from ..base import Check, CloudError, CloudProvisioner, Plan, PlanItem, Progress
+from .az import az as _az
+from .az import vm_hourly_usd
+
+CCWS_TAG = "2026.11.25"
+CC_INSTALL_URL = ("https://raw.githubusercontent.com/Azure/cyclecloud-slurm-workspace/"
+                  f"{CCWS_TAG}/bicep/files-to-load/cyclecloud_install.py")
+CC_INSTALL_SHA256 = "b943b1709d8a59a4b3e4ffaf9952bf0e653447614456c26ef570e6237446ec3d"
+IMAGE_URN = "azurecyclecloud:azure-cyclecloud:cyclecloud8-gen2"
+ROLES = ("Contributor", "Storage Account Contributor", "Storage Blob Data Contributor")
+BICEP = Path(__file__).with_name("server.bicep")
+NAME = re.compile(r"^[a-z][a-z0-9-]{1,20}$")
+
+
+class ServerSpec(BaseModel):
+    region: str = Field("japaneast", title="Azure region")
+    vm_size: str = Field("Standard_D4s_v3", title="CycleCloud VM size")
+    admin_user: str = Field("cycleadmin", pattern=r"^[a-z][a-z0-9_]{2,30}$",
+                            title="Admin user (CycleCloud and SSH)")
+    allowed_ip: str | None = Field(None, title="Your public IP or CIDR (blank: detect)",
+                                   pattern=r"^\d{1,3}(\.\d{1,3}){3}(/\d{1,2})?$")
+    image_version: str = Field("latest", title="CycleCloud image version")
+    vnet_cidr: str = "10.40.0.0/16"
+    cyclecloud_subnet_cidr: str = "10.40.0.0/24"
+    compute_subnet_cidr: str = "10.40.1.0/24"
+
+
+class ClusterSpec(BaseModel):
+    scheduler: Literal["slurm", "pbs"] = Field("slurm", title="Scheduler")
+    scheduler_vm_size: str = Field("Standard_D4s_v3", title="Scheduler VM size")
+    compute_vm_size: str = Field("Standard_F4s_v2", title="Compute VM size")
+    max_compute_nodes: int = Field(2, ge=1, le=100, title="Maximum compute nodes")
+    spot: bool = Field(False, title="Spot compute nodes (cheaper, can be evicted)")
+    image: str = Field("microsoft-dsvm:ubuntu-hpc:2204:latest", title="Node image")
+    idle_stop_minutes: int | None = Field(60, ge=10, title="Stop the cluster after this many idle minutes")
+
+
+Az = Callable[..., Awaitable[Any]]
+
+
+def _password() -> str:
+    """16+ characters with all four classes (CycleCloud wants three of four)."""
+    alphabet = string.ascii_letters + string.digits
+    core = "".join(secrets.choice(alphabet) for _ in range(20))
+    return core + secrets.choice(string.ascii_uppercase) + secrets.choice(string.digits) + "#a"
+
+
+class AzureCycleCloud(CloudProvisioner):
+    kind = "azure-cyclecloud"
+    title = "Azure CycleCloud"
+
+    def __init__(self, workdir: Path, az: Az = _az, connect: Callable[..., Any] | None = None,
+                 http: httpx.AsyncClient | None = None) -> None:
+        super().__init__(workdir)
+        self.az, self.http = az, http
+        self._connect = connect or self._ssh
+
+    # -- helpers ------------------------------------------------------------------------
+
+    @staticmethod
+    def _ssh(**kw: Any) -> Any:
+        from simkivo_scheduler.transport import SSHTransport
+
+        return SSHTransport(**kw)
+
+    def _secrets(self, name: str) -> dict[str, str]:
+        f = self.server_dir(name) / "secrets.json"
+        if not f.exists():
+            raise CloudError(f"secrets of server {name!r} are missing ({f})")
+        return json.loads(f.read_text())
+
+    def _cc(self, server: dict[str, Any]) -> Any:
+        """SSH session on the CycleCloud VM as the admin user."""
+        d = self.server_dir(server["name"])
+        return self._connect(host=server["public_ip"], user=server["admin_user"],
+                             key_file=str(d / "id_rsa"), known_hosts=str(d / "known_hosts"))
+
+    async def _my_ip(self) -> str:
+        client = self.http or httpx.AsyncClient(timeout=10)
+        try:
+            r = await client.get("https://api.ipify.org")
+            r.raise_for_status()
+            ip = r.text.strip()
+        except httpx.HTTPError as e:
+            raise CloudError("could not detect your public IP; enter it in the form") from e
+        finally:
+            if self.http is None:
+                await client.aclose()
+        if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", ip):
+            raise CloudError(f"unexpected public IP answer {ip!r}; enter it in the form")
+        return ip
+
+    async def _families(self, region: str, sizes: set[str]) -> dict[str, tuple[str, int]]:
+        """size -> (quota family, vCPUs)"""
+        out = {}
+        for size in sorted(sizes):  # --size matches substrings: keep the exact name
+            skus = await self.az("vm", "list-skus", "-l", region, "--resource-type",
+                                 "virtualMachines", "--size", size)
+            for s in skus:
+                if s["name"] != size or s.get("restrictions"):
+                    continue  # not offered to this subscription in this region
+                caps = {c["name"]: c["value"] for c in s.get("capabilities") or []}
+                out[s["name"]] = (s.get("family", ""), int(caps.get("vCPUs", 0)))
+        return out
+
+    # -- interface ----------------------------------------------------------------------
+
+    def schema(self, what: Literal["server", "cluster"]) -> dict[str, Any]:
+        return (ServerSpec if what == "server" else ClusterSpec).model_json_schema()
+
+    async def preflight(self, spec: dict[str, Any]) -> list[Check]:
+        s = ServerSpec.model_validate(spec)
+        checks: list[Check] = []
+        try:
+            acct = await self.az("account", "show")
+        except CloudError as e:
+            return [Check("Azure CLI login", False, str(e), "run `az login` on the Simkivo server")]
+        sub = acct["id"]
+        checks.append(Check("Azure CLI login", True, f"subscription \"{acct['name']}\""))
+        me = await self.az("ad", "signed-in-user", "show", "--query", "id", "-o", "tsv", parse=False)
+        roles = await self.az("role", "assignment", "list", "--assignee", me.strip(),
+                              "--scope", f"/subscriptions/{sub}", "--include-inherited",
+                              "--query", "[].roleDefinitionName")
+        can_assign = bool({"Owner", "User Access Administrator"} & set(roles))
+        checks.append(Check("Permission to assign roles", can_assign,
+                            ", ".join(sorted(set(roles))) or "no roles",
+                            "" if can_assign else "needs Owner or User Access Administrator on the subscription"))
+        for ns in ("Microsoft.Compute", "Microsoft.Network", "Microsoft.Storage"):
+            state = (await self.az("provider", "show", "-n", ns, "--query", "registrationState",
+                                   "-o", "tsv", parse=False)).strip()
+            checks.append(Check(f"Resource provider {ns}", state == "Registered", state,
+                                "" if state == "Registered" else f"az provider register -n {ns}"))
+        terms = await self.az("vm", "image", "terms", "show", "--urn", f"{IMAGE_URN}:latest")
+        checks.append(Check("CycleCloud Marketplace terms", bool(terms.get("accepted")),
+                            "accepted" if terms.get("accepted") else "not accepted yet",
+                            "" if terms.get("accepted") else "accepted during creation"))
+        fam = await self._families(s.region, {s.vm_size})
+        if s.vm_size not in fam:
+            checks.append(Check("VM size", False, f"{s.vm_size} not offered in {s.region}"))
+        else:
+            family, vcpus = fam[s.vm_size]
+            usage = await self.az("vm", "list-usage", "-l", s.region)
+            quota = next((u for u in usage if u["name"]["value"].lower() == family.lower()), None)
+            free = int(quota["limit"]) - int(quota["currentValue"]) if quota else 0
+            checks.append(Check(f"Quota for {s.vm_size} ({family})", free >= vcpus,
+                                f"{free} of {quota['limit'] if quota else 0} vCPU free, needs {vcpus}",
+                                "" if free >= vcpus else "request more quota or pick another size"))
+        return checks
+
+    async def plan(self, what: Literal["server", "cluster"], spec: dict[str, Any],
+                   server: dict[str, Any] | None = None) -> Plan:
+        if what == "server":
+            s = ServerSpec.model_validate(spec)
+            price = await vm_hourly_usd(s.region, s.vm_size, client=self.http)
+            return Plan("server", f"Azure CycleCloud server in {s.region}", items=[
+                PlanItem("CycleCloud server VM", s.vm_size, 1, price),
+                PlanItem("Disks (OS + CycleCloud data, Standard SSD)", "StandardSSD_LRS", 2, None,
+                         "month", "a few USD per month each"),
+                PlanItem("Public IP (Standard, static)", "Standard", 1, None, "month",
+                         "about 4 USD per month"),
+                PlanItem("Storage account (CycleCloud locker)", "Standard_LRS", 1, None, "month",
+                         "cents per month for cluster-init files"),
+            ], steps=[
+                "create a resource group and an SSH key and admin password (stored on this server only)",
+                "accept the CycleCloud Marketplace terms if needed",
+                "deploy the network, storage account and CycleCloud VM (Bicep)",
+                ("give the VM's identity Contributor, Storage Account Contributor and Storage Blob "
+                "Data Contributor on the subscription"),
+                "set up CycleCloud over SSH (admin user, account, locker)",
+            ], warnings=[
+                ("The CycleCloud VM's identity can change any resource in the subscription "
+                "(the layout Microsoft uses for CycleCloud Workspace for Slurm)."),
+                f"HTTPS and SSH of the CycleCloud VM are open only to {s.allowed_ip or 'your current public IP'}.",
+                "The VM runs (and costs) until you stop or delete the server.",
+            ])
+        c = ClusterSpec.model_validate(spec)
+        region = (server or {}).get("region", "japaneast")
+        sched = await vm_hourly_usd(region, c.scheduler_vm_size, client=self.http)
+        node = await vm_hourly_usd(region, c.compute_vm_size, spot=c.spot, client=self.http)
+        warnings = await self._quota_warnings(region, c)
+        return Plan("cluster", f"{'Slurm' if c.scheduler == 'slurm' else 'OpenPBS'} cluster "
+                    f"on {(server or {}).get('name', '?')}", items=[
+            PlanItem("Scheduler node (also the shared NFS home)", c.scheduler_vm_size, 1, sched),
+            PlanItem(f"Compute nodes, only while jobs run (up to {c.max_compute_nodes})",
+                     c.compute_vm_size + (" Spot" if c.spot else ""), c.max_compute_nodes, node,
+                     note="started and stopped by the scheduler's autoscaling"),
+        ], steps=[
+            f"create the cluster from the {c.scheduler} template on the CycleCloud server",
+            "start it and wait for the scheduler node",
+            "register it in Simkivo (SSH through the CycleCloud VM)",
+        ], warnings=warnings + ([] if c.idle_stop_minutes else [
+            "Without idle stop, the scheduler node runs until you stop the cluster."]))
+
+    async def _quota_warnings(self, region: str, c: ClusterSpec) -> list[str]:
+        fam = await self._families(region, {c.scheduler_vm_size, c.compute_vm_size})
+        missing = [x for x in (c.scheduler_vm_size, c.compute_vm_size) if x not in fam]
+        if missing:
+            return [f"{', '.join(missing)} is not offered to this subscription in {region}."]
+        need: dict[str, int] = {}
+        need[fam[c.scheduler_vm_size][0]] = fam[c.scheduler_vm_size][1]
+        if c.spot:
+            need["lowPriorityCores"] = fam[c.compute_vm_size][1] * c.max_compute_nodes
+        else:
+            f, v = fam[c.compute_vm_size]
+            need[f] = need.get(f, 0) + v * c.max_compute_nodes
+        usage = {u["name"]["value"].lower(): u for u in await self.az("vm", "list-usage", "-l", region)}
+        out = []
+        for family, vcpus in need.items():
+            u = usage.get(family.lower())
+            free = int(u["limit"]) - int(u["currentValue"]) if u else 0
+            if free < vcpus:
+                out.append(f"Quota: {family} has {free} vCPU free in {region}; this cluster can "
+                           f"use up to {vcpus}. Lower the node count or request more quota.")
+        return out
+
+    # -- server -------------------------------------------------------------------------
+
+    async def create_server(self, name: str, spec: dict[str, Any], progress: Progress) -> dict[str, Any]:
+        if not NAME.match(name):
+            raise CloudError("server names: lower-case letters, digits and '-', 2-21 characters")
+        s = ServerSpec.model_validate(spec)
+        d = self.server_dir(name)
+        rg = f"simkivo-{name}"
+
+        await progress("secrets", "running", "SSH key and admin password")
+        if not (d / "id_rsa").exists():  # PEM: the CycleCloud CLI's Python cannot read the new format
+            proc = await asyncio.create_subprocess_exec(
+                "ssh-keygen", "-q", "-m", "PEM", "-t", "rsa", "-b", "4096", "-N", "",
+                "-C", f"simkivo-{name}", "-f", str(d / "id_rsa"))
+            if await proc.wait():
+                raise CloudError("ssh-keygen failed")
+        sec = d / "secrets.json"
+        if not sec.exists():
+            sec.touch(mode=0o600)
+            sec.write_text(json.dumps({"admin_password": _password()}))
+        sec.chmod(0o600)
+        (d / "id_rsa").chmod(0o600)
+        pubkey = (d / "id_rsa.pub").read_text().strip()
+        await progress("secrets", "done", f"stored in {d}")
+
+        allowed = s.allowed_ip or await self._my_ip()
+        acct = await self.az("account", "show")
+        sub = acct["id"]
+
+        await progress("group", "running", rg)
+        await self.az("group", "create", "-n", rg, "-l", s.region, "--tags", f"simkivo-server={name}")
+        await progress("group", "done", rg)
+
+        await progress("terms", "running", IMAGE_URN)
+        terms = await self.az("vm", "image", "terms", "show", "--urn", f"{IMAGE_URN}:latest")
+        if not terms.get("accepted"):
+            await self.az("vm", "image", "terms", "accept", "--urn", f"{IMAGE_URN}:latest")
+        await progress("terms", "done", "accepted")
+
+        await progress("deploy", "running", "network, storage, VM (about 5 minutes)")
+        storage = ("skv" + re.sub(r"[^a-z0-9]", "", name) + secrets.token_hex(3))[:24]
+        dep = await self.az(
+            "deployment", "group", "create", "-g", rg, "-n", "simkivo-server",
+            "--template-file", str(BICEP), "--parameters",
+            f"name={name}", f"vmSize={s.vm_size}", f"adminUser={s.admin_user}",
+            f"sshPublicKey={pubkey}", f"allowedSourceIp={allowed}", f"imageVersion={s.image_version}",
+            f"vnetCidr={s.vnet_cidr}", f"cyclecloudSubnetCidr={s.cyclecloud_subnet_cidr}",
+            f"computeSubnetCidr={s.compute_subnet_cidr}", f"storageName={storage}")
+        out = {k: v["value"] for k, v in dep["properties"]["outputs"].items()}
+        record = {"name": name, "kind": self.kind, "region": s.region, "resource_group": rg,
+                  "subscription_name": acct["name"], "admin_user": s.admin_user,
+                  "public_ip": out["publicIp"], "private_ip": out["privateIp"],
+                  "vm_name": out["vmName"], "storage": out["storageName"],
+                  "principal_id": out["principalId"], "compute_subnet_id": out["computeSubnetId"],
+                  "allowed_ip": allowed, "url": f"https://{out['publicIp']}/",
+                  "created_at": datetime.now(UTC).isoformat()}
+        (d / "server.json").write_text(json.dumps(record, indent=1))
+        await progress("deploy", "done", f"public IP {out['publicIp']}")
+
+        await progress("roles", "running", ", ".join(ROLES))
+        for role in ROLES:
+            for attempt in range(10):  # a new identity takes a while to reach Entra ID
+                try:
+                    await self.az("role", "assignment", "create", "--assignee-object-id",
+                                  out["principalId"], "--assignee-principal-type", "ServicePrincipal",
+                                  "--role", role, "--scope", f"/subscriptions/{sub}")
+                    break
+                except CloudError as e:
+                    if attempt == 9 or "does not exist" not in str(e) and "PrincipalNotFound" not in str(e):
+                        raise
+                    await asyncio.sleep(15)
+        await progress("roles", "done", "subscription scope")
+
+        await progress("ssh", "running", f"{s.admin_user}@{out['publicIp']}")
+        await self._trust_host(out["publicIp"], d / "known_hosts")
+        await progress("ssh", "done", "host key recorded")
+
+        await self._setup_cyclecloud(record, pubkey, progress)
+        record["state"] = "ready"
+        (d / "server.json").write_text(json.dumps(record, indent=1))
+        return record
+
+    async def _trust_host(self, host: str, known_hosts: Path, tries: int = 40) -> None:
+        """First contact: record the VM's host key (it was just created by us)."""
+        for _ in range(tries):
+            proc = await asyncio.create_subprocess_exec(
+                "ssh-keyscan", "-T", "5", "-t", "ed25519,rsa", host,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            out, _ = await proc.communicate()
+            if out.strip():
+                known_hosts.write_text(out.decode())
+                known_hosts.chmod(0o600)
+                return
+            await asyncio.sleep(15)
+        raise CloudError(f"SSH on {host} did not answer")
+
+    async def _fetch_installer(self) -> str:
+        client = self.http or httpx.AsyncClient(timeout=60)
+        try:
+            r = await client.get(CC_INSTALL_URL)
+            r.raise_for_status()
+        except httpx.HTTPError as e:
+            raise CloudError(f"downloading cyclecloud_install.py failed: {e}") from e
+        finally:
+            if self.http is None:
+                await client.aclose()
+        if hashlib.sha256(r.content).hexdigest() != CC_INSTALL_SHA256:
+            raise CloudError("cyclecloud_install.py does not match its pinned SHA-256")
+        return r.text
+
+    async def _setup_cyclecloud(self, server: dict[str, Any], pubkey: str, progress: Progress) -> None:
+        password = self._secrets(server["name"])["admin_password"]
+        user = server["admin_user"]
+        script = await self._fetch_installer()
+        t = self._cc(server)
+        try:
+            await progress("install", "running", "CycleCloud setup (account, locker; about 5 minutes)")
+            await t.write_text("/tmp/simkivo_cc_install.py", script, mode=0o700)
+            args = " ".join(shlex.quote(a) for a in (
+                "--acceptTerms", "--acceptMarketplaceTerms", "--useManagedIdentity",
+                f"--username={user}", f"--publickey={pubkey}",
+                f"--storageAccount={server['storage']}", "--webServerPort=80",
+                "--webServerSslPort=443"))
+            # the password goes through stdin; the script itself only takes it as an argument
+            # $(cat) is expanded by the login shell from stdin, so the password never sits in
+            # a file or in Simkivo's command lines
+            r = await t.run(f"sudo python3 /tmp/simkivo_cc_install.py {args} "
+                            "--password=\"$(cat)\" > /tmp/simkivo_cc_install.log 2>&1; "
+                            "rc=$?; rm -f /tmp/simkivo_cc_install.py; exit $rc",
+                            check=False, input=password)
+            if r.returncode:
+                tail = (await t.run("tail -n 20 /tmp/simkivo_cc_install.log", check=False)).stdout
+                raise CloudError("CycleCloud setup failed:\n" + tail.replace(password, "***"))
+            await progress("install", "done", "CycleCloud set up")
+
+            await progress("cli", "running", "cyclecloud initialize")
+            r = await t.run(f"cyclecloud initialize --batch --force --url=https://localhost "
+                            f"--verify-ssl=false --username={shlex.quote(user)} "
+                            "--password=\"$(cat)\" >/dev/null && cyclecloud show_cluster >/dev/null",
+                            check=False, input=password)
+            if r.returncode:
+                raise CloudError("cyclecloud initialize failed: " + r.stderr.replace(password, "***")[-400:])
+            await progress("cli", "done", "CLI ready for the admin user")
+
+            await progress("locker", "running", "storage locker")
+            for _ in range(40):
+                r = await t.run("sudo /opt/cycle_server/cycle_server execute --format json "
+                                "'SELECT State FROM Cloud.Locker WHERE Name==\"azure-storage\"'",
+                                check=False)
+                try:
+                    if any(x.get("State") == "Created" for x in json.loads(r.stdout or "[]")):
+                        break
+                except json.JSONDecodeError:
+                    pass
+                await asyncio.sleep(15)
+            else:
+                raise CloudError("the CycleCloud storage locker was not created")
+            await progress("locker", "done", "azure-storage")
+        finally:
+            await t.close()
+
+    async def delete_server(self, server: dict[str, Any], progress: Progress) -> None:
+        acct = await self.az("account", "show")
+        await progress("roles", "running", "remove the identity's role assignments")
+        if server.get("principal_id"):
+            await self.az("role", "assignment", "delete", "--assignee", server["principal_id"],
+                          "--scope", f"/subscriptions/{acct['id']}", parse=False)
+        await progress("roles", "done", "")
+        await progress("group", "running", f"delete {server['resource_group']} (several minutes)")
+        await self.az("group", "delete", "-n", server["resource_group"], "--yes", parse=False,
+                      timeout=3600)
+        await progress("group", "done", "deleted")
+        d = self.server_dir(server["name"])
+        for f in ("secrets.json", "id_rsa", "id_rsa.pub", "known_hosts"):
+            (d / f).unlink(missing_ok=True)
+
+    # -- clusters -----------------------------------------------------------------------
+
+    async def _template(self, t: Any, scheduler: str) -> str:
+        r = await t.run("sudo /opt/cycle_server/cycle_server execute --format json "
+                        "'SELECT ClusterName FROM Cloud.Cluster WHERE IsTemplate==true'")
+        names = [x["ClusterName"] for x in json.loads(r.stdout or "[]")]
+        pat = re.compile(r"^slurm" if scheduler == "slurm" else r"pbs", re.IGNORECASE)
+        found = sorted((n for n in names if pat.search(n)), reverse=True)
+        if not found:
+            raise CloudError(f"no {scheduler} template on the CycleCloud server (found: {names})")
+        return found[0]  # newest version first
+
+    def _cluster_params(self, server: dict[str, Any], c: ClusterSpec) -> dict[str, Any]:
+        """Parameters of the shipped templates. Unknown keys are ignored by CycleCloud, so the
+        Slurm and OpenPBS names can share one dict."""
+        node = {"MachineType": c.compute_vm_size, "ImageName": c.image}
+        return {
+            "Credentials": "azure", "Region": server["region"],
+            "SubnetId": server["compute_subnet_id"], "Autoscale": True,
+            "SchedulerMachineType": c.scheduler_vm_size, "SchedulerImageName": c.image,
+            "UseBuiltinShared": True,
+            # Slurm: the hpc partition; OpenPBS: the execute array
+            "HPCMachineType": node["MachineType"], "HPCImageName": node["ImageName"],
+            "MaxHPCExecuteNodeCount": c.max_compute_nodes, "HPCUseLowPrio": c.spot,
+            "MaxHTCExecuteNodeCount": 0, "MaxGPUExecuteNodeCount": 0, "NumberLoginNodes": 0,
+            "ExecuteMachineType": node["MachineType"], "ExecuteImageName": node["ImageName"],
+            "MaxExecuteNodeCount": c.max_compute_nodes,
+            "MaxExecuteCoreCount": c.max_compute_nodes * 64, "UseLowPrio": c.spot,
+        }
+
+    async def create_cluster(self, server: dict[str, Any], name: str, spec: dict[str, Any],
+                             progress: Progress) -> dict[str, Any]:
+        if not NAME.match(name):
+            raise CloudError("cluster names: lower-case letters, digits and '-', 2-21 characters")
+        c = ClusterSpec.model_validate(spec)
+        d = self.server_dir(server["name"])
+        t = self._cc(server)
+        try:
+            await progress("template", "running", c.scheduler)
+            template = await self._template(t, c.scheduler)
+            await progress("template", "done", template)
+
+            await progress("create", "running", name)
+            params = f"/tmp/simkivo_{name}_params.json"
+            await t.write_text(params, json.dumps(self._cluster_params(server, c)), mode=0o600)
+            await t.run(f"cyclecloud create_cluster {shlex.quote(template)} {shlex.quote(name)} "
+                        f"-p {params} --force && rm -f {params}")
+            await progress("create", "done", "")
+
+            await progress("start", "running", "scheduler node (5-15 minutes)")
+            await t.run(f"cyclecloud start_cluster {shlex.quote(name)}")
+            sched_ip = None
+            for _ in range(90):
+                r = await t.run(f"cyclecloud show_nodes --cluster={shlex.quote(name)} --format=json",
+                                check=False)
+                try:
+                    nodes = json.loads(r.stdout or "[]")
+                except json.JSONDecodeError:
+                    nodes = []
+                sched = next((n for n in nodes if n.get("Template") == "scheduler"
+                              or n.get("Name") == "scheduler"), None)
+                if sched and sched.get("Status") == "Failed":
+                    raise CloudError(f"the scheduler node failed: {sched.get('StatusMessage', '')[:300]}")
+                if sched and sched.get("Status") == "Ready" or (sched or {}).get("State") == "Started":
+                    sched_ip = sched.get("PrivateIp")
+                    if sched_ip:
+                        break
+                await asyncio.sleep(20)
+            if not sched_ip:
+                raise CloudError("the scheduler node did not become ready in 30 minutes")
+            await progress("start", "done", f"scheduler {sched_ip}")
+        finally:
+            await t.close()
+
+        await progress("register", "running", "SSH through the CycleCloud VM")
+        fam = await self._families(server["region"], {c.compute_vm_size})
+        vcpus = fam.get(c.compute_vm_size, ("", 0))[1] or None
+        price = await vm_hourly_usd(server["region"], c.compute_vm_size, spot=c.spot, client=self.http)
+        config = {
+            "scheduler": c.scheduler, "provider": "cyclecloud",
+            "description": f"Azure CycleCloud {c.scheduler} on {server['name']} ({server['region']})",
+            "transport": {"type": "ssh", "host": sched_ip, "user": server["admin_user"],
+                          "key_file": str(d / "id_rsa"), "known_hosts": str(d / "known_hosts"),
+                          "jump_host": f"{server['admin_user']}@{server['public_ip']}:22"},
+            "workdir_root": "~/simkivo-jobs", "solvers_root": "~/simkivo-solvers",
+            "max_tasks_per_node": vcpus,
+            "price_per_core_hour": round(price / vcpus, 6) if price and vcpus else None,
+            "auto_stop_idle_minutes": c.idle_stop_minutes,
+            "env": {"SIMKIVO_MPIRUN_FLAGS": ""},
+            "cyclecloud": {"cluster_name": name, "url": server["url"],
+                           "ssh": {"type": "ssh", "host": server["public_ip"],
+                                   "user": server["admin_user"], "key_file": str(d / "id_rsa"),
+                                   "known_hosts": str(d / "known_hosts")}},
+        }
+        await self._trust_node(server, sched_ip, d / "known_hosts")
+        await progress("register", "done", f"{c.scheduler} at {sched_ip}")
+        return {"config": config, "cloud": {"kind": self.kind, "server": server["name"],
+                                            "cluster_name": name, "template": template,
+                                            "spec": c.model_dump()}}
+
+    async def _trust_node(self, server: dict[str, Any], host: str, known_hosts: Path) -> None:
+        """Record a cluster node's host key, read through the CycleCloud VM."""
+        t = self._cc(server)
+        try:
+            r = await t.run(f"ssh-keyscan -T 10 -t ed25519,rsa {shlex.quote(host)} 2>/dev/null")
+        finally:
+            await t.close()
+        if not r.stdout.strip():
+            raise CloudError(f"could not read the host key of {host}")
+        with known_hosts.open("a") as f:
+            f.write(r.stdout if r.stdout.endswith("\n") else r.stdout + "\n")
+
+    async def delete_cluster(self, server: dict[str, Any], cloud: dict[str, Any],
+                             progress: Progress) -> None:
+        name = cloud["cluster_name"]
+        t = self._cc(server)
+        try:
+            await progress("terminate", "running", name)
+            await t.run(f"cyclecloud terminate_cluster {shlex.quote(name)}", check=False)
+            for _ in range(90):
+                r = await t.run("sudo /opt/cycle_server/cycle_server execute --format json "
+                                f"'SELECT State FROM Cloud.Cluster WHERE ClusterName==\"{name}\"'",
+                                check=False)
+                try:
+                    states = [x.get("State") for x in json.loads(r.stdout or "[]")]
+                except json.JSONDecodeError:
+                    states = []
+                if not states or states[0] in ("Terminated", "Off"):
+                    break
+                await asyncio.sleep(20)
+            await progress("terminate", "done", "")
+            await progress("delete", "running", name)
+            await t.run(f"cyclecloud delete_cluster {shlex.quote(name)} --force", check=False)
+            await progress("delete", "done", "")
+        finally:
+            await t.close()

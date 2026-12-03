@@ -14,6 +14,7 @@ dependencies = [
     "simkivo-scheduler",
     "simkivo-model",
     "simkivo-llm",
+    "simkivo-cloud",
     "vtk>=9.3",
     "numpy>=1.26",
     "alembic>=1.13",

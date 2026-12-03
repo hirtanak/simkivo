@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shlex
 import shutil
 from abc import ABC, abstractmethod
 from enum import StrEnum
@@ -162,7 +163,11 @@ class ParallelClusterProvider(ClusterProvider):
 
 class CycleCloudProvider(ClusterProvider):
     """Azure CycleCloud: REST `GET /clusters/{name}/status`; `cyclecloud start_cluster` /
-    `terminate_cluster` (terminate removes the nodes but keeps the cluster definition)."""
+    `terminate_cluster` (terminate removes the nodes but keeps the cluster definition).
+
+    With `cyclecloud.ssh` (clusters created by Simkivo), all three run on the CycleCloud VM over
+    SSH instead: the state from CycleCloud's datastore, start and terminate with its CLI. No
+    password is needed then."""
 
     _STATES: ClassVar[dict[str, ClusterState]] = {
         "started": ClusterState.READY,
@@ -174,12 +179,35 @@ class CycleCloudProvider(ClusterProvider):
 
     def __init__(self, name: str, cfg: ClusterConfig) -> None:
         super().__init__(name, cfg)
-        if cfg.cyclecloud is None:
+        if cfg.cyclecloud is None or (cfg.cyclecloud.url is None and cfg.cyclecloud.ssh is None):
             raise ValueError(f"cluster {name}: provider cyclecloud needs a `cyclecloud:` "
-                             "section (url, cluster_name)")
+                             "section (cluster_name and url, or ssh)")
         self.cc = cfg.cyclecloud
 
+    async def _remote(self, cmd: str) -> str:
+        from .transport import SSHTransport, TransportError
+
+        s = self.cc.ssh
+        t = SSHTransport(host=s.host, user=s.user, port=s.port, key_file=s.key_file,
+                         jump_host=s.jump_host, known_hosts=s.known_hosts,
+                         strict_host_key=s.strict_host_key)
+        try:
+            return (await t.run(cmd)).stdout
+        except TransportError as e:
+            raise ProviderError(f"CycleCloud VM {s.host}: {e}") from e
+        finally:
+            await t.close()
+
     async def _status(self) -> dict:
+        if self.cc.ssh is not None:
+            q = ("SELECT State, TargetState FROM Cloud.Cluster WHERE ClusterName==\""
+                 + self.cc.cluster_name + "\"")
+            out = await self._remote("sudo /opt/cycle_server/cycle_server execute --format json "
+                                     + shlex.quote(q))
+            rows = json.loads(out or "[]")
+            if not rows:
+                raise ProviderError(f"CycleCloud has no cluster {self.cc.cluster_name!r}")
+            return {"state": rows[0].get("State"), "targetState": rows[0].get("TargetState")}
         import httpx
 
         cred = os.environ.get(self.cc.credentials_env, "")
@@ -216,13 +244,19 @@ class CycleCloudProvider(ClusterProvider):
         if st == ClusterState.READY:
             return
         if st in (ClusterState.STOPPED, ClusterState.STOPPING):
-            await run_cli("cyclecloud", "start_cluster", self.cc.cluster_name)
+            await self._cli("start_cluster")
         elif st == ClusterState.UNKNOWN:
             raise ProviderError(f"cluster {self.name}: unexpected CycleCloud state")
         await self._wait_ready(self.cc.start_timeout_s)
 
     async def stop(self) -> None:
-        await run_cli("cyclecloud", "terminate_cluster", self.cc.cluster_name)
+        await self._cli("terminate_cluster")
+
+    async def _cli(self, verb: str) -> None:
+        if self.cc.ssh is not None:
+            await self._remote(f"cyclecloud {verb} {shlex.quote(self.cc.cluster_name)}")
+        else:
+            await run_cli("cyclecloud", verb, self.cc.cluster_name)
 
 
 PROVIDERS: dict[str, type[ClusterProvider]] = {

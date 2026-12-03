@@ -1,0 +1,175 @@
+import hashlib
+import json
+from typing import ClassVar
+
+import httpx
+import pytest
+import simkivo_cloud.azure as azmod
+from simkivo_cloud import CloudError
+from simkivo_cloud.azure import AzureCycleCloud
+from simkivo_scheduler.transport import CommandResult
+
+INSTALLER = b"print('cyclecloud install')\n"
+
+
+class FakeAz:
+    def __init__(self):
+        self.calls = []
+
+    async def __call__(self, *args, parse=True, timeout=1800):
+        self.calls.append(args)
+        a = " ".join(args)
+        if a.startswith("account show"):
+            return {"id": "00000000-0000-0000-0000-000000000000", "name": "Test Sub"}
+        if a.startswith("vm image terms show"):
+            return {"accepted": False}
+        if a.startswith("deployment group create"):
+            return {"properties": {"outputs": {k: {"value": v} for k, v in {
+                "publicIp": "198.51.100.7", "privateIp": "10.40.0.4", "principalId": "pid-1",
+                "vmName": "lab-cyclecloud", "computeSubnetId": "/subnets/compute",
+                "storageName": "skvlababc123"}.items()}}}
+        if a.startswith("vm list-skus"):
+            size = args[args.index("--size") + 1]
+            return [{"name": size, "family": "standardFSv2Family", "restrictions": [],
+                     "capabilities": [{"name": "vCPUs", "value": "4"}]}]
+        if a.startswith("vm list-usage"):
+            return [{"name": {"value": "standardFSv2Family"}, "currentValue": 0, "limit": 10}]
+        return {} if parse else ""
+
+
+class FakeSSH:
+    """Answers the CycleCloud VM's commands; records commands and stdin."""
+
+    sessions: ClassVar[list] = []
+
+    def __init__(self, **kw):
+        self.kw, self.commands, self.inputs, self.files = kw, [], [], {}
+        FakeSSH.sessions.append(self)
+
+    async def run(self, cmd, check=True, input=None):
+        self.commands.append(cmd)
+        self.inputs.append(input)
+        out = ""
+        if "Cloud.Locker" in cmd:
+            out = json.dumps([{"State": "Created"}])
+        elif "IsTemplate" in cmd:
+            out = json.dumps([{"ClusterName": "slurm_template_3.0.12"},
+                              {"ClusterName": "openpbs_template_2.1.0"}])
+        elif "show_nodes" in cmd:
+            out = json.dumps([{"Name": "scheduler", "Template": "scheduler", "Status": "Ready",
+                               "PrivateIp": "10.40.1.5"}])
+        elif "ssh-keyscan" in cmd:
+            out = "10.40.1.5 ssh-ed25519 AAAAC3Nza\n"
+        return CommandResult(0, out, "")
+
+    async def write_text(self, path, content, mode=0o644):
+        self.files[path] = content
+
+    async def close(self):
+        pass
+
+
+def http_client():
+    def handler(request):
+        if request.url.host == "api.ipify.org":
+            return httpx.Response(200, text="203.0.113.9")
+        if request.url.host == "raw.githubusercontent.com":
+            return httpx.Response(200, content=INSTALLER)
+        if request.url.host == "prices.azure.com":
+            return httpx.Response(200, json={"Items": [
+                {"productName": "Virtual Machines FSv2 Series", "skuName": "F4s v2", "retailPrice": 0.2},
+                {"productName": "Virtual Machines FSv2 Series Windows", "skuName": "F4s v2", "retailPrice": 0.4},
+                {"productName": "Virtual Machines FSv2 Series", "skuName": "F4s v2 Spot", "retailPrice": 0.04}]})
+        return httpx.Response(404)
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+@pytest.fixture
+def prov(tmp_path, monkeypatch):
+    monkeypatch.setattr(azmod, "CC_INSTALL_SHA256", hashlib.sha256(INSTALLER).hexdigest())
+    FakeSSH.sessions = []
+    az = FakeAz()
+    p = AzureCycleCloud(tmp_path, az=az, connect=FakeSSH, http=http_client())
+
+    async def trust(host, known_hosts, tries=40):
+        known_hosts.write_text(f"{host} ssh-ed25519 AAAA\n")
+    monkeypatch.setattr(p, "_trust_host", trust)
+    return p, az
+
+
+async def collect(steps, step, state, detail):
+    steps.append((step, state))
+
+
+async def test_create_server_keeps_the_password_off_command_lines(prov, tmp_path):
+    p, az = prov
+    steps = []
+    rec = await p.create_server("lab", {}, lambda *a: collect(steps, *a))
+    assert rec["public_ip"] == "198.51.100.7" and rec["allowed_ip"] == "203.0.113.9"
+    assert rec["resource_group"] == "simkivo-lab" and rec["state"] == "ready"
+    password = json.loads((tmp_path / "lab" / "secrets.json").read_text())["admin_password"]
+    assert (tmp_path / "lab" / "secrets.json").stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "lab" / "id_rsa").stat().st_mode & 0o777 == 0o600
+    assert "BEGIN RSA PRIVATE KEY" in (tmp_path / "lab" / "id_rsa").read_text()  # PEM for the CLI
+    # Azure: group, terms accepted (they were not), Bicep with the user's IP, three roles
+    joined = [" ".join(c) for c in az.calls]
+    assert any(c.startswith("vm image terms accept") for c in joined)
+    dep = next(c for c in joined if c.startswith("deployment group create"))
+    assert "allowedSourceIp=203.0.113.9" in dep and "sshPublicKey=ssh-rsa " in dep
+    roles = [c for c in joined if c.startswith("role assignment create")]
+    assert len(roles) == 3 and all("/subscriptions/00000000" in r for r in roles)
+    # the password only travels on stdin
+    assert not any(password in c for c in joined)
+    cc = FakeSSH.sessions[0]
+    assert not any(password in c for c in cc.commands)
+    assert cc.inputs.count(password) == 2  # install + cyclecloud initialize
+    install = next(c for c in cc.commands if "simkivo_cc_install.py" in c and "sudo" in c)
+    assert "--useManagedIdentity" in install and "--storageAccount=skvlababc123" in install
+    assert cc.files["/tmp/simkivo_cc_install.py"] == INSTALLER.decode()
+    assert [s for s, st in steps if st == "done"] == [
+        "secrets", "group", "terms", "deploy", "roles", "ssh", "install", "cli", "locker"]
+
+
+async def test_installer_hash_is_checked(prov, monkeypatch):
+    p, _ = prov
+    monkeypatch.setattr(azmod, "CC_INSTALL_SHA256", "0" * 64)
+    with pytest.raises(CloudError, match="SHA-256"):
+        await p._fetch_installer()
+
+
+async def test_create_cluster_registers_ssh_through_the_cyclecloud_vm(prov, tmp_path):
+    p, _ = prov
+    server = {"name": "lab", "region": "japaneast", "admin_user": "cycleadmin",
+              "public_ip": "198.51.100.7", "compute_subnet_id": "/subnets/compute",
+              "url": "https://198.51.100.7/"}
+    (tmp_path / "lab").mkdir()
+    (tmp_path / "lab" / "known_hosts").write_text("198.51.100.7 ssh-ed25519 AAAA\n")
+    out = await p.create_cluster(server, "lab-slurm", {"scheduler": "slurm", "spot": True},
+                                 lambda *a: collect([], *a))
+    cc = FakeSSH.sessions[0]
+    create = next(c for c in cc.commands if "create_cluster" in c)
+    assert "slurm_template_3.0.12" in create and "lab-slurm" in create
+    params = json.loads(next(v for k, v in cc.files.items() if k.endswith("_params.json")))
+    assert params["SubnetId"] == "/subnets/compute" and params["HPCUseLowPrio"] is True
+    cfg = out["config"]
+    assert cfg["transport"]["host"] == "10.40.1.5"
+    assert cfg["transport"]["jump_host"] == "cycleadmin@198.51.100.7:22"
+    assert cfg["cyclecloud"]["ssh"]["host"] == "198.51.100.7" and cfg["provider"] == "cyclecloud"
+    assert cfg["max_tasks_per_node"] == 4 and cfg["price_per_core_hour"] == 0.01  # spot 0.04 / 4
+    assert out["cloud"] == {"kind": "azure-cyclecloud", "server": "lab", "cluster_name": "lab-slurm",
+                            "template": "slurm_template_3.0.12", "spec": out["cloud"]["spec"]}
+    assert "10.40.1.5" in (tmp_path / "lab" / "known_hosts").read_text()
+    # the registry accepts it as is (keys inside the data directory's cloud/ folder)
+    from simkivo_scheduler.config import ClusterConfig
+    ClusterConfig.model_validate(cfg)
+
+
+async def test_pbs_template_and_plans(prov):
+    p, _ = prov
+
+    class T(FakeSSH):
+        pass
+    assert await p._template(T(), "pbs") == "openpbs_template_2.1.0"
+    plan = await p.plan("cluster", {"max_compute_nodes": 3}, {"name": "lab", "region": "japaneast"})
+    assert any("Quota" in w for w in plan.warnings)  # 3 x 4 vCPU > 10 free
+    assert plan.items[1].unit_price == 0.2  # Linux pay-as-you-go, not Windows or Spot

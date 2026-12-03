@@ -21,12 +21,14 @@ simkivo-scheduler = { workspace = true }
 simkivo-llm = { workspace = true }
 simkivo-model = { workspace = true }
 simkivo-api = { workspace = true }
+simkivo-cloud = { workspace = true }
 
 [dependency-groups]
 dev = [
     "simkivo-scheduler",
     "simkivo-llm[anthropic]",  # the online provider is tested here; installs leave it out
     "simkivo-model",
+    "simkivo-cloud",
     "simkivo-api",
     "httpx>=0.27",
     "pytest>=8",

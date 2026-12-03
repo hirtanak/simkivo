@@ -71,16 +71,18 @@ class ClusterRegistry:
 
     def _validate(self, cfg: dict) -> ClusterConfig:
         c = ClusterConfig.model_validate(cfg)
-        if isinstance(c.transport, SSHTransportConfig):
-            for label, path in (("key_file", c.transport.key_file),
-                                ("known_hosts", c.transport.known_hosts)):
+        ssh = [c.transport] + ([c.cyclecloud.ssh] if c.cyclecloud and c.cyclecloud.ssh else [])
+        for t in ssh:
+            if not isinstance(t, SSHTransportConfig):
+                continue
+            for label, path in (("key_file", t.key_file), ("known_hosts", t.known_hosts)):
                 if path and not any(Path(path).expanduser().resolve().is_relative_to(root)
                                     for root in self.key_roots):
                     raise ValueError(f"{label} must be inside ~/.ssh or the data directory's cloud/ "
                                      f"folder (got {path})")
         return c
 
-    def _busy(self, name: str) -> None:
+    def ensure_idle(self, name: str) -> None:
         if any(r.cluster == name for r in self.db.active()):
             raise ValueError(f"cluster {name!r} has runs queued or running; wait for them or "
                              "cancel them first")
@@ -101,7 +103,7 @@ class ClusterRegistry:
     def update(self, name: str, cfg: dict, cloud: dict | None = None) -> ClusterConfig:
         if self.source(name) == "yaml":
             raise ValueError(f"cluster {name!r} comes from clusters.yaml; edit that file instead")
-        self._busy(name)
+        self.ensure_idle(name)
         c = self._validate(cfg)
         with self.db.session() as s:
             rec = s.get(ClusterRecord, name)
@@ -116,7 +118,7 @@ class ClusterRegistry:
     def delete(self, name: str) -> None:
         if self.source(name) == "yaml":
             raise ValueError(f"cluster {name!r} comes from clusters.yaml; remove it there")
-        self._busy(name)
+        self.ensure_idle(name)
         with self.db.session() as s:
             s.delete(s.get(ClusterRecord, name))
             s.commit()

@@ -33,11 +33,14 @@ TransportConfig = Annotated[
 
 
 class CycleCloudConfig(BaseModel):
-    url: str  # https://cyclecloud.example.com
+    url: str | None = None  # https://cyclecloud.example.com
     cluster_name: str
     credentials_env: str = "CYCLECLOUD_CREDENTIALS"  # "user:password" read from env at runtime
     verify_tls: bool = True  # CycleCloud installs default to a self-signed certificate
     start_timeout_s: int = 1800
+    # SSH to the CycleCloud VM: status, start and stop run there (cycle_server / cyclecloud CLI)
+    # instead of the REST API and a local CLI. Set by Simkivo's Azure provisioner.
+    ssh: SSHTransportConfig | None = None
 
 
 class ParallelClusterConfig(BaseModel):
@@ -67,6 +70,8 @@ class ClusterConfig(BaseModel):
     parallelcluster: ParallelClusterConfig | None = None
     # Optional per-core-hour price (USD) for cost display on cloud clusters.
     price_per_core_hour: float | None = None
+    # Cloud clusters: stop the cluster after this many minutes without Simkivo runs (None = never)
+    auto_stop_idle_minutes: int | None = Field(None, ge=5)
 
 
 class Config(BaseModel):

@@ -50,6 +50,13 @@ class Run(Base):
     # design study and trial (batch) this run belongs to, if any
     study_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     trial_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    # scheduler wall-clock limit for this run (None = the product default)
+    walltime: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # why it failed, when known: walltime | memory | node_fail | preempted
+    failure: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # a retry (fresh case) or resume (same job directory, from the last checkpoint) of this run
+    restart_of: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    restart_mode: Mapped[str | None] = mapped_column(String(10), nullable=True)
 
     def to_dict(self) -> dict[str, Any]:
         return {c.name: getattr(self, c.name) for c in self.__table__.columns}

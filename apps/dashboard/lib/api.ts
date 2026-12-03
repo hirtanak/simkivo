@@ -26,6 +26,12 @@ export interface Run {
   finished_at: string | null;
   study_id: string | null;
   trial_id: string | null;
+  /** scheduler wall-clock limit for this run; null = the product default */
+  walltime: string | null;
+  /** why it failed, when the scheduler says: walltime | memory | node_fail | preempted */
+  failure: string | null;
+  restart_of: string | null;
+  restart_mode: "retry" | "resume" | null;
 }
 
 /** "none" = diagnostic (e.g. cell count): shown, never ranked or optimised */
@@ -42,6 +48,9 @@ export interface Product {
   kpi_columns: KpiColumn[];
   /** default objectives for studies and ranking, most important first */
   objectives: string[];
+  walltime: string;
+  /** the job can continue from its last checkpoint in the same directory */
+  resumable: boolean;
 }
 
 export interface Cluster {

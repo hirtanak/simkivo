@@ -28,6 +28,14 @@ _STATE_MAP = {
 }
 
 
+_REASONS = {"TIMEOUT": "walltime", "DEADLINE": "walltime", "OUT_OF_MEMORY": "memory",
+            "NODE_FAIL": "node_fail", "BOOT_FAIL": "node_fail", "PREEMPTED": "preempted"}
+
+
+def failure_reason(raw: str | None) -> str | None:
+    return _REASONS.get(raw.split()[0].rstrip("+").upper()) if raw else None
+
+
 def map_state(raw: str) -> JobState:
     # sacct prints e.g. "CANCELLED by 1000"
     return _STATE_MAP.get(raw.split()[0].rstrip("+").upper(), JobState.UNKNOWN) if raw else JobState.UNKNOWN
@@ -75,6 +83,7 @@ class SlurmAdapter(SchedulerAdapter):
                 raw_state=raw,
                 exit_code=parse_exit_code(f.get("ExitCode")),
                 nodes=f.get("NodeList") if f.get("NodeList") not in (None, "(null)") else None,
+                reason=failure_reason(raw),
             )
         # Fallback to accounting for jobs purged from slurmctld memory.
         out = await self.transport.run(
@@ -89,6 +98,7 @@ class SlurmAdapter(SchedulerAdapter):
                 raw_state=raw,
                 exit_code=parse_exit_code(exit_code),
                 nodes=nodes or None,
+                reason=failure_reason(raw),
             )
         return JobStatus(job_id=job_id, state=JobState.UNKNOWN)
 

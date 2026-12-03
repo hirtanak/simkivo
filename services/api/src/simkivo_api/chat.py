@@ -118,7 +118,10 @@ def _run_brief(run: Run, full: bool = False) -> dict:
          "url": f"/runs/{run.id}"}
     if full:
         d |= {"params": run.params, "options": run.options, "ntasks": run.ntasks,
-              "error": (run.error or "")[-600:] or None, "created_at": _public(run)["created_at"]}
+              "error": (run.error or "")[-600:] or None, "created_at": _public(run)["created_at"],
+              "failure": run.failure, "walltime": run.walltime or PRODUCTS[run.product].walltime,
+              "resumable": PRODUCTS[run.product].resumable,
+              "restart_of": run.restart_of, "restart_mode": run.restart_mode}
     else:
         d["params"] = run.params
     return d
@@ -268,6 +271,16 @@ class Toolbox:
                       "options": {"type": "object"},
                       "note": {"type": "string", "description": "why this trial (shown in the study)"}},
                      ["kind", "spec", "cluster"])), self.create_trial, needs_approval=True),
+            ChatTool(ToolSpec(
+                "restart_run",
+                "Run a finished (usually failed) run again. mode 'retry': fresh case and job. mode "
+                "'resume': the same job directory continues from its last checkpoint (only products "
+                "that support it, e.g. a long transient run stopped at its wall-clock limit). "
+                "walltime HH:MM:SS overrides the limit. Needs the user's approval.",
+                _obj({"run_id": {"type": "string"},
+                      "mode": {"type": "string", "enum": ["retry", "resume"]},
+                      "walltime": {"type": "string", "pattern": "^(\\d+-)?\\d{1,4}:[0-5]\\d:[0-5]\\d$"}},
+                     ["run_id", "mode"])), self.restart_run, needs_approval=True),
             ChatTool(ToolSpec("cancel_run", "Cancel a queued or running run. Needs the user's approval.",
                               _obj({"run_id": {"type": "string"}}, ["run_id"])),
                      self.cancel_run, needs_approval=True),
@@ -489,6 +502,11 @@ class Toolbox:
                           + (f"&prefix={quote(label_prefix)}" if label_prefix else "")),
         }
 
+    async def restart_run(self, run_id: str, mode: str, walltime: str | None = None) -> dict:
+        run = self.runner.restart(self._run(run_id).id, mode, walltime)
+        return {"run_id": run.id, "label": run.label, "mode": mode, "url": f"/runs/{run.id}",
+                "hint": "call wait_for_runs to get the KPIs once it finishes"}
+
     async def cancel_run(self, run_id: str) -> dict:
         run = await self.runner.cancel(self._run(run_id).id)
         return {"run_id": run.id, "state": run.state}
@@ -537,6 +555,17 @@ class Toolbox:
                     "count": len(patches) + bool(a.get("include_baseline")),
                     "include_baseline": bool(a.get("include_baseline")),
                     "ranges": spec.get("ranges"), "designs": patches}
+        if call.name == "restart_run":
+            run = self.runner.db.get(a["run_id"])
+            if run is None or run.owner_id != self.owner:
+                return {"error": f"run {a['run_id']!r} not found"}
+            p = PRODUCTS[run.product]
+            if a["mode"] == "resume" and not p.resumable:
+                return {"error": f"{p.title} cannot resume; use mode retry"}
+            return {"action": "Resume run" if a["mode"] == "resume" else "Retry run",
+                    "run": run.label, "label": run.label, "product": run.product,
+                    "cluster": run.cluster, "ntasks": run.ntasks, "state": run.state,
+                    "failure": run.failure, "walltime": a.get("walltime") or run.walltime or p.walltime}
         if call.name == "cancel_run":
             run = self.runner.db.get(a["run_id"])
             return {"action": "Cancel run", "run": run.label if run else a["run_id"]}
@@ -594,7 +623,10 @@ How to work:
   parent_trial_id. submit_study (new study + first trial in one call) also works. Then
   wait_for_runs (call again if not all finished) and rank_runs with study_id/trial_id; give the
   study_url so the user can open the scatter / Pareto view.
-- submit_run, submit_study, create_trial and cancel_run show the user an approval card with the
+- A run that failed at its wall-clock limit (failure "walltime" in get_run) can continue with
+  restart_run mode resume if its product supports it, usually with a longer walltime; any other
+  failed run is retried with mode retry. Explain the failure (error, failure) first.
+- submit_run, submit_study, create_trial, restart_run and cancel_run show the user an approval card with the
   exact designs; that card IS the confirmation. When the user has asked for runs, call the tool
   right away - never ask "shall I proceed?" in text first. If rejected, ask what to change.
 - Words: a trial is one batch of runs (T1, T2, ...); a run is one simulation. Count them apart.

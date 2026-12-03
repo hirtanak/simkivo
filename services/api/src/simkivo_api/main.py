@@ -52,6 +52,12 @@ class RunCreate(BaseModel):
     options: dict = Field(default_factory=dict)
     ntasks: int = Field(4, ge=1, le=4096)
     label: str = ""
+    walltime: str | None = Field(None, description="HH:MM:SS; omit for the product default")
+
+
+class RunRestart(BaseModel):
+    mode: str = Field("retry", pattern="^(retry|resume)$")
+    walltime: str | None = None
 
 
 class StudyCreate(BaseModel):
@@ -229,7 +235,8 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                          user: UserDep) -> dict:
         try:  # validated before queueing so the user gets the error right away
             run = request.app.state.runner.create(
-                user, body.product, body.cluster, body.params, body.options, body.ntasks, body.label)
+                user, body.product, body.cluster, body.params, body.options, body.ntasks, body.label,
+                walltime=body.walltime)
         except ValidationError as e:
             raise HTTPException(422, e.errors(include_url=False)) from e
         except ValueError as e:
@@ -249,6 +256,15 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     @app.post("/api/runs/{run_id}/cancel")
     async def cancel_run(request: Request, run: RunDep) -> dict:
         return _public(await request.app.state.runner.cancel(run.id))
+
+    @app.post("/api/runs/{run_id}/restart", status_code=201)
+    async def restart_run(body: RunRestart, request: Request, run: RunDep) -> dict:
+        """retry = a fresh case and job; resume = the same job directory, from its last
+        checkpoint (products whose script can continue)."""
+        try:
+            return _public(request.app.state.runner.restart(run.id, body.mode, body.walltime))
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
 
     @app.delete("/api/runs/{run_id}", status_code=204)
     def delete_run(request: Request, run: RunDep) -> None:

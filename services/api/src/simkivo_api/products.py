@@ -58,6 +58,8 @@ class Product:
     progress: Callable[[str, dict, dict, dict], tuple[dict, dict | None]] | None = None
     # scheduler wall-clock limit; the cluster default (often 30 min) kills long transient runs
     walltime: str = "02:00:00"
+    # the job script continues from its last checkpoint when run again in the same directory
+    resumable: bool = False
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -66,7 +68,7 @@ class Product:
             "options_schema": self.options.model_json_schema(),
             "defaults": {"params": self.params().model_dump(), "options": self.options().model_dump()},
             "kpi_columns": [{"key": k, "unit": u, "better": b} for k, u, b in self.kpi_columns],
-            "objectives": self.objectives,
+            "objectives": self.objectives, "walltime": self.walltime, "resumable": self.resumable,
         }
 
     @property
@@ -394,7 +396,7 @@ PRODUCTS: dict[str, Product] = {
         kpi_columns=[("Cd_mean", "", "lower"), ("Cd_rms", "", "lower"), ("Cl_mean", "", "lower"),
                      ("strouhal", "", "none"), ("sim_time_s", "s", "none"), ("cells", "", "none")],
         objectives=["Cd_mean", "Cd_rms"],
-        progress_cmd=_LES_PROGRESS, progress=_les_progress, walltime="24:00:00",
+        progress_cmd=_LES_PROGRESS, progress=_les_progress, walltime="24:00:00", resumable=True,
     ),
     "motorbike_splash": Product(
         name="motorbike_splash", title="Water dumped on the motorbike (VOF)", solver="openfoam",

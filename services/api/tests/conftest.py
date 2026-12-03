@@ -37,14 +37,20 @@ class FakeTransport:
 
 
 class FakeCluster:
-    def __init__(self, result_dir: Path | None, final: JobState = JobState.COMPLETED) -> None:
+    def __init__(self, result_dir: Path | None, final: JobState = JobState.COMPLETED,
+                 reason: str | None = None) -> None:
         self.transport = FakeTransport(result_dir)
-        self.final = final
+        self.final, self.reason = final, reason
         self.provider = OnPremProvider("dev", None)
         self.submitted = []
         self.cancelled = []
 
     async def submit(self, spec, inputs=None) -> SubmittedJob:
+        if spec.workdir:  # resubmitted into an existing job directory: nothing to upload
+            assert inputs is None
+            self.submitted.append((spec, []))
+            return SubmittedJob(job_id=str(42 + len(self.submitted)), cluster="dev",
+                                workdir=spec.workdir, script_path=f"{spec.workdir}/job.sh")
         assert inputs is not None and any(inputs.iterdir())  # case was built
         self.submitted.append((spec, sorted(p.name for p in inputs.iterdir())))
         return SubmittedJob(job_id="42", cluster="dev", workdir="/w/job", script_path="/w/job.sh")
@@ -53,7 +59,8 @@ class FakeCluster:
         for s in (JobState.PENDING, JobState.RUNNING):
             on_change(JobStatus(job_id=job_id, state=s))
             await asyncio.sleep(0)
-        return JobStatus(job_id=job_id, state=self.final, raw_state=self.final.value)
+        return JobStatus(job_id=job_id, state=self.final, raw_state=self.final.value,
+                         reason=self.reason)
 
     async def cancel(self, job_id) -> None:
         self.cancelled.append(job_id)
@@ -90,8 +97,8 @@ def make_client(tmp_path):
     clusters = tmp_path / "clusters.yaml"
     clusters.write_text("clusters:\n  dev:\n    scheduler: slurm\n    transport: {type: local}\n")
 
-    def factory(result_dir: Path | None, final=JobState.COMPLETED, llm=None):
-        fake = FakeCluster(result_dir, final)
+    def factory(result_dir: Path | None, final=JobState.COMPLETED, llm=None, reason=None):
+        fake = FakeCluster(result_dir, final, reason)
 
         def runner_factory(db, config, data_dir, broker):
             return Runner(db, config, data_dir, broker, cluster_factory=lambda name: fake)

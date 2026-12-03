@@ -375,9 +375,13 @@ class Studies:
         objs = self.objectives(study)
         better = PRODUCTS[study.product].better
 
+        # a failed run that was retried or resumed is superseded, not an open failure
+        superseded = {r.restart_of for r in runs if r.restart_of}
+
         def counts(rs: list[Run]) -> dict:
             return {"runs": len(rs), "completed": sum(r.state == "COMPLETED" for r in rs),
-                    "failed": sum(r.state in ("FAILED", "ERROR", "CANCELLED") for r in rs),
+                    "failed": sum(r.state in ("FAILED", "ERROR", "CANCELLED")
+                                  and r.id not in superseded for r in rs),
                     "active": sum(not r.is_terminal for r in rs)}
 
         def best(rs: list[Run]) -> dict | None:

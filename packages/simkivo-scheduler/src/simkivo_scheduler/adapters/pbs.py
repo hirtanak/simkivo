@@ -24,6 +24,10 @@ _STATE_MAP = {
 _EXIT_DELETED = {-3, 271}  # qdel before run / SIGTERM from qdel (256 + 15)
 
 
+# negative Exit_status = the server killed the job for exceeding a resource limit
+_EXIT_REASONS = {-29: "walltime", -28: "memory", -27: "memory"}
+
+
 def map_finished(exit_status: int | None) -> JobState:
     if exit_status == 0:
         return JobState.COMPLETED
@@ -77,4 +81,5 @@ def parse_qstat_json(job_id: str, text: str) -> JobStatus:
         raw_state=raw,
         exit_code=exit_code,
         nodes=info.get("exec_host"),
+        reason=_EXIT_REASONS.get(exit_code) if state == JobState.FAILED else None,
     )

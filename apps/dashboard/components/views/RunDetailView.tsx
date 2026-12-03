@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import LineChart from "@/components/LineChart";
 import MeshViewer, { type MeshData } from "@/components/MeshViewer";
 import StatusBadge from "@/components/StatusBadge";
-import { api, TERMINAL, useJson, useRun, type Product, type Usage } from "@/lib/api";
+import { api, TERMINAL, useJson, useRun, useRuns, type Product, type Run, type Usage } from "@/lib/api";
 import { chartsFor, type SeriesData } from "@/lib/charts";
 import { duration, fmt, kpiLabel } from "@/lib/format";
 
@@ -26,7 +26,9 @@ export default function RunDetailView() {
   const mesh = useJson<MeshData>(done && views.data && current
     ? `/runs/${id}/mesh${current.index === null ? "" : `?view=${current.index}`}` : null);
   const products = useJson<Product[]>("/products");
+  const { runs: allRuns } = useRuns();
   const [log, setLog] = useState("");
+  const [restarting, setRestarting] = useState<"retry" | "resume" | null>(null);
 
   const terminal = run ? TERMINAL.includes(run.state) : false;
   useEffect(() => {
@@ -48,6 +50,12 @@ export default function RunDetailView() {
   const charts = chartsFor(run.product, [{ id: run.id, name: run.label, color: "var(--series-1)", data: series.data }], true);
 
   async function cancel() { await api(`/runs/${id}/cancel`, { method: "POST" }); }
+  const previous = run.restart_of ? allRuns?.find((r) => r.id === run.restart_of) : undefined;
+  const followUps = (allRuns ?? []).filter((r) => r.restart_of === run.id);
+  // a resume needs a product that can continue, a job directory, and no continuation yet
+  // (a chain always continues from its newest run)
+  const canResume = !!product?.resumable && run.state !== "COMPLETED" && !!run.job_id && terminal
+    && !followUps.some((r) => r.restart_mode === "resume");
   async function remove() {
     if (!confirm(`Delete run "${run!.label}" and its local results?`)) return;
     await api(`/runs/${id}`, { method: "DELETE" });
@@ -72,12 +80,33 @@ export default function RunDetailView() {
         </div>
         <div className="row">
           {!terminal && <button onClick={cancel}>Cancel</button>}
+          {terminal && run.state !== "COMPLETED" && canResume && (
+            <button className="primary" onClick={() => setRestarting("resume")}
+                    title="Submit the same job again in its directory; it continues from the last checkpoint">
+              Resume…</button>)}
+          {terminal && (
+            <button className={run.state !== "COMPLETED" && !canResume ? "primary" : undefined}
+                    onClick={() => setRestarting("retry")} title="Build a fresh case and run it again">Retry…</button>)}
           {terminal && <button onClick={remove}>Delete</button>}
           <Link className="btn" href={`/chat?run=${run.id}`}>Ask in chat</Link>
           <Link className="btn" href={`/runs/new`}>New run</Link>
         </div>
       </div>
 
+      {(previous || followUps.length > 0) && (
+        <div className="row secondary" style={{ fontSize: 13, gap: 14 }}>
+          {previous && <span>{run.restart_mode === "resume" ? "Continues" : "Retry of"}{" "}
+            <Link href={`/runs/${previous.id}`}>{previous.label}</Link></span>}
+          {followUps.map((r) => (
+            <span key={r.id}>{r.restart_mode === "resume" ? "Continued in" : "Retried as"}{" "}
+              <Link href={`/runs/${r.id}`}>{r.label}</Link> <StatusBadge state={r.state} /></span>))}
+        </div>
+      )}
+      {restarting && (
+        <RestartCard run={run} mode={restarting} defaultWalltime={run.walltime ?? product?.walltime ?? ""}
+                     onCancel={() => setRestarting(null)}
+                     onDone={(r) => { setRestarting(null); router.push(`/runs/${r.id}`); }} />
+      )}
       {run.error && run.state !== "COMPLETED" && <pre className="card error">{run.error}</pre>}
 
       {!done && progress && <ProgressCard p={progress} />}
@@ -204,4 +233,56 @@ function ParamTable({ obj }: { obj: Record<string, unknown> }) {
       </tbody>
     </table>
   );
+}
+
+function RestartCard({ run, mode, defaultWalltime, onCancel, onDone }: {
+  run: Run; mode: "retry" | "resume"; defaultWalltime: string;
+  onCancel: () => void; onDone: (r: Run) => void;
+}) {
+  // after a wall-clock stop, offer twice the limit by default
+  const [walltime, setWalltime] = useState(() => run.failure === "walltime" ? doubled(defaultWalltime) : defaultWalltime);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function go() {
+    setBusy(true);
+    setError(null);
+    try {
+      onDone(await api<Run>(`/runs/${run.id}/restart`, { method: "POST",
+        body: JSON.stringify({ mode, walltime: walltime.trim() || null }) }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card stack" style={{ gap: 10, maxWidth: 720 }}>
+      <strong>{mode === "resume" ? "Resume this run" : "Retry this run"}</strong>
+      <span className="secondary" style={{ fontSize: 13 }}>
+        {mode === "resume"
+          ? `The same job is submitted again in ${run.workdir}; it continues from its last checkpoint. `
+            + "Results are collected into a new run that links back here."
+          : "A fresh case is built from the same parameters and submitted as a new run (same cluster, ranks, study and trial)."}
+      </span>
+      <label className="field">Wall-clock limit (HH:MM:SS)
+        <input value={walltime} onChange={(e) => setWalltime(e.target.value)} style={{ width: 140 }} />
+      </label>
+      {error && <p className="error">{error}</p>}
+      <div className="row">
+        <button className="primary" disabled={busy} onClick={go}>{mode === "resume" ? "Resume" : "Retry"}</button>
+        <button className="ghost" onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+/** "02:00:00" -> "04:00:00" (D-HH:MM:SS kept as hours) */
+function doubled(w: string): string {
+  const m = w.match(/^(?:(\d+)-)?(\d+):(\d\d):(\d\d)$/);
+  if (!m) return w;
+  const s = 2 * ((Number(m[1] ?? 0) * 24 + Number(m[2])) * 3600 + Number(m[3]) * 60 + Number(m[4]));
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
 }

@@ -26,6 +26,7 @@ const TOOL_LABEL: Record<string, string> = {
   get_study: "Read study",
   create_study: "Create study",
   create_trial: "Add trial",
+  restart_run: "Retry or resume run",
 };
 
 const EXAMPLES = [

@@ -5,7 +5,7 @@ import pytest
 from simkivo_scheduler import Cluster, ClusterConfig, JobSpec, JobState, Resources
 from simkivo_scheduler.adapters.base import safe_name, shell_path
 from simkivo_scheduler.adapters.pbs import parse_qstat_json
-from simkivo_scheduler.adapters.slurm import map_state, parse_exit_code
+from simkivo_scheduler.adapters.slurm import failure_reason, map_state, parse_exit_code
 from simkivo_scheduler.transport import CommandResult, Transport
 
 
@@ -106,6 +106,8 @@ def test_slurm_state_mapping():
     assert map_state("RUNNING+") == JobState.RUNNING
     assert map_state("") == JobState.UNKNOWN
     assert parse_exit_code("2:0") == 2
+    assert failure_reason("TIMEOUT") == "walltime" and failure_reason("OUT_OF_MEMORY") == "memory"
+    assert failure_reason("FAILED") is None and failure_reason(None) is None
 
 
 async def test_pbs_submit_renders_and_parses():
@@ -119,19 +121,20 @@ async def test_pbs_submit_renders_and_parses():
     assert "#PBS -q debug" in script
 
 
-@pytest.mark.parametrize("state,exit_status,expected", [
-    ("Q", None, JobState.PENDING),
-    ("R", None, JobState.RUNNING),
-    ("F", 0, JobState.COMPLETED),
-    ("F", 1, JobState.FAILED),
-    ("F", 271, JobState.CANCELLED),
+@pytest.mark.parametrize("state,exit_status,expected,reason", [
+    ("Q", None, JobState.PENDING, None),
+    ("R", None, JobState.RUNNING, None),
+    ("F", 0, JobState.COMPLETED, None),
+    ("F", 1, JobState.FAILED, None),
+    ("F", 271, JobState.CANCELLED, None),
+    ("F", -29, JobState.FAILED, "walltime"),
 ])
-def test_pbs_qstat_json(state, exit_status, expected):
+def test_pbs_qstat_json(state, exit_status, expected, reason):
     info = {"job_state": state, "exec_host": "pbs-dev/0*4"}
     if exit_status is not None:
         info["Exit_status"] = exit_status
     st = parse_qstat_json("123", json.dumps({"Jobs": {"123.pbs-dev": info}}))
-    assert st.state == expected
+    assert (st.state, st.reason) == (expected, reason)
 
 
 async def test_wait_until_terminal():

@@ -17,6 +17,7 @@ from pathlib import Path
 
 from simkivo_scheduler import Cluster, JobSpec, JobState, Resources
 from simkivo_scheduler.config import Config
+from sqlalchemy import select
 
 from .db import Database, Run
 from .events import Broker
@@ -24,6 +25,13 @@ from .products import PRODUCTS
 
 log = logging.getLogger(__name__)
 RESULT_ARCHIVE = "_simkivo_results.tgz"
+WALLTIME = re.compile(r"^(\d+-)?\d{1,4}:[0-5]\d:[0-5]\d$")  # [D-]HH:MM:SS
+FAILURE_TEXT = {
+    "walltime": "stopped at the wall-clock limit ({walltime})",
+    "memory": "ran out of memory",
+    "node_fail": "a compute node failed",
+    "preempted": "was preempted by the scheduler",
+}
 
 
 class Runner:
@@ -56,7 +64,8 @@ class Runner:
 
     def create(self, owner: str, product: str, cluster: str, params: dict, options: dict,
                ntasks: int = 4, label: str = "", study_id: str | None = None,
-               trial_id: str | None = None) -> Run:
+               trial_id: str | None = None, walltime: str | None = None,
+               restart_of: str | None = None, restart_mode: str | None = None) -> Run:
         """Validate and queue a run. Raises ValueError / pydantic.ValidationError."""
         p = PRODUCTS.get(product)
         if p is None:
@@ -65,11 +74,61 @@ class Runner:
             raise ValueError(f"unknown cluster {cluster!r} (known: {', '.join(self.config.clusters)})")
         if not 1 <= ntasks <= 4096:
             raise ValueError("ntasks must be between 1 and 4096")
+        if walltime and not WALLTIME.match(walltime):
+            raise ValueError(f"walltime {walltime!r}: use HH:MM:SS (or D-HH:MM:SS)")
         run = self.db.add(Run(
             owner_id=owner, product=product, cluster=cluster, ntasks=ntasks,
             params=p.params.model_validate(params).model_dump(),
             options=p.options.model_validate(options).model_dump(),
-            label=label or product, state="building", study_id=study_id, trial_id=trial_id))
+            label=label or product, state="building", study_id=study_id, trial_id=trial_id,
+            walltime=walltime or None, restart_of=restart_of, restart_mode=restart_mode))
+        self.start(run)
+        self.broker.publish({"type": "run", "run": _public(run)})
+        return run
+
+    def restart(self, run_id: str, mode: str = "retry", walltime: str | None = None) -> Run:
+        """A new run from a finished one: `retry` builds a fresh case and job directory;
+        `resume` submits the same job again in the old directory, where the product's script
+        continues from its last checkpoint. Study and trial carry over."""
+        old = self.db.get(run_id)
+        if old is None:
+            raise KeyError(run_id)
+        if not old.is_terminal:
+            raise ValueError("the run is still active; cancel it first")
+        if mode not in ("retry", "resume"):
+            raise ValueError("mode must be retry or resume")
+        if walltime and not WALLTIME.match(walltime):
+            raise ValueError(f"walltime {walltime!r}: use HH:MM:SS (or D-HH:MM:SS)")
+        walltime = walltime or old.walltime
+        depth, r = 1, old
+        while r.restart_of and (r := self.db.get(r.restart_of)) is not None:
+            depth += 1
+        label = f"{re.sub(r' · (retry|resume) \d+$', '', old.label)} · {mode} {depth}"
+        if mode == "retry":
+            return self.create(old.owner_id, old.product, old.cluster, old.params, old.options,
+                               old.ntasks, label, old.study_id, old.trial_id, walltime,
+                               restart_of=old.id, restart_mode="retry")
+        product = PRODUCTS[old.product]
+        if not product.resumable:
+            raise ValueError(f"{product.title} cannot continue a stopped job; retry it instead")
+        if old.state == "COMPLETED":
+            raise ValueError("the run completed; there is nothing to continue")
+        if not (old.workdir and old.job_id and old.build_info.get("command")):
+            raise ValueError("the run never reached the cluster; retry it instead")
+        if any(r.workdir == old.workdir for r in self.db.active()):
+            raise ValueError("another run is already working in this job directory")
+        with self.db.session() as s:
+            later = s.scalars(select(Run).where(Run.restart_of == old.id,
+                                                Run.restart_mode == "resume")).first()
+        if later is not None:
+            raise ValueError(f"this run was already continued as {later.label!r}; "
+                             "resume that run instead")
+        run = self.db.add(Run(
+            owner_id=old.owner_id, product=old.product, cluster=old.cluster, ntasks=old.ntasks,
+            params=old.params, options=old.options, label=label, state="submitting",
+            study_id=old.study_id, trial_id=old.trial_id, walltime=walltime,
+            restart_of=old.id, restart_mode="resume", workdir=old.workdir,
+            build_info=old.build_info))
         self.start(run)
         self.broker.publish({"type": "run", "run": _public(run)})
         return run
@@ -89,20 +148,26 @@ class Runner:
         try:
             run = self.db.get(run_id)
             product = PRODUCTS[run.product]
-            case = self.run_dir(run_id) / "case"
-            async with self._build_slots:
-                info = await self._build(product.build_args(case, run.params, run.options))
-            run = self._set(run_id, state="submitting", build_info=info)
-
-            spec = JobSpec(name=f"{run.product}-{run_id}",
-                           resources=Resources(ntasks_per_node=run.ntasks,
-                                               walltime=product.walltime),
-                           commands=[info["command"]])
             cluster = self.cluster(run.cluster)
+            if run.restart_mode == "resume":
+                # same directory and command: the script picks up its last checkpoint
+                info, workdir, inputs = run.build_info, run.workdir, None
+                await self._keep_previous_output(run, cluster)
+            else:
+                inputs = self.run_dir(run_id) / "case"
+                async with self._build_slots:
+                    info = await self._build(product.build_args(inputs, run.params, run.options))
+                run = self._set(run_id, state="submitting", build_info=info)
+                workdir = None
+
+            spec = JobSpec(name=f"{run.product}-{run_id}", workdir=workdir,
+                           resources=Resources(ntasks_per_node=run.ntasks,
+                                               walltime=run.walltime or product.walltime),
+                           commands=[info["command"]])
             if self.config.clusters[run.cluster].provider != "onprem":
                 # submit() starts a stopped cloud cluster first, which can take minutes
                 self._set(run_id, state="CONFIGURING")
-            job = await cluster.submit(spec, inputs=case)
+            job = await cluster.submit(spec, inputs=inputs)
             self._set(run_id, state="PENDING", job_id=job.job_id, workdir=job.workdir)
             await self._monitor_and_fetch(run_id)
         except asyncio.CancelledError:
@@ -111,6 +176,15 @@ class Runner:
             log.exception("run %s failed", run_id)
             self._set(run_id, state="ERROR", error=f"{type(e).__name__}: {e}\n"
                       + "".join(traceback.format_exc(limit=3)))
+
+    async def _keep_previous_output(self, run: Run, cluster: Cluster) -> None:
+        """PBS writes job.out under a fixed name: keep the stopped job's log before resuming."""
+        prev = self.db.get(run.restart_of) if run.restart_of else None
+        if prev and prev.job_id:
+            name = f"job-{re.sub(r'[^A-Za-z0-9]', '', prev.job_id.split('.')[0])}.out"
+            wd = shlex.quote(run.workdir)
+            await cluster.transport.run(f"cd {wd} && if [ -f job.out ]; then mv job.out {name}; fi",
+                                        check=False)
 
     async def _build(self, args: list[str]) -> dict:
         proc = await asyncio.create_subprocess_exec(
@@ -147,15 +221,24 @@ class Runner:
             product = PRODUCTS[run.product]
             kpis = product.kpis(res_dir, run.options, run.params)
             if usage := job_usage(res_dir, run.ntasks,
-                                  self.config.clusters[run.cluster].price_per_core_hour):
+                                  self.config.clusters[run.cluster].price_per_core_hour, run.job_id):
                 kpis["_usage"] = usage
             (res_dir / "series.json").write_text(json.dumps(product.series(res_dir, run.options)))
             await asyncio.to_thread(self._write_meshes, run, res_dir)
             final = st.state.value
             if st.state == JobState.COMPLETED and kpis.get("normal_termination") is False:
                 final = "FAILED"
-            self._set(run_id, state=final, kpis=kpis,
-                      error=None if final == "COMPLETED" else f"scheduler state {st.raw_state}")
+            error = None
+            if final != "COMPLETED":
+                error = f"scheduler state {st.raw_state}"
+                if st.reason in FAILURE_TEXT:
+                    walltime = run.walltime or product.walltime
+                    error += ": the job " + FAILURE_TEXT[st.reason].format(walltime=walltime)
+                    if st.reason == "walltime":
+                        error += (". Continue it with a longer walltime (resume)." if product.resumable
+                                  else ". Retry it with a longer walltime.")
+            self._set(run_id, state=final, kpis=kpis, error=error,
+                      failure=st.reason if final != "COMPLETED" else None)
         except Exception as e:
             log.exception("monitor %s failed", run_id)
             self._set(run_id, state="ERROR", error=f"{type(e).__name__}: {e}")
@@ -263,12 +346,18 @@ def _public(run: Run) -> dict:
 _STAMP = re.compile(r"^\[simkivo\] (start|end) (\S+)", re.MULTILINE)
 
 
-def job_usage(res_dir: Path, ntasks: int, price_per_core_hour: float | None) -> dict | None:
+def job_usage(res_dir: Path, ntasks: int, price_per_core_hour: float | None,
+              job_id: str | None = None) -> dict | None:
     """Wall time and core-hours of the job from the start/end stamps of the job script, and the
     cost estimate when the cluster has a price. Covers the job only: cloud head nodes and node
-    boot time are not included."""
+    boot time are not included. A resumed run's directory also holds the earlier jobs' logs:
+    only this job's log counts (Slurm: job-<id>.out; PBS: job.out, earlier ones renamed)."""
     stamps: dict[str, datetime] = {}
-    for out in sorted(res_dir.glob("job*.out")):
+    logs = sorted(res_dir.glob("job*.out"))
+    if job_id and len(logs) > 1:
+        jid = job_id.split(".")[0]
+        logs = [f for f in logs if f.name == f"job-{jid}.out"] or [f for f in logs if f.name == "job.out"] or logs
+    for out in logs:
         for kind, ts in _STAMP.findall(out.read_text(errors="replace")):
             try:
                 stamps[kind] = datetime.fromisoformat(ts)

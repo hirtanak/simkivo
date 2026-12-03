@@ -16,6 +16,7 @@ export default function NewRunView() {
   const selected = clusters.find((c) => c.name === cluster);
   const [ntasks, setNtasks] = useState(4);
   const [label, setLabel] = useState("");
+  const [walltime, setWalltime] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,7 +43,8 @@ export default function NewRunView() {
     try {
       const run = await api<Run>("/runs", {
         method: "POST",
-        body: JSON.stringify({ product: productName, cluster, ntasks, label, params, options }),
+        body: JSON.stringify({ product: productName, cluster, ntasks, label, params, options,
+                              walltime: walltime.trim() || null }),
       });
       router.push(`/runs/${run.id}`);
     } catch (e) {
@@ -87,6 +89,11 @@ export default function NewRunView() {
               <label className="field">MPI ranks
                 <input type="number" min={1} max={selected?.max_tasks_per_node ?? undefined} value={ntasks}
                        onChange={(e) => setNtasks(Number(e.target.value))} />
+              </label>
+              <label className="field">Wall-clock limit
+                <input value={walltime} placeholder={products.find((p) => p.name === productName)?.walltime ?? "HH:MM:SS"}
+                       pattern="(\d+-)?\d{1,4}:[0-5]\d:[0-5]\d" title="HH:MM:SS (or D-HH:MM:SS)"
+                       onChange={(e) => setWalltime(e.target.value)} style={{ width: 120 }} />
               </label>
             </div>
             {selected?.price_per_core_hour != null && (

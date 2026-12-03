@@ -62,6 +62,8 @@ class JobStatus(BaseModel):
     raw_state: str | None = None
     exit_code: int | None = None
     nodes: str | None = None
+    # why a FAILED job ended, when the scheduler says: walltime | memory | node_fail | preempted
+    reason: str | None = None
 
 
 class SubmittedJob(BaseModel):

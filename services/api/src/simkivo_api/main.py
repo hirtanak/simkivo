@@ -22,10 +22,12 @@ from pydantic import BaseModel, Field, ValidationError
 from simkivo_llm import allowed_kinds, current_mode, is_online
 from simkivo_scheduler import load_config
 from simkivo_scheduler.check import diagnose
+from simkivo_scheduler.config import Config
 from simkivo_scheduler.providers import ProviderError
 
 from .auth import COOKIE, CSRF_HEADER, SESSION_TTL_S, Auth, load_secret
 from .chat import ChatService, default_kind, default_model
+from .clusters import ClusterRegistry
 from .db import ChatSession, ChatStore, Database, Run
 from .events import Broker
 from .products import PRODUCTS
@@ -102,6 +104,11 @@ class StudyRuns(BaseModel):
     trial_id: str | None = None
 
 
+class ClusterIn(BaseModel):
+    name: str = Field(min_length=2, max_length=41)
+    config: dict
+
+
 class LoginIn(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=512)
@@ -125,7 +132,11 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        config = load_config(clusters_path or os.environ.get("SIMKIVO_CLUSTERS"))
+        try:
+            config = load_config(clusters_path or os.environ.get("SIMKIVO_CLUSTERS"))
+        except FileNotFoundError:  # clusters can also be added on the Clusters page
+            logging.getLogger(__name__).warning("no clusters.yaml found; starting without clusters")
+            config = Config(clusters={})
         db = Database(f"sqlite:///{data_dir / 'simkivo.db'}")
         broker = Broker()
         runner = (runner_factory or Runner)(db, config, data_dir, broker)
@@ -135,6 +146,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                             **({"provider_factory": llm_factory} if llm_factory else {}))
         app.state.chats = chats
         app.state.studies = Studies(db, runner)
+        app.state.clusters = ClusterRegistry(db, config, data_dir, runner)
         app.state.auth = Auth(db, load_secret(data_dir))
         runner.resume_all()
         # chats interrupted by a restart are not resumable mid-turn
@@ -205,8 +217,45 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                  "description": c.description, "defaults": c.defaults.model_dump(),
                  "host": getattr(c.transport, "host", "local"),
                  "price_per_core_hour": c.price_per_core_hour,
-                 "max_tasks_per_node": c.max_tasks_per_node}
+                 "max_tasks_per_node": c.max_tasks_per_node,
+                 "source": request.app.state.clusters.source(n)}
                 for n, c in request.app.state.config.clusters.items()]
+
+    def _registry_call(fn, *args):
+        try:
+            return fn(*args)
+        except KeyError as e:
+            raise HTTPException(404, str(e).strip("'\"")) from e
+        except ValidationError as e:
+            raise HTTPException(422, e.errors(include_url=False)) from e
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.get("/api/clusters/{name}/config")
+    def cluster_config(name: str, request: Request) -> dict:
+        """The full settings (for editing). Holds paths and host names, never key material."""
+        reg = request.app.state.clusters
+        source = _registry_call(reg.source, name)
+        rec = reg.record(name)
+        return {"name": name, "source": source,
+                "config": request.app.state.config.clusters[name].model_dump(mode="json"),
+                "cloud": rec.cloud if rec else None}
+
+    @app.post("/api/clusters", status_code=201)
+    async def add_cluster(body: ClusterIn, request: Request) -> dict:
+        _registry_call(request.app.state.clusters.add, body.name, body.config)
+        return {"name": body.name, "source": "db"}
+
+    @app.put("/api/clusters/{name}")
+    async def update_cluster(name: str, body: ClusterIn, request: Request) -> dict:
+        if body.name != name:
+            raise HTTPException(422, "renaming a cluster is not supported")
+        _registry_call(request.app.state.clusters.update, name, body.config)
+        return {"name": name, "source": "db"}
+
+    @app.delete("/api/clusters/{name}", status_code=204)
+    async def delete_cluster(name: str, request: Request) -> None:
+        _registry_call(request.app.state.clusters.delete, name)
 
     def _cluster(request: Request, name: str):
         if name not in request.app.state.config.clusters:

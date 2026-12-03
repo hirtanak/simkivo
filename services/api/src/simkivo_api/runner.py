@@ -52,6 +52,15 @@ class Runner:
             self._clusters[name] = self._factory(name)
         return self._clusters[name]
 
+    def forget(self, name: str) -> None:
+        """Drop the cached connection to a cluster whose settings changed or that was removed."""
+        cluster = self._clusters.pop(name, None)
+        if cluster is not None:
+            try:
+                asyncio.get_running_loop().create_task(cluster.close())
+            except RuntimeError:  # no loop (CLI, tests): the transport is closed with the process
+                pass
+
     def run_dir(self, run_id: str) -> Path:
         return self.data_dir / "runs" / run_id
 

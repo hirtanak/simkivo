@@ -52,7 +52,9 @@ def upgrade(engine: Engine) -> str:
     target = head()
     legacy = rev is None and inspect(engine).has_table("runs")  # v0.1.0 (made by create_all)
     if (rev is not None or legacy) and rev != target and (f := _db_file(engine)):
-        shutil.copy2(f, f.with_name(f"{f.name}.bak-{rev or 'v0.1.0'}"))
+        bak = f.with_name(f"{f.name}.bak-{rev or 'v0.1.0'}")
+        shutil.copy2(f, bak)
+        bak.chmod(0o600)  # password hashes and sessions: owner only, whatever the original had
     if legacy:
         command.stamp(cfg, BASELINE)
         rev = BASELINE

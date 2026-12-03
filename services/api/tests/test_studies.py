@@ -104,6 +104,9 @@ def test_attach_detach_and_errors(make_client):
         assert client.get("/api/studies/missing").status_code == 404
         bad = {"kind": "doe", "cluster": "dev", "spec": {"n": 2, "ranges": {"beads": [0, 1]}}}
         assert client.post(f"/api/studies/{st['id']}/trials", json=bad).status_code == 422
+        many = {"kind": "manual", "cluster": "dev", "spec": {"designs": [{}] * 31}}
+        r = client.post(f"/api/studies/{st['id']}/trials/preview", json=many)
+        assert r.status_code == 422 and "at most 30" in r.json()["detail"]
         refine = {"kind": "refine", "cluster": "dev", "spec": {}}
         assert client.post(f"/api/studies/{st['id']}/trials", json=refine).status_code == 422
         assert client.get(f"/api/studies/{st['id']}").json()["trials"] == []  # nothing half-made

@@ -97,6 +97,8 @@ def plan_designs(db: Database, owner: str, product: str, base_run_id: str | None
         raise ValueError("give exactly one of `designs` or `doe`")
     out: list[tuple[dict, dict]] = []
     if designs:
+        if len(designs) > MAX_TRIAL:  # before validating each one
+            raise ValueError(f"at most {MAX_TRIAL} designs per trial")
         for i, patch in enumerate(designs, 1):
             try:
                 out.append((patch, resolve_design(db, owner, product, patch, None, base_run_id)[0]))

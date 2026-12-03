@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.1.1)
+## 0.1.1 — studies with trials, retry and resume, budgets, Claude API
 
 **English**
 
@@ -12,6 +12,8 @@
 - **Study budgets**: every study has a spending limit (default 100 USD) and a run limit (default 1000), changeable per study on the Studies page, in the API or from chat, with site defaults in `SIMKIVO_STUDY_BUDGET_USD` / `SIMKIVO_STUDY_MAX_RUNS`. A trial or retry is estimated before submission (median wall time of earlier runs on that cluster, else the wall-clock limit, times ranks and the cluster's price) and refused if it would go over; the preview and the chat approval card show the estimate. Clusters without a price only count runs.
 - **Retry and resume**: a finished run can be retried (fresh case and job) or, for products whose job script continues from its last checkpoint (the transient motorBike DDES), resumed in its job directory. Both create a new run linked to the old one, in the same study and trial, optionally with a longer wall-clock limit; a superseded failure no longer counts as failed in the study. Runs take a per-run wall-clock limit (New run page, API). Failures at the wall-clock limit (Slurm TIMEOUT, PBS Exit_status -29), out of memory, node failure and pre-emption are recognised and explained. Chat tool `restart_run`.
 - **Chat assistant**: calls approval tools directly (the approval card is the confirmation) instead of asking in text; an empty model answer is retried instead of ending the turn; `rank_runs` keeps the baseline off the Pareto front and gives a better/worse verdict per objective (and the crash box mass).
+- **Fixed**: the run detail (`/runs/<id>`) and New run pages were missing from the repository (an ignore rule for run results also matched `apps/dashboard/app/runs/`); database backups are always created readable by the owner only; a hand-picked trial is limited to 30 designs before they are validated.
+- **Upgrading from 0.1.0**: the API upgrades the database when it starts and keeps the old file as `simkivo.db.bak-v0.1.0`; studies are created from the run labels of 0.1.0. The LLM mode defaults to `offline`, which behaves like 0.1.0 (Ollama only). For the Claude API, install `simkivo-api[online]` and set `SIMKIVO_LLM_MODE` and `ANTHROPIC_API_KEY` (docs/SETUP.md).
 
 **日本語**
 
@@ -23,6 +25,8 @@
 - **スタディの予算**：スタディごとに費用の上限（既定 100 USD）とラン数の上限（既定 1000）を持ち、Studies 画面・API・Chat から変更できる。サイトの既定値は `SIMKIVO_STUDY_BUDGET_USD` / `SIMKIVO_STUDY_MAX_RUNS`。試行と再投入は投入前に費用を見積もり（同じクラスタでの過去ランの所要時間の中央値、なければ wall-clock の上限 × ランク数 × クラスタの単価）、上限を超えるなら投入しない。見積もりは試行のプレビューと Chat の承認カードに表示する。単価のないクラスタではラン数だけを数える。
 - **再投入と再開**：終わったランを再投入（新しいケースとジョブ）できる。ジョブスクリプトが最後のチェックポイントから続けられる製品（motorBike の非定常 DDES）は、同じジョブディレクトリで再開もできる。どちらも元のランと紐づいた新しいランを同じスタディ・試行に作り、wall-clock の上限を延ばせる。置き換えられた失敗はスタディの失敗数に数えない。ランごとに wall-clock の上限を指定できる（New run 画面と API）。wall-clock の上限による停止（Slurm の TIMEOUT、PBS の Exit_status -29）、メモリ不足、ノード障害、プリエンプションを判別して説明する。Chat のツール `restart_run`。
 - **Chat アシスタント**：承認が必要なツールは、文章で確認せずに直接呼ぶ（承認カードが確認になる）。モデルの返答が空のときは、ターンを終えずに再度問い合わせる。`rank_runs` はパレートから基準ランを除き、目的ごとに改善・悪化の判定（クラッシュボックスでは質量も）を返す。
+- **修正**：ラン詳細（`/runs/<id>`）と New run のページがリポジトリに含まれていなかった（ラン結果を除外する設定が `apps/dashboard/app/runs/` にも当たっていた）。データベースのバックアップを常に所有者だけが読める権限で作る。手で選ぶ試行は、検証の前に 30 案までに制限する。
+- **0.1.0 からの更新**：API は起動時にデータベースを更新し、元のファイルを `simkivo.db.bak-v0.1.0` として残す。0.1.0 のランのラベルからスタディを作る。LLM のモードは既定で `offline` で、0.1.0 と同じ動作（Ollama のみ）になる。Claude API を使うには `simkivo-api[online]` を入れ、`SIMKIVO_LLM_MODE` と `ANTHROPIC_API_KEY` を設定する（docs/SETUP.ja.md）。
 
 ## 0.1.0 — first public release
 

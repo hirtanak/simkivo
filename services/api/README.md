@@ -17,13 +17,13 @@ uv run simkivo-api user add NAME        # logins: add | passwd | delete | list
 
 Normally it is started together with the dashboard by `scripts/services.sh` (see [docs/SETUP.md](../../docs/SETUP.md)). Data lives in `SIMKIVO_DATA`:
 
-- `simkivo.db`: SQLite, runs, chats and users
+- `simkivo.db`: SQLite, runs, studies, chats and users; the schema is upgraded at start (Alembic, a copy is kept as `simkivo.db.bak-<revision>`; `simkivo-api db current | upgrade | history`)
 - `runs/<id>/`: case and results
 - `secret.key`: session signing key
 
 ## Chat agent
 
-The LLM works only through tools. Submitting and cancelling stop the loop until the user approves.
+The LLM works only through tools. Submitting, restarting and cancelling stop the loop until the user approves. A chat opened from a study works in that study.
 
 | Tool | Purpose | Approval |
 |---|---|---|
@@ -32,12 +32,16 @@ The LLM works only through tools. Submitting and cancelling stop the loop until 
 | `get_run` / `compare_runs` | One run in detail; differences against a baseline run with better / worse judgement | – |
 | `check_design` | Validate parameters (merged with `base_run_id`) and quick estimates | – |
 | `submit_run` | CAD → mesh → input → submit (only the changes against `base_run_id`) | **Required** |
-| `submit_study` | Up to 30 designs (Latin hypercube over given ranges) in one approval | **Required** |
-| `rank_runs` | Rank the runs of a study by a KPI, with % change against a baseline and the Pareto-optimal set for two objectives | – |
+| `submit_study` | A new study and its first trial (up to 30 designs) in one approval | **Required** |
+| `list_studies` / `get_study` | Studies with objectives, budget, trials and best designs | – |
+| `create_study` | A study (product, objectives, optional budget) without runs | – |
+| `create_trial` | A trial of a study: DOE, hand-picked designs, or a refinement around a parent trial's best designs; checked against the study's budget | **Required** |
+| `rank_runs` | Rank the runs of a study (or trial) by a KPI, with % change and a better / worse verdict against the baseline and the Pareto-optimal set for two objectives | – |
+| `restart_run` | Retry a finished run, or resume it from its last checkpoint (restartable products), optionally with a longer wall-clock limit | **Required** |
 | `wait_for_runs` | Wait for completion and return KPIs (up to 900 s) | – |
 | `cancel_run` | Cancel a run | **Required** |
 
-- Chats are stored in a provider-neutral format with token counts and cost (Ollama: $0).
+- Chats are stored in a provider-neutral format with token counts and cost (Ollama: $0). Each chat is bound to one provider; `SIMKIVO_LLM_MODE` (offline / online / hybrid) decides which providers exist.
 - Tool arguments are validated against JSON Schema; violations are returned to the model as errors.
 
 ### Model evaluation (Apple M5 Max)

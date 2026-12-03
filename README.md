@@ -8,13 +8,13 @@
 
 ▶ **[Overview video (60 s, MP4)](docs/assets/simkivo-overview.mp4?raw=true)**: dashboard pages, integrated solvers, and a run from login to results.
 
-**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.1.0**. It:
+**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.1.1**. It:
 
 - turns product parameters into CAD, meshes and solver cases: OpenCourant for crash, OpenFOAM for CFD
 - runs them on Slurm or PBS clusters over SSH: on-premises, Azure CycleCloud or AWS ParallelCluster
 - shows KPIs, charts and 3D results in a web dashboard
 
-An LLM chat assistant on the dashboard can propose design changes, submit runs and studies (after your approval) and compare the results.
+Design studies keep the search for a better design together: trials of runs (a DOE, hand-picked designs, or a refinement around the best ones), a Pareto view and a budget. An LLM chat assistant, local (Ollama) or the Claude API, can propose design changes, submit runs and trials (after your approval) and compare the results.
 
 | Area | What it does |
 |---|---|
@@ -22,8 +22,9 @@ An LLM chat assistant on the dashboard can propose design changes, submit runs a
 | CAD and mesh | CadQuery, Gmsh, snappyHexMesh |
 | Solvers | OpenCourant (OpenRadioss community continuation), OpenFOAM v2606 |
 | Clusters | Slurm and PBS over SSH, readiness check, solver deployment, cloud start and stop, core-hour and cost display |
-| Dashboard | Run list with live state, run detail with live progress, charts and 3D animations, comparison, design studies with a Pareto front, chat |
-| LLM | Ollama (local models), tool calling with schema validation and approval gates |
+| Dashboard | Run list with live state, run detail with live progress, charts and 3D animations, comparison, retry and resume of failed runs, chat |
+| Studies | Studies with trial threads (DOE, hand-picked, refine around the best), Pareto front for objectives in either direction, per-study budget (cost and run count), chats per study |
+| LLM | Ollama (local models) or the Claude API, kept apart by an offline / online / hybrid mode (offline by default); tool calling with schema validation and approval gates |
 
 ## Documentation
 
@@ -62,10 +63,13 @@ scripts/services.sh start                      # https://localhost:8443
 
 See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant, TLS and real clusters.
 
-## Status and known limitations (v0.1.0)
+## Status and known limitations (v0.1.1)
 
 - **Cloud providers are experimental.** The Azure CycleCloud and AWS ParallelCluster providers (start, stop and status of a cloud cluster) follow the published CLI and REST interfaces, but they have only been tested against mocked responses, not against real cloud clusters. State names or behaviour may need adjustment. Plain SSH access to cloud clusters works like any other cluster.
 - **Verified environment.** End-to-end runs have been verified on the bundled Docker development clusters (Slurm 21.08, OpenPBS 23.06, Ubuntu 22.04, OpenFOAM v2606, Open MPI 4.1.2) with the server on macOS (Apple silicon). Real on-premises clusters have not been tried yet.
+- **Claude API tested with mocked responses.** The Claude provider follows the Anthropic SDK and is covered by tests with a mocked client; a run against the real API is still to be done. It is used only in the `online` or `hybrid` LLM mode.
+- **Resume needs a restartable job script.** Only the transient motorBike (DDES) continues a stopped job from its last checkpoint; other products are retried from scratch.
+- **Study budgets in money need a price.** The cost limit applies to clusters with `price_per_core_hour`; elsewhere only the run limit applies.
 - **Trusted network only.** Simkivo is designed for a trusted internal network. It is not hardened for direct exposure to the Internet (see [SECURITY.md](SECURITY.md)).
 - **No per-user cluster permissions.** Every logged-in user can use every configured cluster. Runs and chats are separated per user.
 - **LLM prompt injection.** Text that the chat assistant reads, such as run labels, could try to steer it. Submitting and cancelling jobs always stop for your approval, which limits the impact, but the risk is inherent to LLM agents.

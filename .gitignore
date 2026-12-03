@@ -1,6 +1,6 @@
 # local data: run results, database, session secret, TLS keys, logs
-var/
-runs/
+/var/
+/runs/
 # site settings (LAN addresses, allowed clients); see local.env.example
 local.env
 .env

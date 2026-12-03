@@ -5,7 +5,9 @@
 ツール呼び出しに対応したチャット LLM を扱う、小さなプロバイダの抽象化です。Simkivo の Chat アシスタントが使います。
 
 - `LLMProvider`：プロバイダに依存しない形式のメッセージ、ツール呼び出し、ストリーミング、トークン数と費用（`Pricing`、`Usage`）。
-- `create_provider({"type": "ollama", "model": ..., "base_url": ...})`：Ollama は実装済みです。他のバックエンド（Claude API、vLLM など）は、`registry.py` に `@register("名前")` で追加します。0.1.0 の `anthropic` は予約だけです。
+- `create_provider({"type": "ollama" | "anthropic", "model": ...})`：Ollama（ローカル）と Claude API（オンライン。`pip install 'simkivo-llm[anthropic]'`、既定 `claude-opus-5-5`）。他のバックエンドは `registry.py` に `@register("名前", online=...)` で追加します。
+- `SIMKIVO_LLM_MODE` で両者を分けます。`offline`（既定）はローカルのプロバイダだけを許し、Claude の SDK を import しません。`online` はオンラインのものだけ、`hybrid` は両方です。モードが許さないプロバイダを `create_provider` で作ろうとすると `ModeError` になります。
+- Claude のプロバイダは応答のブロックを `Message.raw` で返し、次のターンでそのまま送り返せるようにします（thinking の署名）。自動のプロンプトキャッシュを使い、Opus 5.5 / Sonnet 5.5 ではサーバー側の拒否時フォールバックを使います。
 - `run_tools(provider, messages, tools, approve=...)`：ツール呼び出しのループです。
   - ローカルモデルはスキーマを守らないことがあるため、引数を各ツールの JSON Schema で検証し、違反があればエラーとしてモデルに返します。
   - 承認が必要なツールでは、`approve` が許可するまでループを止めます。

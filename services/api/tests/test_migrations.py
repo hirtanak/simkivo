@@ -48,7 +48,8 @@ def test_v010_database_is_stamped_and_keeps_data(tmp_path):
     assert migrate.current(db.engine) == migrate.head()
     run = db.get("abc123")
     assert run is not None and run.kpis == {"Cd": 0.41} and run.params == {"tilt": 30}
-    assert (tmp_path / "simkivo.db.bak-v0.1.0").is_file()
+    bak = tmp_path / "simkivo.db.bak-v0.1.0"
+    assert bak.is_file() and bak.stat().st_mode & 0o777 == 0o600
     # opening again is a no-op
     Database(f"sqlite:///{path}")
     assert migrate.current(db.engine) == migrate.head()

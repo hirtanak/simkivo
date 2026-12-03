@@ -5,7 +5,9 @@
 A small provider abstraction for chat LLMs with tool calling, used by the Simkivo chat assistant.
 
 - `LLMProvider`: provider-neutral messages, tool calls, streaming, token usage and cost (`Pricing`, `Usage`).
-- `create_provider({"type": "ollama", "model": ..., "base_url": ...})`: Ollama is implemented. Other back ends (Claude API, vLLM and so on) are added with `@register("name")` in `registry.py`. The `anthropic` entry is a placeholder in 0.1.0.
+- `create_provider({"type": "ollama" | "anthropic", "model": ...})`: Ollama (local) and the Claude API (online; `pip install 'simkivo-llm[anthropic]'`, `claude-opus-5-5` by default). Other back ends are added with `@register("name", online=...)` in `registry.py`.
+- `SIMKIVO_LLM_MODE` keeps them apart: `offline` (default) allows local providers only and never imports the Claude SDK, `online` allows only online ones, `hybrid` both. `create_provider` raises `ModeError` for a provider the mode does not allow.
+- The Claude provider returns its content blocks in `Message.raw` so the next turn can send them back unchanged (thinking signatures), uses automatic prompt caching and, on Opus 5.5 / Sonnet 5.5, the server-side refusal fallback.
 - `run_tools(provider, messages, tools, approve=...)`: the tool-calling loop.
   - Arguments are validated against each tool's JSON Schema; violations go back to the model as errors, because local models do not always follow schemas.
   - Tools marked as needing approval stop the loop until `approve` says yes.

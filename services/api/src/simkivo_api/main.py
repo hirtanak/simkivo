@@ -29,6 +29,7 @@ from .db import ChatSession, ChatStore, Database, Run
 from .events import Broker
 from .products import PRODUCTS
 from .runner import Runner, _public
+from .studies import Studies
 
 
 class ChatMessageIn(BaseModel):
@@ -51,6 +52,44 @@ class RunCreate(BaseModel):
     options: dict = Field(default_factory=dict)
     ntasks: int = Field(4, ge=1, le=4096)
     label: str = ""
+
+
+class StudyCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    product: str
+    objectives: list[str] | None = None
+    baseline_run_id: str | None = None
+    description: str = Field("", max_length=4000)
+
+
+class StudyPatch(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    objectives: list[str] | None = None
+    baseline_run_id: str | None = None
+    description: str | None = Field(None, max_length=4000)
+    status: str | None = None
+
+
+class TrialCreate(BaseModel):
+    kind: str
+    spec: dict = Field(default_factory=dict)
+    parent_trial_id: str | None = None
+    cluster: str = ""
+    ntasks: int = Field(4, ge=1, le=4096)
+    options: dict = Field(default_factory=dict)
+    include_baseline: bool = False
+    label: str = Field("", max_length=200)
+    note: str = Field("", max_length=4000)
+
+
+class TrialPatch(BaseModel):
+    label: str | None = Field(None, min_length=1, max_length=200)
+    note: str | None = Field(None, max_length=4000)
+
+
+class StudyRuns(BaseModel):
+    run_ids: list[str] = Field(min_length=1, max_length=500)
+    trial_id: str | None = None
 
 
 class LoginIn(BaseModel):
@@ -85,6 +124,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         chats = ChatService(ChatStore(db), runner, broker,
                             **({"provider_factory": llm_factory} if llm_factory else {}))
         app.state.chats = chats
+        app.state.studies = Studies(db, runner)
         app.state.auth = Auth(db, load_secret(data_dir))
         runner.resume_all()
         # chats interrupted by a restart are not resumable mid-turn
@@ -197,8 +237,10 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         return _public(run)
 
     @app.get("/api/runs")
-    def list_runs(request: Request, user: UserDep, product: str | None = None) -> list[dict]:
-        return [_public(r) for r in request.app.state.db.list(user, product)]
+    def list_runs(request: Request, user: UserDep, product: str | None = None,
+                  study_id: str | None = None, limit: int = 500) -> list[dict]:
+        return [_public(r) for r in request.app.state.db.list(
+            user, product, max(1, min(limit, 5000)), study_id=study_id)]
 
     @app.get("/api/runs/{run_id}")
     def read_run(run: RunDep) -> dict:
@@ -241,6 +283,101 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     @app.get("/api/runs/{run_id}/log")
     async def run_log(request: Request, run: RunDep, lines: int = 80) -> dict:
         return {"text": await request.app.state.runner.tail(run.id, max(1, min(lines, 2000)))}
+
+    # --- studies ------------------------------------------------------------------------
+
+    def _studies(request: Request) -> Studies:
+        return request.app.state.studies
+
+    def _study_call(fn, *args, **kwargs):
+        """Service errors as HTTP: unknown ids -> 404, bad input -> 422."""
+        try:
+            return fn(*args, **kwargs)
+        except KeyError as e:
+            raise HTTPException(404, str(e).strip("'\"")) from e
+        except ValidationError as e:
+            raise HTTPException(422, e.errors(include_url=False)) from e
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.get("/api/studies")
+    def list_studies(request: Request, user: UserDep) -> list[dict]:
+        svc = _studies(request)
+        return [svc.summary(user, st) for st in svc.list(user)]
+
+    @app.post("/api/studies", status_code=201)
+    def create_study(body: StudyCreate, request: Request, user: UserDep) -> dict:
+        svc = _studies(request)
+        st = _study_call(svc.create, user, body.name, body.product, body.objectives,
+                         body.baseline_run_id, body.description)
+        return svc.summary(user, st, detail=True)
+
+    @app.get("/api/studies/{study_id}")
+    def read_study(study_id: str, request: Request, user: UserDep) -> dict:
+        svc = _studies(request)
+        return svc.summary(user, _study_call(svc.get, user, study_id), detail=True)
+
+    @app.patch("/api/studies/{study_id}")
+    def patch_study(study_id: str, body: StudyPatch, request: Request, user: UserDep) -> dict:
+        svc = _studies(request)
+        st = _study_call(svc.update, user, study_id, **body.model_dump(exclude_unset=True))
+        return svc.summary(user, st, detail=True)
+
+    @app.delete("/api/studies/{study_id}", status_code=204)
+    def delete_study(study_id: str, request: Request, user: UserDep) -> None:
+        """Removes the study and its trials; the runs and chats stay."""
+        _study_call(_studies(request).delete, user, study_id)
+
+    @app.post("/api/studies/{study_id}/trials/preview")
+    def preview_trial(study_id: str, body: TrialCreate, request: Request, user: UserDep) -> dict:
+        """The designs a trial would submit, without submitting anything."""
+        return _study_call(_studies(request).plan, user, study_id, body.kind,
+                           {**body.spec, "include_baseline": body.include_baseline},
+                           body.parent_trial_id)
+
+    @app.post("/api/studies/{study_id}/trials", status_code=201)
+    async def create_trial(study_id: str, body: TrialCreate, request: Request, user: UserDep) -> dict:
+        trial, runs = _study_call(
+            _studies(request).submit, user, study_id, body.kind, body.spec, body.cluster,
+            body.ntasks, body.options, body.include_baseline, body.parent_trial_id, body.label,
+            body.note)
+        return {"trial": trial.to_dict(), "runs": [_public(r) for r in runs]}
+
+    @app.patch("/api/studies/{study_id}/trials/{trial_id}")
+    def patch_trial(study_id: str, trial_id: str, body: TrialPatch, request: Request,
+                    user: UserDep) -> dict:
+        return _study_call(_studies(request).update_trial, user, study_id, trial_id,
+                           **body.model_dump(exclude_unset=True)).to_dict()
+
+    @app.post("/api/studies/{study_id}/runs")
+    def attach_runs(study_id: str, body: StudyRuns, request: Request, user: UserDep) -> dict:
+        n = _study_call(_studies(request).attach, user, study_id, body.run_ids, body.trial_id)
+        _publish_runs(request, body.run_ids)
+        return {"attached": n}
+
+    @app.delete("/api/studies/{study_id}/runs/{run_id}", status_code=204)
+    def detach_run(study_id: str, run_id: str, request: Request, user: UserDep) -> None:
+        _study_call(_studies(request).detach, user, study_id, run_id)
+        _publish_runs(request, [run_id])
+
+    def _publish_runs(request: Request, run_ids: list[str]) -> None:
+        for i in run_ids:
+            if run := request.app.state.db.get(i):
+                request.app.state.broker.publish({"type": "run", "run": _public(run)})
+
+    @app.get("/api/studies/{study_id}/chats")
+    def study_chats(study_id: str, request: Request, user: UserDep) -> list[dict]:
+        _study_call(_studies(request).get, user, study_id)
+        return [{k: v for k, v in c.to_dict().items() if k != "messages"}
+                for c in request.app.state.chats.store.list(user, study_id=study_id)]
+
+    @app.post("/api/studies/{study_id}/chats", status_code=201)
+    def create_study_chat(study_id: str, request: Request, user: UserDep,
+                          body: ChatCreate | None = None) -> dict:
+        _study_call(_studies(request).get, user, study_id)
+        svc = request.app.state.chats
+        model = (body.model if body else None) or svc.provider.model
+        return svc.store.create(user, model, study_id=study_id).to_dict()
 
     # --- chat ---------------------------------------------------------------------------
 

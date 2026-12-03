@@ -47,6 +47,9 @@ class Run(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now,
                                                  onupdate=_now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # design study and trial (batch) this run belongs to, if any
+    study_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    trial_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
 
     def to_dict(self) -> dict[str, Any]:
         return {c.name: getattr(self, c.name) for c in self.__table__.columns}
@@ -89,11 +92,16 @@ class Database:
             s.refresh(run)
             return run
 
-    def list(self, owner_id: str, product: str | None = None, limit: int = 200) -> list[Run]:
+    def list(self, owner_id: str, product: str | None = None, limit: int = 200,
+             study_id: str | None = None, trial_id: str | None = None) -> list[Run]:
         with self.session() as s:
             q = select(Run).where(Run.owner_id == owner_id)
             if product:
                 q = q.where(Run.product == product)
+            if study_id:
+                q = q.where(Run.study_id == study_id)
+            if trial_id:
+                q = q.where(Run.trial_id == trial_id)
             return list(s.scalars(q.order_by(Run.created_at.desc()).limit(limit)))
 
     def active(self) -> list[Run]:
@@ -128,6 +136,7 @@ class ChatSession(Base):
     # idle | thinking | waiting_approval | error
     status: Mapped[str] = mapped_column(String(20), default="idle")
     usage: Mapped[dict] = mapped_column(JSON, default=dict)
+    study_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now,
                                                  onupdate=_now)
@@ -146,9 +155,9 @@ class ChatStore:
     def __init__(self, db: Database) -> None:
         self.db = db
 
-    def create(self, owner: str, model: str) -> ChatSession:
+    def create(self, owner: str, model: str, study_id: str | None = None) -> ChatSession:
         with self.db.session() as s:
-            c = ChatSession(owner_id=owner, model=model, messages=[], usage={})
+            c = ChatSession(owner_id=owner, model=model, messages=[], usage={}, study_id=study_id)
             s.add(c)
             s.commit()
             s.refresh(c)
@@ -158,10 +167,12 @@ class ChatStore:
         with self.db.session() as s:
             return s.get(ChatSession, chat_id)
 
-    def list(self, owner: str, limit: int = 50) -> list[ChatSession]:
+    def list(self, owner: str, limit: int = 50, study_id: str | None = None) -> list[ChatSession]:
         with self.db.session() as s:
-            q = (select(ChatSession).where(ChatSession.owner_id == owner)
-                 .order_by(ChatSession.updated_at.desc()).limit(limit))
+            q = select(ChatSession).where(ChatSession.owner_id == owner)
+            if study_id:
+                q = q.where(ChatSession.study_id == study_id)
+            q = q.order_by(ChatSession.updated_at.desc()).limit(limit)
             return list(s.scalars(q))
 
     def all_with_status(self, status: str) -> list[ChatSession]:
@@ -185,3 +196,61 @@ class ChatStore:
             if c is not None:
                 s.delete(c)
                 s.commit()
+
+
+def _iso(d: dict[str, Any]) -> dict[str, Any]:
+    for k in ("created_at", "updated_at"):
+        v = d.get(k)
+        if isinstance(v, datetime):
+            d[k] = (v if v.tzinfo else v.replace(tzinfo=UTC)).isoformat()
+    return d
+
+
+class Study(Base):
+    """A design task (one product, one or two objectives) holding trials and runs."""
+
+    __tablename__ = "studies"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True,
+                                    default=lambda: uuid.uuid4().hex[:12])
+    owner_id: Mapped[str] = mapped_column(String(64), index=True, default="local")
+    name: Mapped[str] = mapped_column(String(200))
+    product: Mapped[str] = mapped_column(String(50), index=True)
+    # KPI keys to optimise, most important first; directions come from the product
+    objectives: Mapped[list] = mapped_column(JSON, default=list)
+    baseline_run_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    # active | done | archived
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    # spending limit, e.g. {"core_hours": 500} (enforced when trials are submitted)
+    budget: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now,
+                                                 onupdate=_now)
+
+    def to_dict(self) -> dict[str, Any]:
+        return _iso({c.name: getattr(self, c.name) for c in self.__table__.columns})
+
+
+class Trial(Base):
+    """One batch of runs inside a study (a DOE, hand-picked designs, or a refinement of an
+    earlier trial, which is then its parent)."""
+
+    __tablename__ = "trials"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True,
+                                    default=lambda: uuid.uuid4().hex[:12])
+    study_id: Mapped[str] = mapped_column(String(32), index=True)
+    parent_trial_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    seq: Mapped[int] = mapped_column(Integer, default=1)  # T1, T2, ... within the study
+    # doe | manual | refine | import
+    kind: Mapped[str] = mapped_column(String(20))
+    label: Mapped[str] = mapped_column(String(200), default="")
+    # what was asked for: ranges/n/seed, the design list, refinement settings, cluster ...
+    spec: Mapped[dict] = mapped_column(JSON, default=dict)
+    note: Mapped[str] = mapped_column(Text, default="")
+    chat_session_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    def to_dict(self) -> dict[str, Any]:
+        return _iso({c.name: getattr(self, c.name) for c in self.__table__.columns})

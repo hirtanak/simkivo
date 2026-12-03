@@ -159,8 +159,15 @@ def test_submit_study_one_approval_for_all_designs(make_client):
         c = wait_chat(client, chat["id"], {"idle", "error"}, timeout=120)
         assert c["status"] == "idle", c
         assert len(fake.submitted) == 4  # baseline + 3 designs, one approval
-        labels = sorted(r["label"] for r in client.get("/api/runs").json())
-        assert labels[0] == "Thick study D01 thickness=" + labels[0].split("=")[1] and "Thick study baseline" in labels
+        runs = client.get("/api/runs").json()
+        labels = sorted(r["label"] for r in runs)
+        assert labels[0] == "Thick study T1 D01 thickness=" + labels[0].split("=")[1]
+        assert "Thick study T1 baseline" in labels
+        # the study and its first trial were created, and every run is linked to them
+        studies = client.get("/api/studies").json()
+        assert [s["name"] for s in studies] == ["Thick study"] and studies[0]["runs"] == 4
+        assert {(r["study_id"], r["trial_id"]) for r in runs} == {
+            (studies[0]["id"], client.get(f"/api/studies/{studies[0]['id']}").json()["trials"][0]["id"])}
         ranked = last_tool(c, "rank_runs")["content"]
         assert '"pareto_optimal"' in ranked and "/study?product=crashbox&prefix=Thick%20study" in ranked
 
@@ -180,3 +187,41 @@ def test_submit_study_rejects_non_numeric_ranges(make_client):
         assert c["status"] == "idle" and c["pending"] is None
         assert "not numeric" in last_tool(c, "submit_study")["content"]
         assert fake.submitted == []
+
+
+def test_study_chat_adds_trials_to_its_study(make_client):
+    seen_systems = []
+    llm = ScriptedLLM([
+        call("create_trial", kind="doe", cluster="dev",
+             spec={"n": 2, "ranges": {"thickness": [1.5, 2.0]}}, note="asked in chat"),
+        call("rank_runs"),  # study and objectives come from the chat's study
+        say("done"),
+    ])
+    orig = llm.chat
+
+    async def spy(messages, tools=None, system=None):
+        seen_systems.append(system)
+        return await orig(messages, tools=tools, system=system)
+
+    llm.chat = spy
+    client, fake = make_client(FIXTURES / "crashbox", llm=lambda *a: llm)
+    with client:
+        st = client.post("/api/studies", json={"name": "Box", "product": "crashbox"}).json()
+        chat = client.post(f"/api/studies/{st['id']}/chats").json()
+        client.post(f"/api/chats/{chat['id']}/messages", json={"text": "2案追加して"})
+        c = wait_chat(client, chat["id"], {"waiting_approval", "error"})
+        prev = c["pending"]["preview"]
+        assert prev["action"] == "Add trial" and prev["study"] == "Box" and prev["count"] == 2
+        client.post(f"/api/chats/{chat['id']}/decision", json={"approved": True})
+        c = wait_chat(client, chat["id"], {"idle", "error"}, timeout=120)
+        assert c["status"] == "idle", c
+        runs = client.get(f"/api/runs?study_id={st['id']}").json()
+        assert len(runs) == 2
+        for r in runs:
+            wait_state(client, r["id"], {"COMPLETED", "FAILED", "ERROR"})
+        assert len(fake.submitted) == 2
+        trial = client.get(f"/api/studies/{st['id']}").json()["trials"][0]
+        assert trial["chat_session_id"] == chat["id"] and trial["note"] == "asked in chat"
+        assert f'study_id {st["id"]}' in seen_systems[0]
+        ranked = last_tool(c, "rank_runs")["content"]
+        assert '"sort_by": "absorbed_energy_J"' in ranked and f"/studies?id={st['id']}" in ranked

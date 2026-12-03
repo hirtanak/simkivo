@@ -74,3 +74,28 @@ def test_models_match_migrations(tmp_path):
         diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
     assert diff == [], diff
     assert Run.__tablename__ in Base.metadata.tables
+
+
+def test_v010_label_prefix_studies_are_imported(tmp_path):
+    path = tmp_path / "simkivo.db"
+    _v010_db(path)
+    with sqlite3.connect(path) as conn:
+        for rid, label in [("s0", "Screen baseline (stock)"), ("s1", "Screen D01 L0.25 R25"),
+                           ("s2", "Screen D02 L0.16 R28"), ("x1", "Plain t1.6"),
+                           ("y1", "Lonely D01 x=1")]:
+            conn.execute(
+                "INSERT INTO runs VALUES (?, 'local', ?, 'motorbike_screen', '{}', '{}', 'dev', 4, "
+                "'COMPLETED', NULL, NULL, '{}', '{}', NULL, '2026-12-02 00:00:00', "
+                "'2026-12-02 00:00:00', NULL)", (rid, label))
+    db = Database(f"sqlite:///{path}")
+    with db.engine.connect() as conn:
+        studies = conn.exec_driver_sql("SELECT id, name, product, baseline_run_id FROM studies").all()
+        assert [(s.name, s.product, s.baseline_run_id) for s in studies] == [
+            ("Screen", "motorbike_screen", "s0")]
+        trial = conn.exec_driver_sql("SELECT id, kind, seq FROM trials").one()
+        assert (trial.kind, trial.seq) == ("import", 1)
+    ids = ("abc123", "s0", "s1", "s2", "x1", "y1")  # abc123 = "Screen D01" from V010_SCHEMA
+    linked = {r: (db.get(r).study_id, db.get(r).trial_id) for r in ids}
+    assert {linked[r] for r in ids[:4]} == {(studies[0].id, trial.id)}
+    # no prefix, or a group of one: left alone
+    assert linked["x1"] == linked["y1"] == (None, None)

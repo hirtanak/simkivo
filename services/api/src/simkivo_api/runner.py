@@ -55,7 +55,8 @@ class Runner:
     # -- lifecycle -----------------------------------------------------------------------
 
     def create(self, owner: str, product: str, cluster: str, params: dict, options: dict,
-               ntasks: int = 4, label: str = "") -> Run:
+               ntasks: int = 4, label: str = "", study_id: str | None = None,
+               trial_id: str | None = None) -> Run:
         """Validate and queue a run. Raises ValueError / pydantic.ValidationError."""
         p = PRODUCTS.get(product)
         if p is None:
@@ -68,7 +69,7 @@ class Runner:
             owner_id=owner, product=product, cluster=cluster, ntasks=ntasks,
             params=p.params.model_validate(params).model_dump(),
             options=p.options.model_validate(options).model_dump(),
-            label=label or product, state="building"))
+            label=label or product, state="building", study_id=study_id, trial_id=trial_id))
         self.start(run)
         self.broker.publish({"type": "run", "run": _public(run)})
         return run

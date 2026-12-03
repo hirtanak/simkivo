@@ -8,12 +8,10 @@ Progress is pushed through the SSE broker as {"type": "chat", "chat_id", "event"
 from __future__ import annotations
 
 import asyncio
-import copy
 import json
 import logging
 import math
 import os
-import random
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -26,14 +24,15 @@ from simkivo_llm import LLMError, LLMProvider, Message, ToolCall, ToolSpec, argu
 from simkivo_llm import create_provider as _create_provider
 
 from .analysis import change_pct, pareto, rank, verdict
-from .db import ChatSession, ChatStore, Run
+from .db import ChatSession, ChatStore, Run, Study
 from .events import Broker
 from .products import PRODUCTS
 from .runner import Runner, _public
+from .studies import MAX_TRIAL as MAX_STUDY
+from .studies import Studies, owned_run, plan_designs, resolve_design
 
 log = logging.getLogger(__name__)
 MAX_STEPS = 12
-MAX_STUDY = 30
 WAIT_LIMIT_S = 900
 
 
@@ -54,16 +53,6 @@ def default_provider(model: str | None = None) -> LLMProvider:
 
 
 # --- helpers -----------------------------------------------------------------------------
-
-def deep_merge(base: dict, patch: dict) -> dict:
-    out = copy.deepcopy(base)
-    for k, v in patch.items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = deep_merge(out[k], v)
-        else:
-            out[k] = copy.deepcopy(v)
-    return out
-
 
 def _schema_summary(schema: dict) -> dict:
     """Compact, LLM-friendly view of a pydantic JSON schema (nested refs resolved)."""
@@ -147,8 +136,12 @@ def _obj(props: dict, required: list[str] | None = None) -> dict:
 
 
 class Toolbox:
-    def __init__(self, runner: Runner, owner: str) -> None:
+    def __init__(self, runner: Runner, owner: str, chat: ChatSession | None = None) -> None:
         self.runner, self.owner = runner, owner
+        self.studies = Studies(runner.db, runner)
+        # a chat opened from a study works in that study unless told otherwise
+        self.chat_id = chat.id if chat else None
+        self.study_id = chat.study_id if chat else None
         products = list(PRODUCTS)
         clusters = list(runner.config.clusters)
         params_any = {"type": "object", "description": "parameter values; omitted keys keep defaults"}
@@ -208,8 +201,10 @@ class Toolbox:
                 "an unchanged baseline run. Returns run ids and the study page URL.",
                 _obj({"product": {"type": "string", "enum": products},
                       "cluster": {"type": "string", "enum": clusters},
-                      "label_prefix": {"type": "string", "description": "e.g. 'Screen study A'; runs "
-                                       "are labelled '<prefix> D01 ...'"},
+                      "label_prefix": {"type": "string", "description": "study name when a new study "
+                                       "is created, e.g. 'Screen study A'"},
+                      "study_id": {"type": "string", "description": "add the runs as a new trial of "
+                                   "this study instead of creating a study"},
                       "base_run_id": {"type": "string", "description": "designs change this run"},
                       "designs": {"type": "array", "items": {"type": "object"}, "minItems": 1,
                                   "maxItems": MAX_STUDY},
@@ -226,37 +221,73 @@ class Toolbox:
             ChatTool(ToolSpec(
                 "rank_runs",
                 "Rank many runs of one product by a KPI (e.g. a whole study), with % change against a "
-                "baseline and the Pareto-optimal set for two objectives. Select runs by ids or label prefix.",
+                "baseline and the Pareto-optimal set for two objectives. Select runs by study (and "
+                "trial), ids or label prefix. Without sort_by, a study's objectives are used.",
                 _obj({"product": {"type": "string", "enum": products},
+                      "study_id": {"type": "string"},
+                      "trial_id": {"type": "string", "description": "only this trial of the study"},
                       "run_ids": {"type": "array", "items": {"type": "string"}},
                       "label_prefix": {"type": "string"},
                       "sort_by": {"type": "string", "description": "KPI key"},
                       "second_objective": {"type": "string", "description": "KPI key for the Pareto front"},
-                      "baseline_run_id": {"type": "string"}},
-                     ["product", "sort_by"])), self.rank_runs),
+                      "baseline_run_id": {"type": "string"}})), self.rank_runs),
+            ChatTool(ToolSpec(
+                "list_studies", "Design studies (newest activity first) with objectives, run counts "
+                "and the best design so far.",
+                _obj({"product": {"type": "string", "enum": products},
+                      "include_archived": {"type": "boolean"}})), self.list_studies),
+            ChatTool(ToolSpec(
+                "get_study", "One study: objectives, baseline, and its trials (T1, T2, ...) with run "
+                "counts, best design and the ranges/designs each trial used.",
+                _obj({"study_id": {"type": "string"}}, ["study_id"])), self.get_study),
+            ChatTool(ToolSpec(
+                "create_study", "Create an empty design study (no runs, no cluster time). Add runs "
+                "with create_trial.",
+                _obj({"name": {"type": "string"}, "product": {"type": "string", "enum": products},
+                      "objectives": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                                     "maxItems": 2, "description": "KPI keys to optimise, most "
+                                     "important first; omit for the product defaults"},
+                      "baseline_run_id": {"type": "string"},
+                      "description": {"type": "string"}}, ["name", "product"])), self.create_study),
+            ChatTool(ToolSpec(
+                "create_trial",
+                "Add a trial (one batch of runs, ONE approval) to a study. kind 'doe': Latin hypercube, "
+                "spec {n, ranges: {param: [lo, hi]}, seed}. kind 'manual': spec {designs: [{param: "
+                "value}, ...]}. kind 'refine': a DOE around the best designs of parent_trial_id, spec "
+                "{n, top_k, shrink (0-1, new width vs parent)}. spec.base_run_id: designs change that run.",
+                _obj({"study_id": {"type": "string"},
+                      "kind": {"type": "string", "enum": ["doe", "manual", "refine"]},
+                      "spec": {"type": "object"},
+                      "parent_trial_id": {"type": "string"},
+                      "cluster": {"type": "string", "enum": clusters},
+                      "ntasks": {"type": "integer", "minimum": 1, "maximum": 512},
+                      "include_baseline": {"type": "boolean"},
+                      "options": {"type": "object"},
+                      "note": {"type": "string", "description": "why this trial (shown in the study)"}},
+                     ["kind", "spec", "cluster"])), self.create_trial, needs_approval=True),
             ChatTool(ToolSpec("cancel_run", "Cancel a queued or running run. Needs the user's approval.",
                               _obj({"run_id": {"type": "string"}}, ["run_id"])),
                      self.cancel_run, needs_approval=True),
         ]}
 
     def _run(self, run_id: str) -> Run:
-        run = self.runner.db.get(run_id)
-        if run is None or run.owner_id != self.owner:
-            raise ValueError(f"run {run_id!r} not found; use list_runs to find ids")
-        return run
+        try:
+            return owned_run(self.runner.db, self.owner, run_id)
+        except ValueError:
+            raise ValueError(f"run {run_id!r} not found; use list_runs to find ids") from None
 
     def _resolve(self, product: str, params: dict | None, options: dict | None,
                  base_run_id: str | None) -> tuple[dict, dict]:
-        p = PRODUCTS[product]
-        base_params, base_options = {}, {}
-        if base_run_id:
-            base = self._run(base_run_id)
-            if base.product != product:
-                raise ValueError(f"base run {base_run_id} is a {base.product}, not a {product}")
-            base_params, base_options = base.params, base.options
-        full_params = p.params.model_validate(deep_merge(base_params, params or {})).model_dump()
-        full_options = p.options.model_validate(deep_merge(base_options, options or {})).model_dump()
-        return full_params, full_options
+        return resolve_design(self.runner.db, self.owner, product, params, options, base_run_id)
+
+    def _study(self, study_id: str | None) -> Study:
+        study_id = study_id or self.study_id
+        if not study_id:
+            raise ValueError("give study_id (list_studies shows them) or create_study first")
+        try:
+            return self.studies.get(self.owner, study_id)
+        except KeyError:
+            raise ValueError(f"study {study_id!r} not found; use list_studies") from None
 
     async def get_product(self, product: str) -> dict:
         p = PRODUCTS[product]
@@ -321,77 +352,98 @@ class Toolbox:
                         "runs": [_run_brief(r, full=True) for r in runs]}
             await asyncio.sleep(3)
 
-    def _study_designs(self, product: str, base_run_id: str | None, designs: list[dict] | None,
-                       doe: dict | None) -> list[tuple[dict, dict]]:
-        """(patch, full params) per design; DOE samples that violate constraints are re-drawn."""
-        if bool(designs) == bool(doe):
-            raise ValueError("give exactly one of `designs` or `doe`")
-        out: list[tuple[dict, dict]] = []
-        if designs:
-            for i, patch in enumerate(designs, 1):
-                try:
-                    out.append((patch, self._resolve(product, patch, None, base_run_id)[0]))
-                except (ValidationError, ValueError) as e:
-                    raise ValueError(f"design {i} {patch}: {e}") from e
-            return out
-        ranges = {k: (float(v[0]), float(v[1])) for k, v in doe["ranges"].items()}
-        numeric = {k for k, v in PRODUCTS[product].params.model_json_schema()["properties"].items()
-                   if v.get("type") in ("number", "integer")}
-        if bad := sorted(set(ranges) - numeric):
-            raise ValueError(f"not numeric parameters of {product}: {bad} (numeric: {sorted(numeric)})")
-        rng = random.Random(doe.get("seed", 1))
-        n = int(doe["n"])
-        strata = {k: rng.sample(range(n), n) for k in ranges}
-        for i in range(n):
-            for attempt in range(60):
-                # stratified (Latin hypercube) first, then uniform re-draws if constrained out
-                patch = {k: round(lo + ((strata[k][i] + rng.random()) / n if attempt == 0
-                                        else rng.random()) * (hi - lo), 4)
-                         for k, (lo, hi) in ranges.items()}
-                try:
-                    out.append((patch, self._resolve(product, patch, None, base_run_id)[0]))
-                    break
-                except (ValidationError, ValueError):
-                    continue
-            else:
-                raise ValueError(f"could not find a valid design {i + 1} inside the ranges {doe['ranges']}")
-        return out
-
     async def submit_study(self, product: str, cluster: str, label_prefix: str,
                            base_run_id: str | None = None, designs: list[dict] | None = None,
                            doe: dict | None = None, include_baseline: bool = False,
-                           options: dict | None = None, ntasks: int = 4) -> dict:
-        planned = self._study_designs(product, base_run_id, designs, doe)
-        if len(planned) + include_baseline > MAX_STUDY:
-            raise ValueError(f"at most {MAX_STUDY} runs per study")
-        submitted = []
-        if include_baseline:
-            params, opts = self._resolve(product, None, options, base_run_id)
-            run = self.runner.create(self.owner, product, cluster, params, opts, ntasks,
-                                     f"{label_prefix} baseline")
-            submitted.append({"run_id": run.id, "label": run.label})
-        for i, (patch, _) in enumerate(planned, 1):
-            params, opts = self._resolve(product, patch, options, base_run_id)
-            short = " ".join(f"{k}={v:g}" if isinstance(v, (int, float)) else f"{k}={v}"
-                             for k, v in patch.items())[:60]
-            run = self.runner.create(self.owner, product, cluster, params, opts, ntasks,
-                                     f"{label_prefix} D{i:02d} {short}".strip())
-            submitted.append({"run_id": run.id, "label": run.label, "changes": patch})
-        return {"submitted": len(submitted), "runs": submitted,
-                "study_url": f"/study?product={product}&prefix={quote(label_prefix)}",
-                "hint": "runs queue on the cluster; call wait_for_runs (repeatedly for long studies), "
-                        "then rank_runs"}
+                           options: dict | None = None, ntasks: int = 4,
+                           study_id: str | None = None) -> dict:
+        if study_id:
+            study = self._study(study_id)
+            if study.product != product:
+                raise ValueError(f"study {study.name!r} is a {study.product} study")
+        else:
+            plan_designs(self.runner.db, self.owner, product, base_run_id, designs, doe)  # fail early
+            study = self.studies.create(self.owner, label_prefix, product)
+        kind, spec = ("manual", {"designs": designs}) if designs else ("doe", dict(doe or {}))
+        return await self.create_trial(kind, {**spec, "base_run_id": base_run_id}, cluster,
+                                       study_id=study.id, ntasks=ntasks,
+                                       include_baseline=include_baseline, options=options)
 
-    async def rank_runs(self, product: str, sort_by: str, run_ids: list[str] | None = None,
-                        label_prefix: str | None = None, second_objective: str | None = None,
-                        baseline_run_id: str | None = None) -> dict:
-        if run_ids:
+    async def list_studies(self, product: str | None = None, include_archived: bool = False) -> list[dict]:
+        out = []
+        for st in self.studies.list(self.owner):
+            if (product and st.product != product) or (st.status == "archived" and not include_archived):
+                continue
+            d = self.studies.summary(self.owner, st)
+            out.append({k: d[k] for k in ("id", "name", "product", "status", "objectives", "runs",
+                                          "completed", "active", "trials_count", "best")}
+                       | {"url": f"/studies?id={st.id}"})
+        return out
+
+    async def get_study(self, study_id: str) -> dict:
+        st = self._study(study_id)
+        d = self.studies.summary(self.owner, st, detail=True)
+        base = self.runner.db.get(st.baseline_run_id) if st.baseline_run_id else None
+        return {"id": st.id, "name": st.name, "product": st.product, "status": st.status,
+                "description": st.description, "objectives": d["objectives"],
+                "baseline": {"id": base.id, "label": base.label} if base else None,
+                "runs": d["runs"], "completed": d["completed"], "best": d["best"],
+                "trials": [{k: t.get(k) for k in ("id", "seq", "label", "kind", "parent_trial_id",
+                                                   "note", "runs", "completed", "active", "best")}
+                           | {"spec": {k: v for k, v in t["spec"].items()
+                                       if k in ("n", "ranges", "designs", "base_run_id", "top_k",
+                                                "shrink", "label_prefix")}}
+                           for t in d["trials"]],
+                "url": f"/studies?id={st.id}"}
+
+    async def create_study(self, name: str, product: str, objectives: list[str] | None = None,
+                           baseline_run_id: str | None = None, description: str = "") -> dict:
+        st = self.studies.create(self.owner, name, product, objectives, baseline_run_id, description)
+        return {"study_id": st.id, "name": st.name, "objectives": self.studies.objectives(st),
+                "url": f"/studies?id={st.id}"}
+
+    async def create_trial(self, kind: str, spec: dict, cluster: str, study_id: str | None = None,
+                           parent_trial_id: str | None = None, ntasks: int = 4,
+                           include_baseline: bool = False, options: dict | None = None,
+                           note: str = "") -> dict:
+        st = self._study(study_id)
+        trial, runs = self.studies.submit(
+            self.owner, st.id, kind, spec, cluster, ntasks, options, include_baseline,
+            parent_trial_id, note=note, chat_session_id=self.chat_id)
+        return {"study_id": st.id, "trial_id": trial.id, "trial": trial.label,
+                "submitted": len(runs), "runs": [{"run_id": r.id, "label": r.label} for r in runs],
+                "ranges": trial.spec.get("ranges"),
+                "study_url": f"/studies?id={st.id}&trial={trial.id}",
+                "hint": "runs queue on the cluster; call wait_for_runs (repeatedly for long studies), "
+                        "then rank_runs with study_id and trial_id"}
+
+    async def rank_runs(self, product: str | None = None, sort_by: str | None = None,
+                        run_ids: list[str] | None = None, label_prefix: str | None = None,
+                        second_objective: str | None = None, baseline_run_id: str | None = None,
+                        study_id: str | None = None, trial_id: str | None = None) -> dict:
+        # an explicit study, or the chat's study unless other runs were named
+        use_study = study_id or (self.study_id and not run_ids and not label_prefix)
+        study = self._study(study_id) if use_study else None
+        if study:
+            product = study.product
+            objs = self.studies.objectives(study)
+            sort_by = sort_by or (objs[0] if objs else None)
+            if second_objective is None and len(objs) > 1 and sort_by == objs[0]:
+                second_objective = objs[1]
+            baseline_run_id = baseline_run_id or study.baseline_run_id
+        if not product or not sort_by:
+            raise ValueError("give product and sort_by (or study_id)")
+        if study:
+            runs = self.runner.db.list(self.owner, study_id=study.id, trial_id=trial_id, limit=2000)
+            if trial_id and baseline_run_id and all(r.id != baseline_run_id for r in runs):
+                runs.append(self._run(baseline_run_id))
+        elif run_ids:
             runs = [self._run(i) for i in run_ids]
         elif label_prefix:
             runs = [r for r in self.runner.db.list(self.owner, product, 500)
                     if r.label.startswith(label_prefix)]
         else:
-            raise ValueError("give run_ids or label_prefix")
+            raise ValueError("give study_id, run_ids or label_prefix")
         better = PRODUCTS[product].better
         goals = sorted(k for k, b in better.items() if b != "none")
         for k in filter(None, (sort_by, second_objective)):
@@ -417,7 +469,9 @@ class Toolbox:
                          "change_vs_baseline_pct": pct(r, sort_by), "params": r.params}
                         for i, r in enumerate(done[:30])],
             "pareto_optimal": front,
-            "study_url": f"/study?product={product}" + (f"&prefix={quote(label_prefix)}" if label_prefix else ""),
+            "study_url": (f"/studies?id={study.id}" + (f"&trial={trial_id}" if trial_id else "")
+                          if study else f"/study?product={product}"
+                          + (f"&prefix={quote(label_prefix)}" if label_prefix else "")),
         }
 
     async def cancel_run(self, run_id: str) -> dict:
@@ -441,26 +495,61 @@ class Toolbox:
                     "cluster": a["cluster"], "ntasks": a.get("ntasks", 4),
                     "base_run": base.label if base else None, "changed_params": changed,
                     "params": params, "options": options}
-        if call.name == "submit_study":
+        if call.name in ("submit_study", "create_trial"):
             try:
-                planned = self._study_designs(a["product"], a.get("base_run_id"), a.get("designs"),
-                                              a.get("doe"))
-            except (ValidationError, ValueError) as e:
+                if call.name == "submit_study":
+                    designs = plan_designs(self.runner.db, self.owner, a["product"],
+                                           a.get("base_run_id"), a.get("designs"), a.get("doe"))
+                    patches, study, spec = [p for p, _ in designs], None, {}
+                    if a.get("study_id"):
+                        study = self._study(a["study_id"])
+                else:
+                    study = self._study(a.get("study_id"))
+                    planned = self.studies.plan(self.owner, study.id, a["kind"], a["spec"],
+                                                a.get("parent_trial_id"))
+                    patches, spec = planned["designs"], planned["spec"]
+            except (ValidationError, ValueError, KeyError) as e:
                 return {"error": str(e)}
-            base = self._run(a["base_run_id"]) if a.get("base_run_id") else None
-            return {"action": "Submit study", "product": a["product"], "label": a["label_prefix"],
+            base_id = spec.get("base_run_id") or a.get("base_run_id") or (a.get("spec") or {}).get("base_run_id")
+            base = self._run(base_id) if base_id else None
+            return {"action": "Submit study" if call.name == "submit_study" else "Add trial",
+                    "product": study.product if study else a["product"],
+                    "study": study.name if study else f"{a['label_prefix']} (new study)",
+                    "label": study.name if study else a["label_prefix"],
+                    "kind": a.get("kind") or ("manual" if a.get("designs") else "doe"),
                     "cluster": a["cluster"], "ntasks": a.get("ntasks", 4),
                     "base_run": base.label if base else None,
-                    "count": len(planned) + bool(a.get("include_baseline")),
+                    "count": len(patches) + bool(a.get("include_baseline")),
                     "include_baseline": bool(a.get("include_baseline")),
-                    "designs": [patch for patch, _ in planned]}
+                    "ranges": spec.get("ranges"), "designs": patches}
         if call.name == "cancel_run":
             run = self.runner.db.get(a["run_id"])
             return {"action": "Cancel run", "run": run.label if run else a["run_id"]}
         return {"action": call.name, "arguments": a}
 
 
-def system_prompt(runner: Runner) -> str:
+def study_context(toolbox: Toolbox) -> str:
+    """Short brief of the chat's study for the system prompt ("" for a chat outside a study)."""
+    if not toolbox.study_id:
+        return ""
+    try:
+        st = toolbox.studies.get(toolbox.owner, toolbox.study_id)
+    except KeyError:
+        return ""
+    d = toolbox.studies.summary(toolbox.owner, st, detail=True)
+    trials = "\n".join(
+        f"  - {t['label']} (id {t['id']}, {t['kind']}, {t['completed']}/{t['runs']} done"
+        + (f", best {t['best']['kpi']}={t['best']['value']:g} in {t['best']['label']}" if t["best"] else "")
+        + ")" for t in d["trials"]) or "  (no trials yet)"
+    return f"""
+This chat belongs to the study "{st.name}" (study_id {st.id}, product {st.product}, objectives
+{", ".join(d["objectives"]) or "none"}, baseline run {st.baseline_run_id or "none"}). Tools that
+take study_id use this study when it is omitted. Trials so far:
+{trials}
+"""
+
+
+def system_prompt(runner: Runner, study: str = "") -> str:
     products = "\n".join(f"- {p.name}: {p.title} (solver {p.solver}); KPIs: "
                          + ", ".join(f"{k} [{u or '-'}] " + (f"{b} is better" if b != "none"
                                                              else "diagnostic")
@@ -483,11 +572,15 @@ How to work:
   existing run, pass base_run_id and only the changed values.
 - When the user refers to a run by name, find it with list_runs(query=<name>). If it cannot be
   found, say so and ask instead of picking a different run as the baseline.
-- For a parameter study / optimisation / "N designs" use submit_study (one approval for all
-  runs, `doe` with ranges or explicit `designs`, include_baseline for comparison) instead of many
-  submit_run calls. Then wait_for_runs (call again if not all finished) and rank_runs; give the
+- For a parameter study / optimisation / "N designs" work in a study: find it with list_studies
+  or make one with create_study, then add runs with create_trial (one approval for all runs:
+  kind doe with ranges, manual with explicit designs, include_baseline for comparison) instead of
+  many submit_run calls. To continue from a finished trial, use kind refine with
+  parent_trial_id. submit_study (new study + first trial in one call) also works. Then
+  wait_for_runs (call again if not all finished) and rank_runs with study_id/trial_id; give the
   study_url so the user can open the scatter / Pareto view.
-- submit_run, submit_study and cancel_run ask the user for approval; if rejected, ask what to change.
+- submit_run, submit_study, create_trial and cancel_run ask the user for approval; if rejected,
+  ask what to change.
 - After submitting, call wait_for_runs, then report the KPIs with units and compare against the
   baseline with compare_runs (baseline_run_id = the original design). Quote the
   change_vs_baseline_pct values as given; do not recompute them.
@@ -495,7 +588,7 @@ How to work:
 - Say when a number is an estimate (check_design) rather than a simulation result.
 - Mention dashboard links as plain paths like /runs/<id> or /compare?ids=a,b.
 - Answer in the user's language (Japanese if they write Japanese). Be concise.
-"""
+{study}"""
 
 
 # --- agent -------------------------------------------------------------------------------
@@ -566,7 +659,7 @@ class ChatService:
         chat = self.store.get(chat_id)
         calls = [ToolCall(c["id"], c["name"], c["arguments"]) for c in chat.pending["calls"]]
         chat = self.store.update(chat_id, pending=None)
-        toolbox = Toolbox(self.runner, chat.owner_id)
+        toolbox = Toolbox(self.runner, chat.owner_id, chat)
         first, rest = calls[0], calls[1:]
         if approved:
             chat = await self._execute(chat, toolbox, first)
@@ -619,9 +712,9 @@ class ChatService:
 
     async def _loop(self, chat_id: str) -> None:
         chat = self.store.get(chat_id)
-        toolbox = Toolbox(self.runner, chat.owner_id)
+        toolbox = Toolbox(self.runner, chat.owner_id, chat)
         specs = [t.spec for t in toolbox.tools.values()]
-        system = system_prompt(self.runner)
+        system = system_prompt(self.runner, study_context(toolbox))
         try:
             for _ in range(MAX_STEPS):
                 chat = self._set_status(self.store.get(chat_id), "thinking")

@@ -1,0 +1,306 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import StudyAnalysis from "@/components/StudyAnalysis";
+import TrialForm from "@/components/TrialForm";
+import {
+  api, useJson, useRuns, type ChatSummary, type Product, type Run, type Study, type Trial,
+} from "@/lib/api";
+import { ago, fmt, kpiLabel } from "@/lib/format";
+import { betterOf } from "@/lib/study";
+
+const STATUS_LABEL: Record<Study["status"], string> = { active: "Active", done: "Done", archived: "Archived" };
+
+export default function StudiesView() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const studyId = params.get("id");
+  const products = useJson<Product[]>("/products");
+  const { runs } = useRuns();
+  const [studies, setStudies] = useState<Study[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [productFilter, setProductFilter] = useState("all");
+  const [showArchived, setShowArchived] = useState(false);
+  const [creating, setCreating] = useState(false);
+
+  const reload = useCallback(() => {
+    api<Study[]>("/studies").then((s) => { setStudies(s); setError(null); }).catch((e) => setError(String(e)));
+  }, []);
+  // counts and best values follow the runs: refresh when any run changes state
+  const runsKey = useMemo(() => (runs ?? []).map((r) => `${r.id}:${r.state}:${r.study_id}`).join(","), [runs]);
+  useEffect(() => { reload(); }, [reload, runsKey]);
+
+  const productOf = (name: string) => products.data?.find((p) => p.name === name);
+  const shown = (studies ?? []).filter((s) =>
+    (showArchived || s.status !== "archived")
+    && (productFilter === "all" || s.product === productFilter)
+    && (!query || s.name.toLowerCase().includes(query.toLowerCase())));
+
+  return (
+    <div className="studies-layout">
+      <aside className="card chat-list">
+        <div className="stack" style={{ gap: 8 }}>
+          <button className="primary" onClick={() => setCreating(true)}>New study</button>
+          <input type="search" placeholder="Search studies" value={query} aria-label="Search studies"
+                 onChange={(e) => setQuery(e.target.value)} />
+          <select value={productFilter} onChange={(e) => setProductFilter(e.target.value)} aria-label="Product">
+            <option value="all">All products</option>
+            {(products.data ?? []).map((p) => <option key={p.name} value={p.name}>{p.title}</option>)}
+          </select>
+          <label className="row muted" style={{ gap: 6, fontSize: 13 }}>
+            <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+            Show archived
+          </label>
+        </div>
+        <nav className="stack" style={{ gap: 2, marginTop: 12 }} aria-label="Studies">
+          {shown.map((s) => (
+            <Link key={s.id} href={`/studies?id=${s.id}`} className={`chat-item${s.id === studyId ? " active" : ""}`}>
+              <span className="chat-title">{s.name}</span>
+              <span className="muted" style={{ fontSize: 11 }}>
+                {productOf(s.product)?.title ?? s.product} · {s.completed}/{s.runs} runs
+                {s.active ? ` · ${s.active} running` : ""}{s.status !== "active" ? ` · ${STATUS_LABEL[s.status]}` : ""}
+              </span>
+            </Link>
+          ))}
+          {studies && shown.length === 0 && <p className="muted" style={{ fontSize: 13 }}>No studies.</p>}
+        </nav>
+      </aside>
+
+      <section className="stack" style={{ minWidth: 0 }}>
+        {error && <p className="error">API unreachable: {error}</p>}
+        {creating && products.data && (
+          <NewStudy products={products.data} onCancel={() => setCreating(false)}
+                    onDone={(s) => { setCreating(false); reload(); router.push(`/studies?id=${s.id}`); }} />
+        )}
+        {studyId && products.data
+          ? <StudyDetail key={studyId} id={studyId} products={products.data} runs={runs ?? []}
+                         runsKey={runsKey} onChanged={reload} />
+          : !creating && (
+            <div className="card stack" style={{ maxWidth: 680 }}>
+              <h1>Studies</h1>
+              <p className="secondary" style={{ margin: 0 }}>
+                A study is one design task: a product, the KPIs to optimise and a baseline. Each trial
+                adds a batch of runs (a DOE, hand-picked designs, or a refinement around the best
+                designs of an earlier trial), so the history of the search stays together. Chats can
+                belong to a study, too.
+              </p>
+              <p className="muted" style={{ margin: 0 }}>Pick a study on the left or create one.</p>
+            </div>
+          )}
+      </section>
+    </div>
+  );
+}
+
+function NewStudy({ products, onDone, onCancel }: {
+  products: Product[]; onDone: (s: Study) => void; onCancel: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [product, setProduct] = useState(products[0]?.name ?? "");
+  const [description, setDescription] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  async function create() {
+    try {
+      onDone(await api<Study>("/studies", { method: "POST",
+        body: JSON.stringify({ name, product, description }) }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }
+
+  return (
+    <div className="card stack" style={{ gap: 12, maxWidth: 680 }}>
+      <h2 style={{ margin: 0 }}>New study</h2>
+      <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoFocus /></label>
+      <label className="field">Product
+        <select value={product} onChange={(e) => setProduct(e.target.value)}>
+          {products.map((p) => <option key={p.name} value={p.name}>{p.title}</option>)}
+        </select>
+      </label>
+      <label className="field">Goal (optional)
+        <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
+      </label>
+      {error && <p className="error">{error}</p>}
+      <div className="row">
+        <button className="primary" disabled={!name.trim()} onClick={create}>Create</button>
+        <button className="ghost" onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+/** Trials ordered as a tree: each refinement right under its parent. */
+function trialTree(trials: Trial[]): { t: Trial; depth: number }[] {
+  const ids = new Set(trials.map((t) => t.id));
+  const out: { t: Trial; depth: number }[] = [];
+  const walk = (parent: string | null, depth: number) => {
+    for (const t of trials.filter((x) => (x.parent_trial_id && ids.has(x.parent_trial_id) ? x.parent_trial_id : null) === parent)) {
+      out.push({ t, depth });
+      walk(t.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return out;
+}
+
+function StudyDetail({ id, products, runs, runsKey, onChanged }: {
+  id: string; products: Product[]; runs: Run[]; runsKey: string; onChanged: () => void;
+}) {
+  const params = useSearchParams();
+  const router = useRouter();
+  const trialSel = params.get("trial") ?? "all";
+  const tab = params.get("tab") === "chats" ? "chats" : "trials";
+  const [study, setStudy] = useState<Study | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState<{ parent?: string } | null>(null);
+  const [chats, setChats] = useState<ChatSummary[]>([]);
+
+  const reload = useCallback(() => {
+    api<Study>(`/studies/${id}`).then((s) => { setStudy(s); setError(null); })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    api<ChatSummary[]>(`/studies/${id}/chats`).then(setChats).catch(() => {});
+  }, [id]);
+  useEffect(() => { reload(); }, [reload, runsKey]);
+
+  if (error) return <p className="error">{error}</p>;
+  if (!study) return <p className="muted">Loading…</p>;
+  const product = products.find((p) => p.name === study.product);
+  if (!product) return <p className="error">Unknown product {study.product}</p>;
+
+  const trials = study.trials ?? [];
+  const trialById = new Map(trials.map((t) => [t.id, t]));
+  const studyRuns = runs.filter((r) => r.study_id === study.id);
+  const baseline = runs.find((r) => r.id === study.baseline_run_id) ?? null;
+  const scoped = trialSel === "all" ? studyRuns
+    : [...studyRuns.filter((r) => r.trial_id === trialSel),
+       ...(baseline && baseline.trial_id !== trialSel ? [baseline] : [])];
+  const better = betterOf(product);
+  const go = (q: Record<string, string | null>) => {
+    const u = new URLSearchParams(params.toString());
+    for (const [k, v] of Object.entries(q)) { if (v === null) u.delete(k); else u.set(k, v); }
+    router.push(`/studies?${u.toString()}`);
+  };
+
+  async function patch(body: Partial<Study>) {
+    try {
+      setStudy(await api<Study>(`/studies/${id}`, { method: "PATCH", body: JSON.stringify(body) }));
+      onChanged();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }
+
+  async function remove() {
+    if (!confirm(`Delete the study "${study!.name}"? Its runs and chats are kept, just no longer grouped.`)) return;
+    await api(`/studies/${id}`, { method: "DELETE" });
+    onChanged();
+    router.push("/studies");
+  }
+
+  async function newChat() {
+    const c = await api<ChatSummary>(`/studies/${id}/chats`, { method: "POST" });
+    router.push(`/chat?id=${c.id}`);
+  }
+
+  return (
+    <div className="stack">
+      <div className="page-head" style={{ marginBottom: 0 }}>
+        <div>
+          <h1>{study.name}</h1>
+          <span className="muted">
+            {product.title} · optimise {study.objectives.map((k) =>
+              `${kpiLabel(k)} ${better[k] === "higher" ? "↑" : "↓"}`).join(", ") || "–"}
+            {!study.objectives_set && " (product defaults)"}
+            {" · baseline: "}{baseline ? <Link href={`/runs/${baseline.id}`}>{baseline.label}</Link> : "none"}
+          </span>
+          {study.description && <p className="secondary" style={{ margin: "4px 0 0" }}>{study.description}</p>}
+        </div>
+        <div className="row">
+          <select value={study.status} aria-label="Study status"
+                  onChange={(e) => patch({ status: e.target.value as Study["status"] })}>
+            {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          <button className="ghost" onClick={remove}>Delete</button>
+        </div>
+      </div>
+
+      <div className="row" role="tablist">
+        <button role="tab" aria-selected={tab === "trials"} className={tab === "trials" ? "primary" : ""}
+                onClick={() => go({ tab: null })}>Trials and results</button>
+        <button role="tab" aria-selected={tab === "chats"} className={tab === "chats" ? "primary" : ""}
+                onClick={() => go({ tab: "chats" })}>Chats ({chats.length})</button>
+      </div>
+
+      {tab === "chats" ? (
+        <div className="card stack" style={{ gap: 8 }}>
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <span className="secondary">Conversations about this study. The assistant knows its trials and adds new ones here.</span>
+            <button className="primary" onClick={newChat}>New chat in this study</button>
+          </div>
+          <nav className="stack" style={{ gap: 2 }}>
+            {chats.map((c) => (
+              <Link key={c.id} href={`/chat?id=${c.id}`} className="chat-item">
+                <span className="chat-title">{c.title}</span>
+                <span className="muted" style={{ fontSize: 11 }}>{c.model.split(":")[0]} · {ago(c.updated_at)}</span>
+              </Link>
+            ))}
+            {chats.length === 0 && <p className="muted" style={{ margin: 0 }}>No chats yet.</p>}
+          </nav>
+        </div>
+      ) : (
+        <>
+          <div className="card table-wrap">
+            <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
+              <h2 style={{ margin: 0 }}>Trials</h2>
+              <button className="primary" onClick={() => setForm({})}>New trial</button>
+            </div>
+            <table className="data">
+              <thead>
+                <tr><th>Trial</th><th>Kind</th><th className="num">Runs</th>
+                  <th className="num">Best {study.objectives[0] ? kpiLabel(study.objectives[0]) : ""}</th>
+                  <th>Note</th><th /></tr>
+              </thead>
+              <tbody>
+                <tr className={trialSel === "all" ? "selected" : undefined}>
+                  <td><button className="link" onClick={() => go({ trial: null })}>All trials</button></td>
+                  <td /><td className="num">{study.completed}/{study.runs}</td>
+                  <td className="num">{study.best ? <Link href={`/runs/${study.best.run_id}`}>{fmt(study.best.value)}</Link> : "–"}</td>
+                  <td className="muted">{study.unassigned_runs ? `${study.unassigned_runs} runs outside any trial` : ""}</td><td />
+                </tr>
+                {trialTree(trials).map(({ t, depth }) => (
+                  <tr key={t.id} className={trialSel === t.id ? "selected" : undefined}>
+                    <td style={{ paddingLeft: 8 + depth * 18 }}>
+                      {depth > 0 && <span className="muted" aria-hidden>↳ </span>}
+                      <button className="link" onClick={() => go({ trial: t.id })}>{t.label}</button>
+                    </td>
+                    <td className="secondary">{t.kind}{t.parent_trial_id && trialById.get(t.parent_trial_id)
+                      ? ` of T${trialById.get(t.parent_trial_id)!.seq}` : ""}</td>
+                    <td className="num">{t.completed}/{t.runs}{t.active ? ` · ${t.active} running` : ""}
+                      {t.failed ? <span className="error"> · {t.failed} failed</span> : null}</td>
+                    <td className="num">{t.best ? <Link href={`/runs/${t.best.run_id}`}>{fmt(t.best.value)}</Link> : "–"}</td>
+                    <td className="secondary" style={{ whiteSpace: "normal", maxWidth: 320 }}>
+                      {t.note}{t.chat_session_id && <> <Link href={`/chat?id=${t.chat_session_id}`}>(chat)</Link></>}
+                    </td>
+                    <td><button className="ghost" disabled={t.completed === 0} title="New trial around the best designs of this one"
+                                onClick={() => setForm({ parent: t.id })}>Refine →</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {trials.length === 0 && <p className="muted">No trials yet. Add one to start computing.</p>}
+          </div>
+
+          {form && (
+            <TrialForm key={form.parent ?? "new"} study={study} product={product} trials={trials} runs={studyRuns}
+                       parentId={form.parent} onCancel={() => setForm(null)}
+                       onDone={(t) => { setForm(null); reload(); onChanged(); go({ trial: t.id }); }} />
+          )}
+
+          <StudyAnalysis key={`${trialSel}|${study.objectives.join()}`} product={product} runs={scoped}
+                         baselineId={study.baseline_run_id} objectives={study.objectives}
+                         trialLabel={trialSel === "all" ? (r) => (r.trial_id ? `T${trialById.get(r.trial_id)?.seq ?? "?"}` : undefined) : undefined} />
+        </>
+      )}
+    </div>
+  );
+}

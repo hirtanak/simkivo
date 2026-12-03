@@ -24,6 +24,8 @@ export interface Run {
   created_at: string;
   updated_at: string;
   finished_at: string | null;
+  study_id: string | null;
+  trial_id: string | null;
 }
 
 /** "none" = diagnostic (e.g. cell count): shown, never ranked or optimised */
@@ -173,6 +175,9 @@ export interface ChatMessage {
 }
 export interface ChatPreview {
   count?: number;
+  study?: string;
+  kind?: string;
+  ranges?: Record<string, [number, number]> | null;
   include_baseline?: boolean;
   designs?: Record<string, unknown>[];
   action: string;
@@ -196,8 +201,48 @@ export interface Chat {
   pending: { calls: ChatToolCall[]; preview: ChatPreview } | null;
   usage: { input_tokens?: number; output_tokens?: number; cost_usd?: number };
   updated_at: string;
+  study_id: string | null;
 }
 export type ChatSummary = Omit<Chat, "messages">;
+
+export type TrialKind = "doe" | "manual" | "refine" | "import";
+export interface Best { run_id: string; label: string; kpi: string; value: number }
+interface RunCounts { runs: number; completed: number; failed: number; active: number; best: Best | null }
+
+export interface Trial extends RunCounts {
+  id: string;
+  study_id: string;
+  parent_trial_id: string | null;
+  seq: number;
+  kind: TrialKind;
+  label: string;
+  spec: {
+    n?: number; ranges?: Record<string, [number, number]>; designs?: Record<string, unknown>[];
+    seed?: number; base_run_id?: string | null; top_k?: number; shrink?: number;
+    elite_run_ids?: string[]; cluster?: string; ntasks?: number; label_prefix?: string;
+  };
+  note: string;
+  chat_session_id: string | null;
+  created_at: string;
+}
+
+export interface Study extends RunCounts {
+  id: string;
+  name: string;
+  product: string;
+  /** the study's objectives, or the product's defaults when objectives_set is false */
+  objectives: string[];
+  objectives_set: boolean;
+  baseline_run_id: string | null;
+  description: string;
+  status: "active" | "done" | "archived";
+  trials_count: number;
+  created_at: string;
+  updated_at: string;
+  /** detail only */
+  trials?: Trial[];
+  unassigned_runs?: number;
+}
 
 /** A chat kept live through the shared event stream. */
 export function useChat(id: string | null) {

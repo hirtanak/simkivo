@@ -22,6 +22,10 @@ const TOOL_LABEL: Record<string, string> = {
   cancel_run: "Cancel run",
   submit_study: "Submit study",
   rank_runs: "Rank runs",
+  list_studies: "List studies",
+  get_study: "Read study",
+  create_study: "Create study",
+  create_trial: "Add trial",
 };
 
 const EXAMPLES = [
@@ -44,6 +48,11 @@ export default function ChatView() {
     return run ? `ラン ${run} について説明して` : "";
   });
   const [busy, setBusy] = useState(false);
+  const [studyName, setStudyName] = useState<string | null>(null);
+  useEffect(() => {
+    setStudyName(null);
+    if (chat?.study_id) api<{ name: string }>(`/studies/${chat.study_id}`).then((s) => setStudyName(s.name)).catch(() => {});
+  }, [chat?.study_id]);
   const bottom = useRef<HTMLDivElement>(null);
 
   const reloadChats = () => api<ChatSummary[]>("/chats").then(setChats).catch(() => {});
@@ -107,13 +116,19 @@ export default function ChatView() {
           {chats.map((c) => (
             <Link key={c.id} href={`/chat?id=${c.id}`} className={`chat-item${c.id === chatId ? " active" : ""}`}>
               <span className="chat-title">{c.title}</span>
-              <span className="muted" style={{ fontSize: 11 }}>{c.model.split(":")[0]} · {ago(c.updated_at)}</span>
+              <span className="muted" style={{ fontSize: 11 }}>{c.study_id ? "study · " : ""}{c.model.split(":")[0]} · {ago(c.updated_at)}</span>
             </Link>
           ))}
         </nav>
       </aside>
 
       <section className="card chat-main">
+        {chat?.study_id && (
+          <div className="row muted" style={{ fontSize: 13, borderBottom: "1px solid var(--grid)", paddingBottom: 8, marginBottom: 8 }}>
+            In study: <Link href={`/studies?id=${chat.study_id}&tab=chats`}>
+              {studyName ?? "open the study"}</Link>
+          </div>
+        )}
         <div className="chat-scroll">
           {!chat && (
             <div className="stack" style={{ maxWidth: 640 }}>
@@ -250,6 +265,9 @@ function ApprovalCard({ preview, call, onDecide }: { preview: ChatPreview; call:
         <table className="data" style={{ marginTop: 8 }}>
           <tbody>
             {preview.product && <tr><td className="secondary">Product</td><td>{preview.product}</td></tr>}
+            {preview.study && <tr><td className="secondary">Study</td><td>{preview.study}{preview.kind ? ` · ${preview.kind}` : ""}</td></tr>}
+            {preview.ranges && <tr><td className="secondary">Ranges</td><td className="num" style={{ whiteSpace: "normal" }}>
+              {Object.entries(preview.ranges).map(([k, [a, b]]) => `${k} ${fmt(a)}–${fmt(b)}`).join(", ")}</td></tr>}
             {preview.cluster && <tr><td className="secondary">Cluster</td><td>{preview.cluster} · {preview.ntasks} ranks</td></tr>}
             {preview.base_run !== undefined && <tr><td className="secondary">Based on</td><td>{preview.base_run ?? "product defaults"}</td></tr>}
             {changed.length > 0 && <tr><td className="secondary">{preview.base_run ? "Changes" : "Changes from defaults"}</td>

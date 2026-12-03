@@ -209,6 +209,13 @@ pre.log {
 .md code { background: var(--surface-1); border-radius: 4px; padding: 0 4px; font-size: 12px; }
 .md-table { margin: 4px 0 8px; }
 .md-table td, .md-table th { padding: 4px 8px; }
+/* studies */
+.studies-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; align-items: start; }
+.studies-layout > aside { position: sticky; top: 16px; max-height: calc(100vh - 100px); }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-align: left; }
+button.link:hover { text-decoration: underline; }
+table.data tr.selected td { background: var(--surface-2); }
+@media (max-width: 900px) { .studies-layout { grid-template-columns: 1fr; } .studies-layout > aside { position: static; max-height: 260px; } }
 @media (max-width: 900px) { .chat-layout { grid-template-columns: 1fr; height: auto; } .chat-list { max-height: 220px; } }
 
 .progress { height: 8px; border-radius: 4px; background: var(--grid); overflow: hidden; }

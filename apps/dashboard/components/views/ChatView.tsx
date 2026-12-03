@@ -1,0 +1,288 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import Markdown from "@/components/Markdown";
+import StatusBadge from "@/components/StatusBadge";
+import {
+  api, useChat, useRuns, type Chat, type ChatMessage, type ChatPreview, type ChatSummary,
+  type ChatToolCall, type Run,
+} from "@/lib/api";
+import { ago, fmt } from "@/lib/format";
+
+const TOOL_LABEL: Record<string, string> = {
+  get_product: "Read product definition",
+  list_runs: "List runs",
+  get_run: "Read run",
+  compare_runs: "Compare runs",
+  check_design: "Check design",
+  submit_run: "Submit run",
+  wait_for_runs: "Wait for runs",
+  cancel_run: "Cancel run",
+  submit_study: "Submit study",
+  rank_runs: "Rank runs",
+};
+
+const EXAMPLES = [
+  "Beads ×2 をベースに板厚を1.8mmにした案を dev-slurm で計算して、元の案と比較して",
+  "これまでのクラッシュボックスで、ピーク荷重が最も低い案はどれ？理由も説明して",
+  "Ahmed body のスラント角 25° と 35° の Cd/Cl を比較して",
+];
+
+export default function ChatView() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const chatId = params.get("id");
+  const [chats, setChats] = useState<ChatSummary[]>([]);
+  const [models, setModels] = useState<string[]>([]);
+  const [model, setModel] = useState("");
+  const { chat, running, error, setError } = useChat(chatId);
+  const { runs } = useRuns();
+  const [text, setText] = useState(() => {
+    const run = params.get("run");
+    return run ? `ラン ${run} について説明して` : "";
+  });
+  const [busy, setBusy] = useState(false);
+  const bottom = useRef<HTMLDivElement>(null);
+
+  const reloadChats = () => api<ChatSummary[]>("/chats").then(setChats).catch(() => {});
+  useEffect(() => {
+    reloadChats();
+    api<{ default_model: string; models: string[] }>("/chat/config").then((c) => {
+      setModels(c.models);
+      setModel(c.default_model);
+    }).catch((e) => setError(String(e)));
+  }, [setError]);
+  useEffect(() => { if (chat) reloadChats(); }, [chat?.status, chat?.title]);
+  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" }); },
+    [chat?.messages.length, chat?.status, running]);
+
+  async function newChat(): Promise<string> {
+    const c = await api<Chat>("/chats", { method: "POST", body: JSON.stringify({ model }) });
+    router.push(`/chat?id=${c.id}`);
+    reloadChats();
+    return c.id;
+  }
+
+  async function send(msg = text) {
+    if (!msg.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const id = chatId && chat ? chatId : await newChat();
+      await api(`/chats/${id}/messages`, { method: "POST", body: JSON.stringify({ text: msg }) });
+      setText("");
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function decide(approved: boolean) {
+    const note = approved ? "" : (prompt("理由（任意）") ?? "");
+    try {
+      await api(`/chats/${chatId}/decision`, { method: "POST", body: JSON.stringify({ approved, note }) });
+    } catch (e) { setError(String(e)); }
+  }
+
+  const toolResults = new Map((chat?.messages ?? []).filter((m) => m.role === "tool")
+    .map((m) => [m.tool_call_id!, m]));
+  const working = chat?.status === "thinking";
+  const locked = working || chat?.status === "waiting_approval" || busy;
+
+  return (
+    <div className="chat-layout">
+      <aside className="card chat-list">
+        <div className="stack" style={{ gap: 8 }}>
+          <button className="primary" onClick={() => newChat()}>New chat</button>
+          <label className="field">Model
+            <select value={model} onChange={(e) => setModel(e.target.value)}>
+              {models.map((m) => <option key={m}>{m}</option>)}
+            </select>
+          </label>
+        </div>
+        <nav className="stack" style={{ gap: 2, marginTop: 12 }}>
+          {chats.map((c) => (
+            <Link key={c.id} href={`/chat?id=${c.id}`} className={`chat-item${c.id === chatId ? " active" : ""}`}>
+              <span className="chat-title">{c.title}</span>
+              <span className="muted" style={{ fontSize: 11 }}>{c.model.split(":")[0]} · {ago(c.updated_at)}</span>
+            </Link>
+          ))}
+        </nav>
+      </aside>
+
+      <section className="card chat-main">
+        <div className="chat-scroll">
+          {!chat && (
+            <div className="stack" style={{ maxWidth: 640 }}>
+              <h1>Chat</h1>
+              <p className="secondary" style={{ margin: 0 }}>
+                設計の作成・変更、計算の投入、結果の比較を会話で行えます。ジョブの投入とキャンセルは、実行前に承認を求めます。
+              </p>
+              <div className="stack" style={{ gap: 6 }}>
+                {EXAMPLES.map((e) => (
+                  <button key={e} className="ghost" style={{ textAlign: "left" }} onClick={() => setText(e)}>{e}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          {chat && chat.messages.map((m) => (
+            <MessageView key={m.id} m={m} results={toolResults} runs={runs ?? []}
+                         pendingId={chat.pending?.calls[0]?.id} />
+          ))}
+          {chat && working && (
+            <div className="row muted" style={{ fontSize: 13 }}>
+              <StatusBadge state="RUNNING" />
+              {running ? <span>{TOOL_LABEL[running.name] ?? running.name}…</span> : <span>考えています…</span>}
+            </div>
+          )}
+          {chat?.status === "waiting_approval" && chat.pending && (
+            <ApprovalCard preview={chat.pending.preview} call={chat.pending.calls[0]} onDecide={decide} />
+          )}
+          {(error || chat?.status === "error") && (
+            <p className="error">{error ?? "The assistant stopped with an error. Send a message to continue."}</p>
+          )}
+          <div ref={bottom} />
+        </div>
+
+        <div className="chat-composer">
+          <textarea value={text} rows={2} placeholder={locked ? "Waiting for the assistant…" : "メッセージを入力（Enterで送信、Shift+Enterで改行）"}
+                    onChange={(e) => setText(e.target.value)} disabled={locked}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
+                    }} />
+          <button className="primary" disabled={locked || !text.trim()} onClick={() => send()}>Send</button>
+        </div>
+        {chat && (
+          <div className="muted num" style={{ fontSize: 11, marginTop: 4 }}>
+            {chat.model} · tokens in {fmt(chat.usage?.input_tokens ?? 0)} / out {fmt(chat.usage?.output_tokens ?? 0)}
+            {chat.usage?.cost_usd ? ` · $${chat.usage.cost_usd.toFixed(4)}` : " · local model (no API cost)"}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function MessageView({ m, results, runs, pendingId }: {
+  m: ChatMessage; results: Map<string, ChatMessage>; runs: Run[]; pendingId?: string;
+}) {
+  if (m.role === "tool") return null; // shown inside the call that produced it
+  if (m.role === "user") return <div className="bubble user">{m.content}</div>;
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      {(m.tool_calls ?? []).map((c) => (
+        <ToolCard key={c.id} call={c} result={results.get(c.id)} runs={runs} awaiting={c.id === pendingId} />
+      ))}
+      {m.content && <div className="bubble assistant"><Markdown text={m.content} /></div>}
+    </div>
+  );
+}
+
+function ToolCard({ call, result, runs, awaiting }: {
+  call: ChatToolCall; result?: ChatMessage; runs: Run[]; awaiting?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const failed = result?.content.startsWith("error");
+  let parsed: Record<string, unknown> | null = null;
+  try { parsed = result && !failed ? JSON.parse(result.content) : null; } catch { /* plain text */ }
+  const runIds = [
+    ...(Array.isArray(call.arguments.run_ids) ? call.arguments.run_ids as string[] : []),
+    ...(parsed && typeof parsed.run_id === "string" ? [parsed.run_id] : []),
+  ];
+  const live = runIds.map((id) => runs.find((r) => r.id === id)).filter(Boolean) as Run[];
+  return (
+    <div className={`tool-card${failed ? " failed" : ""}`}>
+      <button className="ghost tool-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+        <span>{TOOL_LABEL[call.name] ?? call.name}</span>
+        <span className="muted" style={{ fontSize: 12 }}>{summarize(call)}</span>
+        <span style={{ marginLeft: "auto", fontSize: 12 }} className={failed ? "error" : "muted"}>
+          {!result ? (awaiting ? "awaiting approval" : "running…") : failed ? (result.rejected ? "rejected" : "error") : "done"}
+        </span>
+      </button>
+      {live.length > 0 && (
+        <div className="row" style={{ gap: 12, padding: "0 10px 8px" }}>
+          {live.map((r) => (
+            <Link key={r.id} href={`/runs/${r.id}`} className="row" style={{ gap: 6 }}>
+              <StatusBadge state={r.state} /> <span>{r.label}</span>
+            </Link>
+          ))}
+        </div>
+      )}
+      {open && (
+        <div className="tool-body">
+          <div className="muted" style={{ fontSize: 11 }}>arguments</div>
+          <pre className="log">{JSON.stringify(call.arguments, null, 2)}</pre>
+          {result && <>
+            <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>result</div>
+            <pre className="log">{parsed ? JSON.stringify(parsed, null, 2).slice(0, 6000) : result.content}</pre>
+          </>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function summarize(c: ChatToolCall): string {
+  const a = c.arguments;
+  if (c.name === "submit_run" || c.name === "check_design") {
+    const p = a.params ? JSON.stringify(a.params) : "";
+    return [a.product, a.label, p.length > 60 ? `${p.slice(0, 57)}…` : p].filter(Boolean).join(" · ");
+  }
+  if (c.name === "compare_runs") return `baseline ${a.baseline_run_id} vs ${(a.run_ids as string[]).join(", ")}`;
+  if (a.run_id) return String(a.run_id);
+  if (a.product) return String(a.product);
+  return "";
+}
+
+function ApprovalCard({ preview, call, onDecide }: { preview: ChatPreview; call: ChatToolCall; onDecide: (ok: boolean) => void }) {
+  const changed = Object.entries(preview.changed_params ?? {});
+  return (
+    <div className="approval" role="alertdialog" aria-label="Approval required">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <strong>{preview.action}: {preview.label ?? preview.run ?? call.name}</strong>
+        <span className="muted" style={{ fontSize: 12 }}>承認が必要です</span>
+      </div>
+      {preview.error ? <p className="error">{preview.error}</p> : (
+        <table className="data" style={{ marginTop: 8 }}>
+          <tbody>
+            {preview.product && <tr><td className="secondary">Product</td><td>{preview.product}</td></tr>}
+            {preview.cluster && <tr><td className="secondary">Cluster</td><td>{preview.cluster} · {preview.ntasks} ranks</td></tr>}
+            {preview.base_run !== undefined && <tr><td className="secondary">Based on</td><td>{preview.base_run ?? "product defaults"}</td></tr>}
+            {changed.length > 0 && <tr><td className="secondary">{preview.base_run ? "Changes" : "Changes from defaults"}</td>
+              <td className="num" style={{ whiteSpace: "normal" }}>{changed.map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(", ")}</td></tr>}
+            {preview.count !== undefined && <tr><td className="secondary">Runs</td>
+              <td className="num">{preview.count}{preview.include_baseline ? " (incl. baseline)" : ""}</td></tr>}
+          </tbody>
+        </table>
+      )}
+      {preview.designs && preview.designs.length > 0 && <StudyDesigns designs={preview.designs} />}
+      <div className="row" style={{ marginTop: 10 }}>
+        <button className="primary" disabled={!!preview.error} onClick={() => onDecide(true)}>Approve</button>
+        <button onClick={() => onDecide(false)}>Reject</button>
+      </div>
+    </div>
+  );
+}
+
+function StudyDesigns({ designs }: { designs: Record<string, unknown>[] }) {
+  const keys = Array.from(new Set(designs.flatMap((d) => Object.keys(d))));
+  return (
+    <div className="table-wrap" style={{ maxHeight: 260, overflowY: "auto", marginTop: 8 }}>
+      <table className="data">
+        <thead><tr><th>Design</th>{keys.map((k) => <th key={k} className="num">{k}</th>)}</tr></thead>
+        <tbody>
+          {designs.map((d, i) => (
+            <tr key={i}>
+              <td>D{String(i + 1).padStart(2, "0")}</td>
+              {keys.map((k) => <td key={k} className="num">{typeof d[k] === "number" ? fmt(d[k]) : JSON.stringify(d[k] ?? "–")}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

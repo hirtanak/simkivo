@@ -1,0 +1,37 @@
+# Changelog
+
+## 0.1.0 — first public release
+
+**English**
+
+- **Products and solvers**:
+  - Products: crash box (OpenCourant), Ahmed body, motorBike windscreen, transient motorBike (DDES) and water splash (interFoam VOF), all with OpenFOAM v2606 except the crash box.
+  - Parametric CAD (CadQuery), meshing (Gmsh, snappyHexMesh) and KPI extraction.
+- **Clusters**:
+  - Slurm and PBS over SSH.
+  - Per-cluster job environment (solver location, modules, environment variables).
+  - `simkivo deploy-solvers` and `simkivo check`.
+  - Azure CycleCloud and AWS ParallelCluster start, stop and status (experimental, tested with mocked responses only).
+  - Core-hour and cost display.
+- **Dashboard**:
+  - Runs with live state and progress, charts, 3D animations, comparison.
+  - Design studies with a Pareto front, Clusters page, HTTPS with login and a client IP allowlist.
+- **Chat assistant**: Ollama, tool calling with schema validation, approval before submitting or cancelling jobs, batch studies and ranking.
+- **Samples**: motorBike samples A, B1 and C1 with a reproduction script, plus setup and sample guides in English and Japanese.
+
+**日本語**
+
+- **製品とソルバー**：
+  - 製品は、クラッシュボックス（OpenCourant）、Ahmed body、motorBike のウインドスクリーン、motorBike の非定常計算（DDES）、水かけ（interFoam の VOF）の 5 つ。クラッシュボックス以外は OpenFOAM v2606 で計算する。
+  - パラメトリック CAD（CadQuery）、メッシュ生成（Gmsh、snappyHexMesh）、KPI の抽出。
+- **クラスタ**：
+  - SSH 経由の Slurm / PBS。
+  - クラスタごとのジョブ環境（ソルバーの場所、module、環境変数）。
+  - `simkivo deploy-solvers` と `simkivo check`。
+  - Azure CycleCloud と AWS ParallelCluster の起動・停止・状態の取得（実験的。模擬応答でのみテスト）。
+  - コア時間と費用の表示。
+- **Dashboard**：
+  - 状態と進捗をライブで表示するラン、グラフ、3D アニメーション、比較。
+  - パレート図付きの設計スタディ、Clusters ページ、ログインと接続元 IP 制限付きの HTTPS。
+- **Chat アシスタント**：Ollama、スキーマ検証付きのツール呼び出し、ジョブの投入・キャンセル前の承認、一括スタディとランキング。
+- **サンプル**：motorBike のサンプル A・B1・C1 と再現用スクリプト、英日のセットアップガイドとサンプルガイド。

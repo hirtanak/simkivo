@@ -1,0 +1,38 @@
+FoamFile { version 2.0; format ascii; class dictionary; object fvSolution; }
+// tutorial pisoFoam/LES settings, expressed for pimpleFoam (1 outer corrector = PISO)
+
+solvers
+{
+    p
+    {
+        solver          GAMG;
+        tolerance       1e-6;
+        relTol          0.05;
+        smoother        GaussSeidel;
+        nCellsInCoarsestLevel 50;
+    }
+    pFinal
+    {
+        $p;
+        relTol          0;
+    }
+    "(U|nuTilda)(Final)?"
+    {
+        solver          smoothSolver;
+        smoother        symGaussSeidel;
+        tolerance       1e-7;
+        relTol          0;
+    }
+}
+
+PIMPLE
+{
+    nOuterCorrectors         1;
+    nCorrectors              2;
+    nNonOrthogonalCorrectors 0;
+}
+
+relaxationFactors
+{
+    equations { ".*" 1; }
+}

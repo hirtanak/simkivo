@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+import re
+import secrets
+import shlex
+from abc import ABC, abstractmethod
+from datetime import datetime
+
+import jinja2
+
+from ..models import JobSpec, JobStatus, SubmittedJob
+from ..transport import Transport
+
+_env = jinja2.Environment(
+    loader=jinja2.PackageLoader("simkivo_scheduler", "templates"),
+    keep_trailing_newline=True,
+    trim_blocks=True,
+    lstrip_blocks=True,
+    undefined=jinja2.StrictUndefined,
+)
+_env.filters["shquote"] = shlex.quote
+
+
+class SchedulerAdapter(ABC):
+    """Translates JobSpec into scheduler commands executed through a Transport."""
+
+    kind: str
+    template: str
+    script_name = "job.sh"
+
+    def __init__(self, transport: Transport, cluster_name: str, workdir_root: str) -> None:
+        self.transport = transport
+        self.cluster_name = cluster_name
+        self.workdir_root = workdir_root.rstrip("/")
+
+    def resolve_workdir(self, spec: JobSpec) -> str:
+        """Absolute workdir as given, else under workdir_root.
+
+        Without an explicit workdir every submission gets a fresh directory: reusing one lets
+        tools that skip already-done steps (e.g. OpenFOAM RunFunctions) report stale results.
+        """
+        if spec.workdir and spec.workdir.startswith("/"):
+            return spec.workdir
+        sub = spec.workdir or (
+            f"{safe_name(spec.name)}-{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
+        )
+        return f"{self.workdir_root}/{sub}"
+
+    def render(self, spec: JobSpec, workdir: str) -> str:
+        return _env.get_template(self.template).render(
+            job=spec, res=spec.resources, workdir=workdir, job_name=self.job_name(spec)
+        )
+
+    def job_name(self, spec: JobSpec) -> str:
+        return safe_name(spec.name)
+
+    async def prepare_workdir(self, spec: JobSpec) -> str:
+        workdir = self.resolve_workdir(spec)
+        # Resolve to an absolute path on the remote side (handles ~ and relative roots).
+        q = shell_path(workdir)
+        out = await self.transport.run(f"mkdir -p {q} && cd {q} && pwd")
+        return out.stdout.strip().splitlines()[-1]
+
+    async def submit(self, spec: JobSpec, workdir: str | None = None) -> SubmittedJob:
+        workdir = workdir or await self.prepare_workdir(spec)
+        script_path = f"{workdir}/{self.script_name}"
+        await self.transport.write_text(script_path, self.render(spec, workdir), mode=0o755)
+        out = await self.transport.run(
+            f"cd {shlex.quote(workdir)} && {self.submit_command(self.script_name)}"
+        )
+        return SubmittedJob(
+            job_id=self.parse_submit(out.stdout),
+            cluster=self.cluster_name,
+            workdir=workdir,
+            script_path=script_path,
+        )
+
+    @abstractmethod
+    def submit_command(self, script: str) -> str: ...
+
+    @abstractmethod
+    def parse_submit(self, stdout: str) -> str: ...
+
+    @abstractmethod
+    async def status(self, job_id: str) -> JobStatus: ...
+
+    @abstractmethod
+    async def cancel(self, job_id: str) -> None: ...
+
+
+def safe_name(name: str, max_len: int = 64) -> str:
+    """Scheduler-safe job/dir name: starts with a letter, [A-Za-z0-9_-] only."""
+    s = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_") or "job"
+    if not s[0].isalpha():
+        s = "j" + s
+    return s[:max_len]
+
+
+def shell_path(path: str) -> str:
+    """Quote a path for the remote shell but keep a leading ~ expandable."""
+    if path == "~" or path.startswith("~/"):
+        rest = path[2:]
+        return "~/" + shlex.quote(rest) if rest else "~"
+    return shlex.quote(path)

@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import json
+import shlex
+
+from ..models import JobSpec, JobState, JobStatus
+from .base import SchedulerAdapter, safe_name
+
+# OpenPBS job_state letters (qstat -f)
+_STATE_MAP = {
+    "Q": JobState.PENDING,
+    "H": JobState.PENDING,
+    "W": JobState.PENDING,
+    "T": JobState.PENDING,
+    "S": JobState.PENDING,
+    "U": JobState.PENDING,
+    "B": JobState.RUNNING,
+    "R": JobState.RUNNING,
+    "E": JobState.RUNNING,  # exiting
+    "X": JobState.COMPLETED,  # finished subjob
+}
+
+# Exit_status values PBS sets itself (see PBS Professional Reference Guide, "Job Exit Status")
+_EXIT_DELETED = {-3, 271}  # qdel before run / SIGTERM from qdel (256 + 15)
+
+
+def map_finished(exit_status: int | None) -> JobState:
+    if exit_status == 0:
+        return JobState.COMPLETED
+    if exit_status in _EXIT_DELETED:
+        return JobState.CANCELLED
+    return JobState.FAILED
+
+
+class PBSAdapter(SchedulerAdapter):
+    """OpenPBS / PBS Professional. Requires `job_history_enable=True` to see finished jobs."""
+
+    kind = "pbs"
+    template = "pbs.sh.j2"
+
+    def job_name(self, spec: JobSpec) -> str:
+        # PBS limits job names (15 chars on older releases) and needs a leading letter.
+        return safe_name(spec.name, max_len=15)
+
+    def submit_command(self, script: str) -> str:
+        return f"qsub {shlex.quote(script)}"
+
+    def parse_submit(self, stdout: str) -> str:
+        # "123.server-hostname" — keep the full id, qstat/qdel accept it as-is.
+        return stdout.strip().splitlines()[-1].strip()
+
+    async def status(self, job_id: str) -> JobStatus:
+        out = await self.transport.run(f"qstat -fx -F json {shlex.quote(job_id)}", check=False)
+        if out.returncode != 0 or not out.stdout.strip():
+            return JobStatus(job_id=job_id, state=JobState.UNKNOWN, raw_state=out.stderr.strip() or None)
+        return parse_qstat_json(job_id, out.stdout)
+
+    async def cancel(self, job_id: str) -> None:
+        await self.transport.run(f"qdel {shlex.quote(job_id)}")
+
+
+def parse_qstat_json(job_id: str, text: str) -> JobStatus:
+    jobs = json.loads(text).get("Jobs", {})
+    # qstat keys by the full id; match on numeric prefix if the caller passed a short id.
+    info = jobs.get(job_id) or next(
+        (v for k, v in jobs.items() if k.split(".")[0] == job_id.split(".")[0]), None
+    )
+    if info is None:
+        return JobStatus(job_id=job_id, state=JobState.UNKNOWN)
+    raw = info.get("job_state", "")
+    exit_status = info.get("Exit_status")
+    exit_code = int(exit_status) if exit_status is not None else None
+    state = map_finished(exit_code) if raw == "F" else _STATE_MAP.get(raw, JobState.UNKNOWN)
+    return JobStatus(
+        job_id=job_id,
+        state=state,
+        raw_state=raw,
+        exit_code=exit_code,
+        nodes=info.get("exec_host"),
+    )

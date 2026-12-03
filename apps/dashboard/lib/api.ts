@@ -1,0 +1,229 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { subscribe } from "./events";
+
+export type RunState =
+  | "building" | "submitting" | "PENDING" | "CONFIGURING" | "RUNNING" | "fetching"
+  | "COMPLETED" | "FAILED" | "CANCELLED" | "ERROR";
+
+export interface Run {
+  id: string;
+  label: string;
+  product: string;
+  params: Record<string, unknown>;
+  options: Record<string, unknown>;
+  cluster: string;
+  ntasks: number;
+  state: RunState;
+  job_id: string | null;
+  workdir: string | null;
+  kpis: Record<string, number | boolean | null>;
+  build_info: Record<string, unknown>;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+  finished_at: string | null;
+}
+
+export interface KpiColumn { key: string; unit: string; better: "higher" | "lower" }
+
+export interface Product {
+  name: string;
+  title: string;
+  solver: string;
+  params_schema: JsonSchema;
+  options_schema: JsonSchema;
+  defaults: { params: Record<string, unknown>; options: Record<string, unknown> };
+  kpi_columns: KpiColumn[];
+}
+
+export interface Cluster {
+  name: string; scheduler: string; provider: string; description: string; host: string;
+  defaults: { queue: string | null; walltime: string };
+  price_per_core_hour: number | null; max_tasks_per_node: number | null;
+}
+export interface Usage { wall_s: number; core_hours: number; price_per_core_hour?: number; cost_usd?: number }
+
+// Loose JSON-schema shape as produced by pydantic
+export interface JsonSchema {
+  type?: string;
+  title?: string;
+  description?: string;
+  properties?: Record<string, JsonSchema>;
+  items?: JsonSchema;
+  prefixItems?: JsonSchema[];
+  $ref?: string;
+  $defs?: Record<string, JsonSchema>;
+  default?: unknown;
+  enum?: unknown[];
+  pattern?: string;
+  minimum?: number;
+  maximum?: number;
+  exclusiveMinimum?: number;
+  exclusiveMaximum?: number;
+  anyOf?: JsonSchema[];
+}
+
+/** Live progress the API attaches to kpis while a long job runs. */
+export function progressOf(run: Run): { fraction?: number; done?: number } | undefined {
+  return run.kpis?._progress as unknown as { fraction?: number; done?: number } | undefined;
+}
+
+export const TERMINAL: RunState[] = ["COMPLETED", "FAILED", "CANCELLED", "ERROR"];
+
+export class ApiError extends Error {
+  constructor(public status: number, public detail: unknown) {
+    super(typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+}
+
+export function toLogin(): void {
+  if (typeof window === "undefined" || window.location.pathname.startsWith("/login")) return;
+  const back = window.location.pathname + window.location.search;
+  window.location.assign(`/login?next=${encodeURIComponent(back)}`);
+}
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(`/api${path}`, {
+    ...init,
+    // the API refuses state-changing requests without this header (CSRF protection)
+    headers: { "content-type": "application/json", "x-simkivo-csrf": "1", ...(init?.headers ?? {}) },
+  });
+  if (r.status === 401 && path !== "/auth/login") toLogin();
+  if (!r.ok) {
+    let detail: unknown = r.statusText;
+    try { detail = (await r.json()).detail; } catch { /* not JSON */ }
+    throw new ApiError(r.status, detail);
+  }
+  return (r.status === 204 ? undefined : await r.json()) as T;
+}
+
+/** Live run list: initial fetch + SSE updates, with polling as a fallback. */
+export function useRuns(): { runs: Run[] | null; error: string | null; reload: () => void } {
+  const [runs, setRuns] = useState<Run[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reload = useCallback(() => {
+    api<Run[]>("/runs").then((r) => { setRuns(r); setError(null); }).catch((e) => setError(String(e)));
+  }, []);
+
+  useEffect(() => {
+    reload();
+    const unsubscribe = subscribe((ev) => {
+      setRuns((prev) => {
+        if (!prev) return prev;
+        if (ev.type === "deleted") return prev.filter((r) => r.id !== ev.id);
+        if (ev.type !== "run") return prev;
+        const i = prev.findIndex((r) => r.id === (ev.run as Run).id);
+        if (i < 0) return [ev.run as Run, ...prev];
+        const next = prev.slice();
+        next[i] = ev.run as Run;
+        return next;
+      });
+    });
+    const poll = setInterval(reload, 30000);
+    return () => { unsubscribe(); clearInterval(poll); };
+  }, [reload]);
+
+  return { runs, error, reload };
+}
+
+/** Single run kept fresh through the same event stream. */
+export function useRun(id: string): { run: Run | null; error: string | null } {
+  const { runs, error } = useRuns();
+  const [single, setSingle] = useState<Run | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    api<Run>(`/runs/${id}`).then(setSingle).catch((e) => setErr(String(e)));
+  }, [id]);
+  const fromList = runs?.find((r) => r.id === id) ?? null;
+  return { run: fromList ?? single, error: err ?? error };
+}
+
+export function useJson<T>(path: string | null): { data: T | null; error: string | null } {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const last = useRef<string | null>(null);
+  useEffect(() => {
+    if (!path || last.current === path) return;
+    last.current = path;
+    setData(null);
+    api<T>(path).then(setData).catch((e) => setError(String(e)));
+  }, [path]);
+  return { data, error };
+}
+
+// --- chat --------------------------------------------------------------------------------
+
+export interface ChatToolCall { id: string; name: string; arguments: Record<string, unknown> }
+export interface ChatMessage {
+  id: string;
+  ts: string;
+  role: "user" | "assistant" | "tool";
+  content: string;
+  tool_calls?: ChatToolCall[];
+  tool_call_id?: string;
+  name?: string;
+  model?: string;
+  rejected?: boolean;
+}
+export interface ChatPreview {
+  count?: number;
+  include_baseline?: boolean;
+  designs?: Record<string, unknown>[];
+  action: string;
+  product?: string;
+  label?: string;
+  cluster?: string;
+  ntasks?: number;
+  base_run?: string | null;
+  changed_params?: Record<string, unknown>;
+  params?: Record<string, unknown>;
+  options?: Record<string, unknown>;
+  run?: string;
+  error?: string;
+}
+export interface Chat {
+  id: string;
+  title: string;
+  model: string;
+  status: "idle" | "thinking" | "waiting_approval" | "error";
+  messages: ChatMessage[];
+  pending: { calls: ChatToolCall[]; preview: ChatPreview } | null;
+  usage: { input_tokens?: number; output_tokens?: number; cost_usd?: number };
+  updated_at: string;
+}
+export type ChatSummary = Omit<Chat, "messages">;
+
+/** A chat kept live through the shared event stream. */
+export function useChat(id: string | null) {
+  const [chat, setChat] = useState<Chat | null>(null);
+  const [running, setRunning] = useState<ChatToolCall | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!id) { setChat(null); return; }
+    setError(null);
+    api<Chat>(`/chats/${id}`).then(setChat).catch((e) => setError(String(e)));
+    return subscribe((ev) => {
+      if (ev.type !== "chat" || ev.chat_id !== id) return;
+      const e = ev.event as { kind: string; [k: string]: unknown };
+      if (e.kind === "message") {
+        const msg = e.message as ChatMessage;
+        setRunning(null);
+        setChat((c) => (c && !c.messages.some((m) => m.id === msg.id)
+          ? { ...c, messages: [...c.messages, msg] } : c));
+      } else if (e.kind === "status") {
+        setChat((c) => (c ? { ...c, status: e.status as Chat["status"], pending: e.pending as Chat["pending"],
+                               usage: (e.usage as Chat["usage"]) ?? c.usage } : c));
+        if (e.status !== "thinking") setRunning(null);
+      } else if (e.kind === "tool_start") {
+        setRunning(e.call as ChatToolCall);
+      } else if (e.kind === "error") {
+        setError(String(e.error));
+      }
+    });
+  }, [id]);
+
+  return { chat, running, error, setError };
+}

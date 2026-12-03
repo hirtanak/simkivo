@@ -1,0 +1,65 @@
+"""`simkivo-api user ...`: manage dashboard logins (works while the server is running)."""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import os
+import sys
+from pathlib import Path
+
+from .auth import Auth, load_secret
+from .db import Database
+
+
+def _auth() -> Auth:
+    data_dir = Path(os.environ.get("SIMKIVO_DATA", "var"))
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return Auth(Database(f"sqlite:///{data_dir / 'simkivo.db'}"), load_secret(data_dir))
+
+
+def _password(args: argparse.Namespace) -> str:
+    if args.password_stdin:
+        return sys.stdin.readline().rstrip("\n")
+    pw = getpass.getpass("New password (10+ chars): ")
+    if pw != getpass.getpass("Repeat: "):
+        sys.exit("passwords do not match")
+    return pw
+
+
+def user_command(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="simkivo-api user")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("add", help="create a login")
+    a.add_argument("name")
+    a.add_argument("--claim-local", action="store_true",
+                   help="take over runs and chats created before logins existed")
+    a.add_argument("--password-stdin", action="store_true")
+    p = sub.add_parser("passwd", help="change a password (logs the user out everywhere)")
+    p.add_argument("name")
+    p.add_argument("--password-stdin", action="store_true")
+    d = sub.add_parser("delete", help="remove a login (their runs and chats stay)")
+    d.add_argument("name")
+    sub.add_parser("list")
+    args = ap.parse_args(argv)
+
+    auth = _auth()
+    try:
+        if args.cmd == "list":
+            print("\n".join(auth.list_users()) or "(no users)")
+        elif args.cmd == "add":
+            if auth.get_user(args.name):
+                sys.exit(f"user {args.name!r} exists; use passwd")
+            auth.set_password(args.name, _password(args), create=True)
+            print(f"created {args.name}")
+            if args.claim_local:
+                print(f"assigned {auth.claim(args.name)} existing runs/chats to {args.name}")
+        elif args.cmd == "delete":
+            auth.delete_user(args.name)
+            print(f"deleted {args.name}")
+        elif args.cmd == "passwd":
+            auth.set_password(args.name, _password(args))
+            print(f"password changed; existing sessions of {args.name} are logged out")
+    except (ValueError, KeyError) as e:
+        sys.exit(f"error: {e}")
+    return 0

@@ -1,0 +1,91 @@
+"""clusters.yaml schema. Holds connection *references* only — never key material."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Annotated, Literal
+
+import yaml
+from pydantic import BaseModel, Field
+
+from .models import Resources
+
+
+class SSHTransportConfig(BaseModel):
+    type: Literal["ssh"] = "ssh"
+    host: str
+    user: str
+    port: int = 22
+    key_file: str | None = None  # None -> ssh-agent
+    jump_host: str | None = None  # "user@bastion:22"
+    known_hosts: str | None = None  # None -> ~/.ssh/known_hosts
+    strict_host_key: bool = True
+
+
+class LocalTransportConfig(BaseModel):
+    type: Literal["local"] = "local"
+
+
+TransportConfig = Annotated[
+    SSHTransportConfig | LocalTransportConfig, Field(discriminator="type")
+]
+
+
+class CycleCloudConfig(BaseModel):
+    url: str  # https://cyclecloud.example.com
+    cluster_name: str
+    credentials_env: str = "CYCLECLOUD_CREDENTIALS"  # "user:password" read from env at runtime
+    verify_tls: bool = True  # CycleCloud installs default to a self-signed certificate
+    start_timeout_s: int = 1800
+
+
+class ParallelClusterConfig(BaseModel):
+    cluster_name: str
+    region: str
+    profile: str | None = None  # AWS CLI profile
+    start_timeout_s: int = 1800
+
+
+class ClusterConfig(BaseModel):
+    scheduler: Literal["slurm", "pbs"]
+    provider: Literal["onprem", "cyclecloud", "parallelcluster"] = "onprem"
+    transport: TransportConfig
+    workdir_root: str = "~/simkivo-jobs"
+    defaults: Resources = Field(default_factory=Resources)
+    description: str = ""
+    # Job environment on this cluster. Solver wrappers live under solvers_root (copied there by
+    # `simkivo deploy-solvers`); modules/setup/env are applied before every job's commands, e.g.
+    # modules: [openmpi/4.1.5]   env: {OPENFOAM_ROOT: /apps/openfoam2606, SIMKIVO_MPIRUN_FLAGS: ""}
+    solvers_root: str = "/opt/solvers"
+    modules: list[str] = Field(default_factory=list)
+    setup: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    # largest ntasks per node the UI offers (None = no limit)
+    max_tasks_per_node: int | None = None
+    cyclecloud: CycleCloudConfig | None = None
+    parallelcluster: ParallelClusterConfig | None = None
+    # Optional per-core-hour price (USD) for cost display on cloud clusters.
+    price_per_core_hour: float | None = None
+
+
+class Config(BaseModel):
+    clusters: dict[str, ClusterConfig]
+
+
+DEFAULT_CONFIG_PATHS = (
+    Path("clusters.yaml"),
+    Path("~/.config/simkivo/clusters.yaml").expanduser(),
+)
+
+
+def load_config(path: str | Path | None = None) -> Config:
+    candidates = [Path(path)] if path else [
+        Path(p) for p in filter(None, [os.environ.get("SIMKIVO_CLUSTERS")])
+    ] + list(DEFAULT_CONFIG_PATHS)
+    for p in candidates:
+        if p.expanduser().is_file():
+            return Config.model_validate(yaml.safe_load(p.expanduser().read_text()) or {})
+    raise FileNotFoundError(
+        "clusters.yaml not found (tried: " + ", ".join(str(p) for p in candidates) + ")"
+    )

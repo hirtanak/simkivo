@@ -1,0 +1,240 @@
+# Simkivo セットアップガイド
+
+[English version](SETUP.md)
+
+Simkivo をゼロから構築する手順です。構成は次の 3 つです。
+
+- Dashboard と API を動かすサーバー 1 台
+- SSH で接続する HPC クラスタ（1 台以上）
+- Chat 用のローカル LLM（Ollama、任意）
+
+以下のアドレス・ユーザー名・ホスト名はすべて例です。自分の環境の値に置き換えてください。
+
+## 1. 構成図
+
+```mermaid
+flowchart LR
+  subgraph clients["クライアント PC（ブラウザ）"]
+    B["ブラウザ"]
+  end
+  subgraph server["Simkivo サーバー"]
+    W["Dashboard<br/>server.mjs（Next.js）<br/>HTTPS :8443、HTTP :8080 → HTTPS<br/>接続元 IP 制限"]
+    A["API（FastAPI）<br/>127.0.0.1:8000<br/>SQLite、結果、ケース作成<br/>（CadQuery、Gmsh、VTK）"]
+    W -- "/api/*（ループバック）" --> A
+  end
+  subgraph llm["LLM ホスト（任意）"]
+    O["Ollama :11434"]
+  end
+  subgraph hpc["HPC クラスタ"]
+    L["ログインノード<br/>Slurm または PBS<br/>OpenFOAM、Open MPI、OpenCourant"]
+    C["計算ノード"]
+    L --> C
+  end
+  subgraph cloud["クラウドの管理 API（任意）"]
+    P["AWS ParallelCluster"]
+    Q["Azure CycleCloud REST"]
+  end
+  B -- "HTTPS :8443" --> W
+  A -- "HTTP :11434" --> O
+  A -- "SSH :22（鍵認証）<br/>投入・監視・転送" --> L
+  A -- "HTTPS" --> P
+  A -- "HTTPS" --> Q
+```
+
+テキスト版：
+
+```
+ブラウザ ──HTTPS :8443──▶ Dashboard（server.mjs）──ループバック──▶ API 127.0.0.1:8000 ──SSH :22──▶ クラスタのログインノード ──▶ 計算ノード
+                          TLS、IP 制限、ログイン              SQLite、結果、       ──HTTP :11434──▶ Ollama（任意）
+                                                              ケース作成           ──HTTPS──▶ ParallelCluster / CycleCloud（任意）
+```
+
+1 件のランの流れ：
+
+1. API がサーバー上でケースを作る（CadQuery による CAD、Gmsh によるメッシュ、ソルバーの入力）。
+2. SSH でクラスタにコピーし、Slurm / PBS のジョブスクリプトを書いて投入する。
+3. スケジューラとソルバーのログを監視し（進捗のライブ表示）、終了後に結果を 1 つのアーカイブで取得する。
+4. KPI と 3D 表示を作り、Dashboard に表示する。
+
+クラスタ側に必要なのは SSH での接続だけです。クラスタからサーバーへ接続することはありません。
+
+## 2. 必要なリソース
+
+### Simkivo サーバー
+
+| 項目 | 要件 |
+|---|---|
+| OS | macOS（Apple シリコンで確認済み）または Linux（x86_64 / arm64） |
+| CPU・メモリ | 最低 4 コア・8 GB。大きな 3D 結果（非定常 CFD）を開くなら 16 GB を推奨 |
+| ディスク | Python と Node の環境で約 5 GB、加えて結果の保存領域。10 秒の LES 1 件で約 1 GB、定常計算は数 MB |
+| ソフトウェア | [uv](https://docs.astral.sh/uv/)（Python 3.12 を自動で用意）、Node.js 20.9 以上、OpenSSL、Git、OpenSSH クライアント |
+| Docker | ローカルの開発用クラスタ（6 章）を使う場合のみ |
+
+### ローカルの開発用クラスタ（任意、Docker）
+
+| 項目 | 要件 |
+|---|---|
+| Docker | Docker Desktop または Docker Engine と Compose |
+| Docker に割り当てる CPU・メモリ | `infra/dev-cluster/compose.yaml` に合わせて 12 CPU・8 GB（Slurm 8 CPU・5 GB、PBS 4 CPU・2.5 GB）。小さいマシンでは同ファイルの `cpus` と `mem_limit` を下げる |
+| ディスク | イメージ約 4.5 GB とジョブのディレクトリ |
+
+### HPC クラスタ（1 台ごと）
+
+| 項目 | 要件 |
+|---|---|
+| スケジューラ | ログインノードに Slurm、または OpenPBS / PBS Pro（`sbatch`・`squeue`・`sacct`、または `qsub`・`qstat`・`qdel`） |
+| 共有ファイルシステム | ジョブ用ディレクトリ（`workdir_root`）とソルバーのラッパー（`solvers_root`）が、ログインノードと計算ノードの両方から見えること |
+| OpenFOAM | v2606（openfoam.com 版）。`/usr/lib/openfoam/openfoam2606` 以外にある場合は `OPENFOAM_ROOT` を設定 |
+| MPI | Open MPI 4.1.x。OpenCourant の MPI 版は 4.1.2 で確認済み、4.1.6 では異常終了する |
+| OpenCourant | `simkivo deploy-solvers --opencourant` で導入する。この場合、ログインノードから github.com への HTTPS 接続が必要（または自分でリリースを配置する） |
+| アクセス | 鍵認証で入れる SSH アカウント |
+
+### LLM ホスト（任意）
+
+| 項目 | 要件 |
+|---|---|
+| ソフトウェア | [Ollama](https://ollama.com) |
+| モデル | 既定の `qwen3.5:35b-a3b-q4_K_M` はダウンロード 22 GB。GPU メモリまたはユニファイドメモリに約 24 GB の空きが必要。ツール呼び出しに対応した Ollama のモデルなら、会話ごとに選べる |
+| 配置 | サーバーと同じマシン（いちばん簡単）、または LAN 内の別のマシン |
+
+LLM が無くても、Chat ページ以外はすべて使えます。
+
+## 3. ネットワークとポート
+
+| 接続元 | 接続先 | ポート | 用途 | 公開範囲 |
+|---|---|---|---|---|
+| クライアント PC | サーバー | TCP 8443（HTTPS） | Dashboard | 許可した接続元のみ（`SIMKIVO_ALLOW`） |
+| クライアント PC | サーバー | TCP 8080（HTTP） | HTTPS への転送のみ | 同上。`SIMKIVO_HTTP_PORT=` で無効にできる |
+| Dashboard | API | TCP 8000 | API の中継 | **ループバックのみ**（127.0.0.1）。外部に公開しないこと |
+| サーバー | クラスタのログインノード | TCP 22（SSH） | ケースの転送、投入、監視、結果の取得 | サーバーからの外向き |
+| サーバー | LLM ホスト | TCP 11434（HTTP） | Chat | Ollama には**認証が無い**。ファイアウォールでサーバーのアドレスだけに絞るか、SSH トンネルを使う |
+| サーバー | AWS / CycleCloud | TCP 443 | クラウドクラスタの起動・停止・状態取得 | 外向き |
+| ログインノード | github.com | TCP 443 | OpenCourant のダウンロード（1 回のみ） | 外向き、任意 |
+| サーバー（ローカル） | 開発用クラスタ | TCP 2221、2222 | Docker クラスタへの SSH | 127.0.0.1 にのみ公開 |
+
+## 4. アドレスとアクセスの設定
+
+環境ごとの値は、リポジトリ直下の `local.env` に書きます。このファイルは `.gitignore` に入っているので、コミットされることはありません。雛形から作ります。
+
+```bash
+cp local.env.example local.env
+chmod 600 local.env
+```
+
+| 変数 | 既定値 | 意味 |
+|---|---|---|
+| `SIMKIVO_ALLOW` | `127.0.0.1/32,::1/128` | Dashboard に接続できるアドレス範囲（CIDR、カンマ区切り）。LAN を加える場合は例えば `127.0.0.1/32,::1/128,192.168.1.0/24`、または個々のクライアントのアドレス。範囲外からの接続は拒否され、ログに残る |
+| `SIMKIVO_OLLAMA_URL` | `http://localhost:11434` | Ollama の URL。例：`http://192.168.1.20:11434` |
+| `SIMKIVO_LLM_MODEL` | `qwen3.5:35b-a3b-q4_K_M` | Chat の既定モデル |
+| `SIMKIVO_CLUSTERS` | `examples/clusters.yaml` | クラスタの登録ファイル。実際の設定はリポジトリの外に置く（例：`~/.config/simkivo/clusters.yaml`） |
+| `SIMKIVO_HTTPS_PORT` / `SIMKIVO_HTTP_PORT` | `8443` / `8080` | Dashboard のポート（`SIMKIVO_HTTP_PORT=` で転送を無効化） |
+
+**TLS 証明書**：初回起動時に `infra/web/gen-tls.sh` がローカル CA とサーバー証明書を `var/tls/` に作ります。証明書に入る名前は、ホスト名、`<ホスト名>.local`、`localhost`、およびその時点のマシンの IPv4 アドレスすべてです。
+
+- **アドレスが変わったとき**：`infra/web/gen-tls.sh` を再実行して再起動します。CA は変わりません。
+- **クライアント側の信頼設定**：各クライアントに `var/tls/ca.crt`（`ca.key` は**絶対に渡さない**）を、信頼するルート証明書として 1 回だけ登録します。
+  - **macOS**：`sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ca.crt`
+  - **Windows**：`ca.crt` を開く →「証明書のインストール」→「ローカル コンピューター」→「信頼されたルート証明機関」
+  - **iOS / iPadOS**：プロファイルをインストールし、「設定 → 一般 → 情報 → 証明書信頼設定」で有効にする
+- **更新**：サーバー証明書の有効期間は 397 日です。`gen-tls.sh` の再実行で更新します。
+
+**Ollama を別のマシンで動かす場合**：Ollama を LAN で待ち受けにし（`OLLAMA_HOST=0.0.0.0:11434`）、そのマシンのファイアウォールで Simkivo サーバーのアドレスだけを許可します。Mac なら、pf を使う補助コマンドが `infra/macstudio-llm-lan` にあります（`llm-lan open | close | status`）。Ollama をループバックのままにして、SSH トンネルを使う方法もあります。
+
+```bash
+ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
+# local.env: SIMKIVO_OLLAMA_URL=http://127.0.0.1:11435
+```
+
+## 5. 認証と資格情報
+
+| 対象 | 方法 | 保存場所 |
+|---|---|---|
+| Dashboard のログイン | ユーザー名とパスワード。`uv run simkivo-api user add NAME`（パスワードを 2 回入力）、`user passwd NAME`（そのユーザーの全端末のセッションも無効になる）、`user delete NAME`、`user list`。利用者が自分で登録する機能は無い | `var/simkivo.db`（パスワードは scrypt でハッシュ化） |
+| セッション | 署名付き Cookie（HttpOnly、Secure、SameSite=Strict、有効期間 7 日）。同じ接続元からログインに 5 回失敗すると 10 分間ロック | 署名鍵 `var/secret.key`（権限 600 で自動作成）。削除すると全セッションが無効になる |
+| CSRF 対策 | 状態を変えるリクエストには `X-SIMKIVO-CSRF: 1` ヘッダが必須（Dashboard は付けるが、他サイトのページからは付けられない） | – |
+| データの分離 | 各ユーザーには自分のラン・会話・イベントだけが見える | – |
+| クラスタへの接続 | SSH の鍵認証。`clusters.yaml` の `key_file`、省略時は ssh-agent。踏み台（`jump_host`）も指定可 | 鍵ファイル。`clusters.yaml` にはパスだけを書き、鍵そのものは書かない |
+| クラスタのホスト鍵 | `strict_host_key: true`（既定）で `~/.ssh/known_hosts` と照合する。事前に一度 `ssh` で接続するか、`ssh-keyscan` で登録する。`false` はローカルの Docker クラスタ専用 | `~/.ssh/known_hosts` |
+| AWS ParallelCluster | `pcluster` CLI と、AWS の通常の資格情報（`clusters.yaml` の `profile`、環境変数、SSO） | `~/.aws/` |
+| Azure CycleCloud | 状態の取得は REST の Basic 認証で、`credentials_env` で指定した環境変数から読む（既定 `CYCLECLOUD_CREDENTIALS=user:password`）。起動・停止は `cyclecloud initialize` 済みの `cyclecloud` CLI | 環境変数または `local.env`（権限 600）、CycleCloud CLI の設定 |
+| Ollama | 認証なし（4 章を参照） | – |
+
+補足：
+
+- ログインしたユーザーは、登録されたすべてのクラスタを使えます。ユーザーごとのクラスタ権限はまだありません。
+- Chat からジョブを投入・キャンセルする操作は、必ず止まってユーザーの承認を待ちます。
+- `var/`、`local.env`、鍵、実際の `clusters.yaml` はコミットしないこと。前の 3 つはリポジトリの `.gitignore` で除外済みです。
+
+## 6. ゼロからのインストール
+
+### 6.1 サーバー
+
+```bash
+git clone https://github.com/<owner>/simkivo.git
+cd simkivo
+uv sync                                    # Python 3.12 環境と全パッケージ
+uv run pytest                              # 任意：ユニットテスト
+(cd apps/dashboard && npm ci && npm run build)
+cp local.env.example local.env && chmod 600 local.env   # 編集する（4 章）
+uv run simkivo-api user add USERNAME      # 最初のログインを作成
+```
+
+### 6.2 計算に使うクラスタ
+
+**A：ローカルの Docker クラスタ（開発・お試し用）**
+
+```bash
+infra/dev-cluster/setup-keys.sh            # ~/.ssh/simkivo_dev と authorized_keys を作成
+# コンテナ用の OpenCourant のリリースを配置（solvers/README.ja.md の「取得と実行」を参照）
+docker compose -f infra/dev-cluster/compose.yaml up -d --build
+uv run simkivo --config examples/clusters.yaml check dev-slurm
+```
+
+**B：既存のクラスタ（社内、Azure CycleCloud、AWS ParallelCluster）**
+
+1. `examples/clusters.yaml` のコメント内の例を、自分の登録ファイルにコピーし、`SIMKIVO_CLUSTERS` でそのファイルを指定します。設定する項目は次のとおりです。
+   - ホスト、ユーザー、鍵
+   - `workdir_root`、`solvers_root`
+   - `modules`、`env`（`OPENFOAM_ROOT`、`SIMKIVO_MPIRUN_FLAGS: ""`）
+   - キュー、制限時間
+   - クラウドの場合は `parallelcluster:` または `cyclecloud:` の欄と、必要なら `price_per_core_hour`
+2. 一度 `ssh` で接続して、ホスト鍵を `~/.ssh/known_hosts` に登録します。
+3. ソルバーのラッパーをコピーします。クラッシュ解析を使う場合は OpenCourant も導入します。
+
+   ```bash
+   uv run simkivo deploy-solvers CLUSTER --opencourant
+   ```
+
+4. クラスタを診断します。
+
+   ```bash
+   uv run simkivo check CLUSTER
+   ```
+
+   すべての行が `[ok]` になれば準備完了です。同じ診断は Dashboard の Clusters ページからも実行できます。
+5. 長い計算の前に、Dashboard から小さなランを 1 件流します（例：既定パラメータのクラッシュボックス）。
+
+### 6.3 起動
+
+```bash
+scripts/services.sh start        # 初回は TLS 証明書を作成してから、API と Dashboard を起動
+scripts/services.sh status | stop | restart
+```
+
+CA を登録した（4 章）許可済みのクライアントから `https://<server>:8443` を開きます。
+
+ログは `var/api.log` と `var/dashboard.log` にあります。拒否した接続元も記録されます。
+
+## 7. 公開前の確認
+
+- [ ] 他のマシンから届くのは Dashboard のポート（8443、必要なら 8080）だけで、API は 127.0.0.1 のまま
+- [ ] `SIMKIVO_ALLOW` はできるだけ狭くしてある
+- [ ] Ollama にはサーバー以外から接続できない
+- [ ] ユーザーごとに個別のログインと強いパスワードがある
+- [ ] クラスタ用の鍵は Simkivo 専用で、実クラスタでは ssh-agent またはパスフレーズで保護している
+- [ ] 実クラスタはすべて `strict_host_key: true`
+- [ ] `var/`、`local.env`、実際の `clusters.yaml` はバックアップし、他人と共有しない
+
+次は [SAMPLES.ja.md](SAMPLES.ja.md) のサンプルケースを実行してみてください。
+
+Simkivo は信頼できる社内ネットワークでの利用を前提にしています。Dashboard をインターネットに直接公開せず、VPN の内側に置いてください。

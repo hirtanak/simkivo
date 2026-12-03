@@ -1,0 +1,175 @@
+"""Command execution and file transfer to a cluster login/scheduler node."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shlex
+import shutil
+import warnings
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Self
+
+# asyncssh loads DSA support at import time; the cryptography deprecation is irrelevant to us.
+warnings.filterwarnings("ignore", message="DSA is deprecated")
+import asyncssh
+
+
+class TransportError(RuntimeError):
+    pass
+
+
+@dataclass
+class CommandResult:
+    returncode: int
+    stdout: str
+    stderr: str
+
+    def check(self, cmd: str) -> CommandResult:
+        if self.returncode != 0:
+            raise TransportError(
+                f"command failed ({self.returncode}): {cmd}\n{self.stderr.strip()}"
+            )
+        return self
+
+
+class Transport(ABC):
+    @abstractmethod
+    async def run(self, cmd: str, check: bool = True) -> CommandResult: ...
+
+    @abstractmethod
+    async def write_text(self, remote_path: str, content: str, mode: int = 0o644) -> None: ...
+
+    @abstractmethod
+    async def put(self, local_path: Path, remote_path: str) -> None:
+        """Copy a local file or directory (recursively) to remote_path."""
+
+    @abstractmethod
+    async def get(self, remote_path: str, local_path: Path) -> None:
+        """Copy a remote file or directory (recursively) to local_path."""
+
+    async def close(self) -> None:
+        return None
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self.close()
+
+
+class LocalTransport(Transport):
+    """Runs on this machine; for a scheduler installed locally and for tests."""
+
+    async def run(self, cmd: str, check: bool = True) -> CommandResult:
+        proc = await asyncio.create_subprocess_exec(
+            "bash", "-lc", cmd, stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await proc.communicate()
+        result = CommandResult(proc.returncode or 0, out.decode(), err.decode())
+        return result.check(cmd) if check else result
+
+    async def write_text(self, remote_path: str, content: str, mode: int = 0o644) -> None:
+        path = Path(os.path.expanduser(remote_path))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        path.chmod(mode)
+
+    async def put(self, local_path: Path, remote_path: str) -> None:
+        dest = Path(os.path.expanduser(remote_path))
+        if local_path.is_dir():
+            shutil.copytree(local_path, dest, dirs_exist_ok=True)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(local_path, dest)
+
+    async def get(self, remote_path: str, local_path: Path) -> None:
+        await LocalTransport.put(self, Path(os.path.expanduser(remote_path)), str(local_path))
+
+
+class SSHTransport(Transport):
+    """SSH with key auth (ssh-agent or key file), optional jump host.
+
+    Secrets never live in config: `key_file` is a path, and without it the
+    ssh-agent from SSH_AUTH_SOCK is used.
+    """
+
+    def __init__(
+        self,
+        host: str,
+        user: str,
+        port: int = 22,
+        key_file: str | None = None,
+        jump_host: str | None = None,
+        known_hosts: str | None = None,
+        strict_host_key: bool = True,
+    ) -> None:
+        self.host, self.user, self.port = host, user, port
+        self.key_file = os.path.expanduser(key_file) if key_file else None
+        self.jump_host = jump_host
+        self.known_hosts = os.path.expanduser(known_hosts) if known_hosts else ()
+        self.strict_host_key = strict_host_key
+        self._conn: asyncssh.SSHClientConnection | None = None
+        self._lock = asyncio.Lock()
+
+    async def _connection(self) -> asyncssh.SSHClientConnection:
+        async with self._lock:
+            if self._conn is None:
+                opts: dict = {
+                    "username": self.user,
+                    "port": self.port,
+                    # () = use ~/.ssh/known_hosts; None = disable checking (dev only)
+                    "known_hosts": self.known_hosts if self.strict_host_key else None,
+                }
+                if self.key_file:
+                    opts["client_keys"] = [self.key_file]
+                if self.jump_host:
+                    opts["tunnel"] = self.jump_host
+                try:
+                    self._conn = await asyncssh.connect(self.host, **opts)
+                except (OSError, asyncssh.Error) as e:
+                    raise TransportError(
+                        f"ssh {self.user}@{self.host}:{self.port} failed: {e}"
+                    ) from e
+            return self._conn
+
+    async def run(self, cmd: str, check: bool = True) -> CommandResult:
+        conn = await self._connection()
+        # Login shell so that `module`, scheduler PATH and site profiles are loaded.
+        # stdin closed: a command that falls back to reading stdin (e.g. `tail` with no file)
+        # must not hang the connection
+        proc = await conn.run(f"bash -lc {shlex.quote(cmd)}", check=False, stdin=asyncssh.DEVNULL)
+        result = CommandResult(
+            proc.exit_status if proc.exit_status is not None else -1,
+            str(proc.stdout or ""),
+            str(proc.stderr or ""),
+        )
+        return result.check(cmd) if check else result
+
+    async def write_text(self, remote_path: str, content: str, mode: int = 0o644) -> None:
+        conn = await self._connection()
+        parent = remote_path.rsplit("/", 1)[0] if "/" in remote_path else "."
+        await self.run(f"mkdir -p {shlex.quote(parent)}")
+        async with conn.start_sftp_client() as sftp:
+            async with sftp.open(remote_path, "w") as f:
+                await f.write(content)
+            await sftp.chmod(remote_path, mode)
+
+    async def put(self, local_path: Path, remote_path: str) -> None:
+        conn = await self._connection()
+        await self.run(f"mkdir -p {shlex.quote(remote_path.rsplit('/', 1)[0] or '/')}")
+        await asyncssh.scp(str(local_path), (conn, remote_path), recurse=local_path.is_dir())
+
+    async def get(self, remote_path: str, local_path: Path) -> None:
+        conn = await self._connection()
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        await asyncssh.scp((conn, remote_path), str(local_path), recurse=True)
+
+    async def close(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+            await self._conn.wait_closed()
+            self._conn = None

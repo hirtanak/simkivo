@@ -1,0 +1,322 @@
+"""FastAPI app: runs, products, clusters, results, SSE events, chat, login.
+
+    uv run simkivo-api                      # serve on http://127.0.0.1:8000
+    uv run simkivo-api user add NAME        # create a login (prompts for the password)
+
+Bind to localhost only: browsers reach it through the dashboard's HTTPS server.
+"""
+
+
+import json
+import logging
+import os
+import shutil
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from simkivo_scheduler import load_config
+from simkivo_scheduler.check import diagnose
+from simkivo_scheduler.providers import ProviderError
+from pydantic import BaseModel, Field, ValidationError
+
+from .auth import COOKIE, CSRF_HEADER, SESSION_TTL_S, Auth, load_secret
+from .chat import ChatService
+from .db import ChatSession, ChatStore, Database, Run
+from .events import Broker
+from .products import PRODUCTS
+from .runner import Runner, _public
+
+
+class ChatMessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=8000)
+
+
+class ChatCreate(BaseModel):
+    model: str | None = None
+
+
+class ChatDecision(BaseModel):
+    approved: bool
+    note: str = ""
+
+
+class RunCreate(BaseModel):
+    product: str
+    cluster: str
+    params: dict = Field(default_factory=dict)
+    options: dict = Field(default_factory=dict)
+    ntasks: int = Field(4, ge=1, le=4096)
+    label: str = ""
+
+
+class LoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=512)
+
+
+PUBLIC_PATHS = {"/api/health", "/api/auth/login"}
+
+
+def current_user(request: Request) -> str:
+    """Set by the auth middleware for every non-public request."""
+    return request.state.user
+
+
+UserDep = Annotated[str, Depends(current_user)]
+
+
+def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
+               runner_factory=None, llm_factory=None) -> FastAPI:
+    data_dir = Path(data_dir or os.environ.get("SIMKIVO_DATA", "var"))
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        config = load_config(clusters_path or os.environ.get("SIMKIVO_CLUSTERS"))
+        db = Database(f"sqlite:///{data_dir / 'simkivo.db'}")
+        broker = Broker()
+        runner = (runner_factory or Runner)(db, config, data_dir, broker)
+        app.state.db, app.state.config, app.state.runner, app.state.broker = (
+            db, config, runner, broker)
+        chats = ChatService(ChatStore(db), runner, broker,
+                            **({"provider_factory": llm_factory} if llm_factory else {}))
+        app.state.chats = chats
+        app.state.auth = Auth(db, load_secret(data_dir))
+        runner.resume_all()
+        # chats interrupted by a restart are not resumable mid-turn
+        for c in chats.store.all_with_status("thinking"):
+            chats.store.update(c.id, status="error")
+        yield
+        await chats.close()
+        await runner.close()
+
+    app = FastAPI(title="simkivo", lifespan=lifespan, docs_url=None, redoc_url=None,
+                  openapi_url=None)
+
+    @app.middleware("http")
+    async def authenticate(request: Request, call_next):
+        path = request.url.path
+        if path.startswith("/api/") and path not in PUBLIC_PATHS:
+            user = request.app.state.auth.verify(request.cookies.get(COOKIE))
+            if user is None:
+                return JSONResponse({"detail": "login required"}, status_code=401)
+            request.state.user = user
+        if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get(CSRF_HEADER) != "1":
+            return JSONResponse({"detail": f"missing {CSRF_HEADER} header"}, status_code=403)
+        return await call_next(request)
+
+    def _client(request: Request) -> str:
+        # the dashboard proxy forwards the browser address
+        fwd = request.headers.get("x-forwarded-for", "")
+        return fwd.split(",")[0].strip() or (request.client.host if request.client else "?")
+
+    @app.post("/api/auth/login")
+    def login(body: LoginIn, request: Request, response: Response) -> dict:
+        auth: Auth = request.app.state.auth
+        client = _client(request)
+        if auth.throttled(client):
+            raise HTTPException(429, "too many failed attempts; wait 10 minutes")
+        token = auth.login(client, body.username, body.password)
+        if token is None:
+            raise HTTPException(401, "wrong username or password")
+        secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+        response.set_cookie(COOKIE, token, max_age=SESSION_TTL_S, httponly=True, secure=secure,
+                            samesite="strict", path="/")
+        return {"user": body.username}
+
+    @app.post("/api/auth/logout")
+    def logout(response: Response) -> dict:
+        response.delete_cookie(COOKIE, path="/")
+        return {"ok": True}
+
+    @app.get("/api/auth/me")
+    def me(request: Request) -> dict:
+        return {"user": request.state.user}
+
+    def get_run(run_id: str, request: Request, user: UserDep) -> Run:
+        run = request.app.state.db.get(run_id)
+        if run is None or run.owner_id != user:
+            raise HTTPException(404, "run not found")
+        return run
+
+    RunDep = Annotated[Run, Depends(get_run)]
+
+    @app.get("/api/health")
+    def health() -> dict:
+        return {"ok": True}
+
+    @app.get("/api/clusters")
+    def clusters(request: Request) -> list[dict]:
+        return [{"name": n, "scheduler": c.scheduler, "provider": c.provider,
+                 "description": c.description, "defaults": c.defaults.model_dump(),
+                 "host": getattr(c.transport, "host", "local"),
+                 "price_per_core_hour": c.price_per_core_hour,
+                 "max_tasks_per_node": c.max_tasks_per_node}
+                for n, c in request.app.state.config.clusters.items()]
+
+    def _cluster(request: Request, name: str):
+        if name not in request.app.state.config.clusters:
+            raise HTTPException(404, "cluster not found")
+        return request.app.state.runner.cluster(name)
+
+    @app.get("/api/clusters/{name}/check")
+    async def cluster_check(name: str, request: Request) -> list[dict]:
+        """Readiness diagnosis (connection, scheduler, queue, workdir, solvers, MPI)."""
+        return [i.to_dict() for i in await diagnose(_cluster(request, name))]
+
+    @app.get("/api/clusters/{name}/state")
+    async def cluster_state(name: str, request: Request) -> dict:
+        """Provider state: always READY on-prem; head node / fleet for cloud clusters."""
+        try:
+            return await _cluster(request, name).provider.detail()
+        except (ProviderError, ValueError) as e:
+            return {"state": "UNKNOWN", "error": str(e)}
+
+    @app.get("/api/products")
+    def products() -> list[dict]:
+        return [p.describe() for p in PRODUCTS.values()]
+
+    @app.post("/api/runs", status_code=201)
+    async def create_run(body: RunCreate, request: Request,
+                         user: UserDep) -> dict:
+        try:  # validated before queueing so the user gets the error right away
+            run = request.app.state.runner.create(
+                user, body.product, body.cluster, body.params, body.options, body.ntasks, body.label)
+        except ValidationError as e:
+            raise HTTPException(422, e.errors(include_url=False)) from e
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+        return _public(run)
+
+    @app.get("/api/runs")
+    def list_runs(request: Request, user: UserDep, product: str | None = None) -> list[dict]:
+        return [_public(r) for r in request.app.state.db.list(user, product)]
+
+    @app.get("/api/runs/{run_id}")
+    def read_run(run: RunDep) -> dict:
+        return _public(run)
+
+    @app.post("/api/runs/{run_id}/cancel")
+    async def cancel_run(request: Request, run: RunDep) -> dict:
+        return _public(await request.app.state.runner.cancel(run.id))
+
+    @app.delete("/api/runs/{run_id}", status_code=204)
+    def delete_run(request: Request, run: RunDep) -> None:
+        if not run.is_terminal:
+            raise HTTPException(409, "cancel the run first")
+        shutil.rmtree(request.app.state.runner.run_dir(run.id), ignore_errors=True)
+        request.app.state.db.delete(run.id)
+        request.app.state.broker.publish({"type": "deleted", "id": run.id, "owner": run.owner_id})
+
+    def result_file(request: Request, run: Run, name: str) -> Path:
+        path = request.app.state.runner.run_dir(run.id) / "results" / name
+        if not path.exists():
+            raise HTTPException(404, f"{name} not available (state {run.state})")
+        return path
+
+    @app.get("/api/runs/{run_id}/series")
+    def series(request: Request, run: RunDep) -> FileResponse:
+        return FileResponse(result_file(request, run, "series.json"), media_type="application/json")
+
+    @app.get("/api/runs/{run_id}/mesh")
+    def mesh(request: Request, run: RunDep, view: int | None = None) -> FileResponse:
+        name = "mesh.json" if view is None else f"mesh_{int(view)}.json"
+        return FileResponse(result_file(request, run, name), media_type="application/json")
+
+    @app.get("/api/runs/{run_id}/views")
+    def views(request: Request, run: RunDep) -> list[dict]:
+        path = request.app.state.runner.run_dir(run.id) / "results" / "views.json"
+        if path.exists():
+            return [{"index": i, "name": v["name"]} for i, v in enumerate(json.loads(path.read_text()))]
+        return [{"index": None, "name": "3D result"}] if (path.parent / "mesh.json").exists() else []
+
+    @app.get("/api/runs/{run_id}/log")
+    async def run_log(request: Request, run: RunDep, lines: int = 80) -> dict:
+        return {"text": await request.app.state.runner.tail(run.id, max(1, min(lines, 2000)))}
+
+    # --- chat ---------------------------------------------------------------------------
+
+    def get_chat(chat_id: str, request: Request, user: UserDep):
+        chat = request.app.state.chats.store.get(chat_id)
+        if chat is None or chat.owner_id != user:
+            raise HTTPException(404, "chat not found")
+        return chat
+
+    ChatDep = Annotated[ChatSession, Depends(get_chat)]
+
+    @app.get("/api/chat/config")
+    async def chat_config(request: Request) -> dict:
+        p = request.app.state.chats.provider
+        models = [p.model]
+        if hasattr(p, "list_models"):
+            try:
+                models = await p.list_models()
+            except Exception as e:  # noqa: BLE001 - LLM server down: still report the default
+                logging.getLogger(__name__).warning("listing models failed: %s", e)
+        return {"provider": p.name, "default_model": p.model, "models": models,
+                "pricing_usd_per_mtok": {"input": p.pricing.input, "output": p.pricing.output}}
+
+    @app.post("/api/chats", status_code=201)
+    def create_chat(request: Request, user: UserDep, body: ChatCreate | None = None) -> dict:
+        svc = request.app.state.chats
+        model = (body.model if body else None) or svc.provider.model
+        return svc.store.create(user, model).to_dict()
+
+    @app.get("/api/chats")
+    def list_chats(request: Request, user: UserDep) -> list[dict]:
+        return [{k: v for k, v in c.to_dict().items() if k != "messages"}
+                for c in request.app.state.chats.store.list(user)]
+
+    @app.get("/api/chats/{chat_id}")
+    def read_chat(chat: ChatDep) -> dict:
+        return chat.to_dict()
+
+    @app.delete("/api/chats/{chat_id}", status_code=204)
+    def delete_chat(request: Request, chat: ChatDep) -> None:
+        if request.app.state.chats.busy(chat.id):
+            raise HTTPException(409, "the assistant is still working")
+        request.app.state.chats.store.delete(chat.id)
+
+    @app.post("/api/chats/{chat_id}/messages", status_code=202)
+    async def post_message(body: ChatMessageIn, request: Request, chat: ChatDep) -> dict:
+        try:
+            request.app.state.chats.send(chat, body.text)
+        except RuntimeError as e:
+            raise HTTPException(409, str(e)) from e
+        return {"accepted": True}
+
+    @app.post("/api/chats/{chat_id}/decision", status_code=202)
+    async def decide(body: ChatDecision, request: Request, chat: ChatDep) -> dict:
+        try:
+            request.app.state.chats.decide(chat, body.approved, body.note)
+        except RuntimeError as e:
+            raise HTTPException(409, str(e)) from e
+        return {"accepted": True}
+
+    @app.get("/api/events")
+    async def events(request: Request, user: UserDep) -> StreamingResponse:
+        return StreamingResponse(request.app.state.broker.stream(owner=user),
+                                 media_type="text/event-stream",
+                                 # no-transform: proxies (Next.js rewrites) must not gzip-buffer the stream
+                                 headers={"Cache-Control": "no-cache, no-transform",
+                                          "X-Accel-Buffering": "no"})
+
+    return app
+
+
+def run() -> None:
+    import sys
+
+    if len(sys.argv) > 1 and sys.argv[1] == "user":
+        from .cli import user_command
+
+        sys.exit(user_command(sys.argv[2:]))
+    import uvicorn
+
+    # proxy_headers: trust X-Forwarded-* from the local dashboard proxy only
+    uvicorn.run(create_app(), host=os.environ.get("SIMKIVO_HOST", "127.0.0.1"),
+                port=int(os.environ.get("SIMKIVO_PORT", "8000")),
+                proxy_headers=True, forwarded_allow_ips="127.0.0.1")

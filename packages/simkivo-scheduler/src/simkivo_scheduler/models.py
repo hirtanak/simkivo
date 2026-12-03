@@ -1,0 +1,71 @@
+"""Scheduler-independent job model."""
+
+from __future__ import annotations
+
+import re
+from enum import StrEnum
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class JobState(StrEnum):
+    PENDING = "PENDING"
+    # Cloud clusters (CycleCloud / ParallelCluster) spend minutes booting nodes.
+    CONFIGURING = "CONFIGURING"
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+    UNKNOWN = "UNKNOWN"
+
+    @property
+    def is_terminal(self) -> bool:
+        return self in (JobState.COMPLETED, JobState.FAILED, JobState.CANCELLED)
+
+
+class Resources(BaseModel):
+    nodes: int = Field(1, ge=1)
+    ntasks_per_node: int = Field(1, ge=1)
+    cpus_per_task: int = Field(1, ge=1)
+    walltime: str = "01:00:00"
+    queue: str | None = None
+    memory: str | None = None
+
+    @property
+    def total_tasks(self) -> int:
+        return self.nodes * self.ntasks_per_node
+
+
+class JobSpec(BaseModel):
+    """What to run. `workdir` is relative to the cluster's workdir_root unless absolute."""
+
+    name: str
+    commands: list[str]
+    workdir: str | None = None
+    resources: Resources = Field(default_factory=Resources)
+    env: dict[str, str] = Field(default_factory=dict)
+    modules: list[str] = Field(default_factory=list)
+    setup: list[str] = Field(default_factory=list)
+
+    @field_validator("env")
+    @classmethod
+    def _env_names(cls, v: dict[str, str]) -> dict[str, str]:
+        bad = [k for k in v if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)]
+        if bad:
+            raise ValueError(f"invalid environment variable names: {bad}")
+        return v
+
+
+class JobStatus(BaseModel):
+    job_id: str
+    state: JobState
+    raw_state: str | None = None
+    exit_code: int | None = None
+    nodes: str | None = None
+
+
+class SubmittedJob(BaseModel):
+    job_id: str
+    cluster: str
+    workdir: str
+    script_path: str

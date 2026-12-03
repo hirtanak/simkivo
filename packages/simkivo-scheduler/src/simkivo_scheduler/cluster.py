@@ -1,0 +1,100 @@
+"""Facade: one object per configured cluster = transport + scheduler adapter + provider."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from .adapters import ADAPTERS, SchedulerAdapter
+from .adapters.base import shell_path
+from .config import ClusterConfig, Config, SSHTransportConfig
+from .models import JobSpec, JobStatus, SubmittedJob
+from .providers import PROVIDERS, ClusterProvider
+from .transport import LocalTransport, SSHTransport, Transport
+
+
+def make_transport(cfg: ClusterConfig) -> Transport:
+    t = cfg.transport
+    if isinstance(t, SSHTransportConfig):
+        return SSHTransport(
+            host=t.host, user=t.user, port=t.port, key_file=t.key_file,
+            jump_host=t.jump_host, known_hosts=t.known_hosts,
+            strict_host_key=t.strict_host_key,
+        )
+    return LocalTransport()
+
+
+class Cluster:
+    def __init__(self, name: str, cfg: ClusterConfig, transport: Transport | None = None) -> None:
+        self.name, self.cfg = name, cfg
+        self.transport = transport or make_transport(cfg)
+        self.adapter: SchedulerAdapter = ADAPTERS[cfg.scheduler](
+            self.transport, name, cfg.workdir_root
+        )
+        self.provider: ClusterProvider = PROVIDERS[cfg.provider](name, cfg)
+
+    @classmethod
+    def from_config(cls, config: Config, name: str) -> Cluster:
+        if name not in config.clusters:
+            raise KeyError(f"unknown cluster '{name}' (known: {', '.join(config.clusters)})")
+        return cls(name, config.clusters[name])
+
+    def with_defaults(self, spec: JobSpec) -> JobSpec:
+        """Fill unset resource fields (queue etc.) from the cluster defaults and put the cluster's
+        job environment (solver root, modules, setup lines, env) in front of the spec's own."""
+        merged = self.cfg.defaults.model_dump() | spec.resources.model_dump(exclude_unset=True)
+        return spec.model_copy(update={
+            "resources": type(spec.resources)(**merged),
+            "env": self.cfg.env | spec.env,
+            "modules": self.cfg.modules + [m for m in spec.modules if m not in self.cfg.modules],
+            "setup": [f"export SIMKIVO_SOLVERS={shell_path(self.cfg.solvers_root)}",
+                      *self.cfg.setup, *spec.setup],
+        })
+
+    async def submit(self, spec: JobSpec, inputs: Path | None = None) -> SubmittedJob:
+        await self.provider.ensure_ready()
+        spec = self.with_defaults(spec)
+        workdir = await self.adapter.prepare_workdir(spec)
+        if inputs is not None:
+            await self.upload(inputs, workdir)
+        return await self.adapter.submit(spec, workdir)
+
+    async def upload(self, local: Path, remote_dir: str) -> None:
+        """Copy a local case directory's *contents* into remote_dir."""
+        if local.is_dir():
+            for child in sorted(local.iterdir()):
+                await self.transport.put(child, f"{remote_dir}/{child.name}")
+        else:
+            await self.transport.put(local, f"{remote_dir}/{local.name}")
+
+    async def download(self, remote_dir: str, local: Path) -> None:
+        await self.transport.get(remote_dir, local)
+
+    async def status(self, job_id: str) -> JobStatus:
+        return await self.adapter.status(job_id)
+
+    async def cancel(self, job_id: str) -> None:
+        await self.adapter.cancel(job_id)
+
+    async def wait(self, job_id: str, poll: float = 5.0, timeout: float | None = None,
+                   on_change=None) -> JobStatus:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout if timeout else None
+        last = None
+        while True:
+            st = await self.status(job_id)
+            if on_change and st.state != last:
+                on_change(st)
+                last = st.state
+            if st.state.is_terminal:
+                return st
+            if deadline and loop.time() > deadline:
+                raise TimeoutError(f"job {job_id} still {st.state} after {timeout}s")
+            await asyncio.sleep(poll)
+
+    async def tail(self, path: str, lines: int = 50) -> str:
+        out = await self.transport.run(f"tail -n {int(lines)} {shell_path(path)}", check=False)
+        return out.stdout
+
+    async def close(self) -> None:
+        await self.transport.close()

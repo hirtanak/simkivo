@@ -1,0 +1,91 @@
+<p align="center"><img src="docs/assets/simkivo-icon.png" width="96" height="96" alt="Simkivo"></p>
+
+# Simkivo（シムキボ）
+
+[English](README.md)
+
+[![Simkivo の紹介動画（60 秒）— クリックで再生](docs/assets/simkivo-overview-poster.jpg)](docs/assets/simkivo-overview.mp4?raw=true)
+
+▶ **[紹介動画（60 秒、MP4）](docs/assets/simkivo-overview.mp4?raw=true)**：Dashboard の各ページ、統合しているソルバー、ログインから結果確認までの流れ。
+
+**Simkivo** は HPC シミュレーションの統合プラットフォームです。バージョンは **0.1.0** です。次のことができます。
+
+- 製品のパラメータから、CAD・メッシュ・ソルバーのケースを作る（クラッシュは OpenCourant、CFD は OpenFOAM）
+- SSH 経由で Slurm / PBS クラスタに投入して計算する（社内、Azure CycleCloud、AWS ParallelCluster）
+- KPI・グラフ・3D 結果を Web の Dashboard で見る
+
+Dashboard の Chat では、LLM のアシスタントが設計変更を提案し、ランやスタディを投入し（実行前にユーザーの承認を得ます）、結果を比較します。
+
+| 分野 | 内容 |
+|---|---|
+| 製品 | JSON Schema のフォームで扱うパラメトリックモデル：クラッシュボックス、Ahmed body、motorBike のウインドスクリーン、motorBike の非定常計算、水かけ |
+| CAD・メッシュ | CadQuery、Gmsh、snappyHexMesh |
+| ソルバー | OpenCourant（OpenRadioss のコミュニティ継続版）、OpenFOAM v2606 |
+| クラスタ | SSH 経由の Slurm / PBS、接続診断、ソルバーの配置、クラウドの起動・停止、コア時間と費用の表示 |
+| Dashboard | 状態が即時に反映されるラン一覧、進捗のライブ表示・グラフ・3D アニメーション付きの詳細、比較、パレート図付きの設計スタディ、Chat |
+| LLM | Ollama（ローカルモデル）。スキーマ検証と承認ゲート付きのツール呼び出し |
+
+## 文書
+
+| 文書 | 内容 |
+|---|---|
+| [docs/SETUP.ja.md](docs/SETUP.ja.md) | 構成図、必要なリソース、ポート、アドレスとアクセスの設定、認証、ゼロからのインストール |
+| [docs/SAMPLES.ja.md](docs/SAMPLES.ja.md) | サンプルケース、参考結果、再現手順 |
+| [SECURITY.md](SECURITY.md) | セキュリティの考え方と脆弱性の報告方法 |
+| [CHANGELOG.md](CHANGELOG.md) | リリースノート |
+
+## ディレクトリ構成
+
+| ディレクトリ | 内容 |
+|---|---|
+| [`packages/simkivo-scheduler`](packages/simkivo-scheduler) | Slurm / PBS アダプタ、SSH 接続、クラウドプロバイダ、クラスタ診断、CLI `simkivo` |
+| [`packages/simkivo-llm`](packages/simkivo-llm) | LLM プロバイダの抽象化（Ollama）、ツール呼び出しのループ |
+| [`packages/simkivo-model`](packages/simkivo-model) | 製品パラメータ → CadQuery → Gmsh / snappyHexMesh → ソルバーのケース、KPI |
+| [`services/api`](services/api) | FastAPI のバックエンド：ランのライフサイクル、KPI、3D メッシュ、イベント配信、Chat エージェント |
+| [`apps/dashboard`](apps/dashboard) | Next.js の Dashboard |
+| [`solvers`](solvers) | クラスタで動かすソルバーのラッパー、OpenCourant のインストーラ、サンプルの取得スクリプト |
+| [`infra/dev-cluster`](infra/dev-cluster) | 開発用の Slurm / PBS クラスタ（Docker） |
+| [`infra/web`](infra/web) | LAN 向けの HTTPS とログイン |
+| [`infra/macstudio-llm-lan`](infra/macstudio-llm-lan) | Mac で動く Ollama を、許可した LAN のクライアントにだけ公開する補助コマンド |
+| [`examples`](examples) | クラスタ設定の例とサンプルのスクリプト |
+
+## クイックスタート（開発用）
+
+```bash
+uv sync && uv run pytest
+infra/dev-cluster/setup-keys.sh && docker compose -f infra/dev-cluster/compose.yaml up -d --build
+(cd apps/dashboard && npm ci && npm run build)
+uv run simkivo-api user add USERNAME
+scripts/services.sh start                      # https://localhost:8443
+```
+
+OpenCourant、TLS、実クラスタを含む完全な手順は [docs/SETUP.ja.md](docs/SETUP.ja.md) を参照してください。
+
+## 現状と既知の制限（v0.1.0）
+
+- **クラウドプロバイダは実験的な機能です。** Azure CycleCloud と AWS ParallelCluster のプロバイダ（クラウドクラスタの起動・停止・状態の取得）は、公開されている CLI と REST の仕様に沿って作りましたが、テストは模擬応答に対してだけで、実際のクラウドクラスタでは確認していません。状態名や動作に調整が必要になる可能性があります。SSH での通常の接続は、他のクラスタと同じように使えます。
+- **動作を確認した環境。** 同梱の Docker 開発用クラスタ（Slurm 21.08、OpenPBS 23.06、Ubuntu 22.04、OpenFOAM v2606、Open MPI 4.1.2）と、macOS（Apple シリコン）上のサーバーで、投入から結果表示まで確認しました。実際の社内クラスタではまだ試していません。
+- **信頼できるネットワーク専用。** 社内ネットワークでの利用を前提にしています。インターネットへの直接公開に耐える作りではありません（[SECURITY.md](SECURITY.md) を参照）。
+- **ユーザーごとのクラスタ権限はありません。** ログインしたユーザーは、登録されたすべてのクラスタを使えます。ランと会話はユーザーごとに分かれています。
+- **LLM への誘導攻撃（プロンプトインジェクション）。** Chat のアシスタントが読むテキスト（ランのラベルなど）に、アシスタントを操ろうとする指示が仕込まれる可能性があります。ジョブの投入とキャンセルは必ずユーザーの承認で止まるため影響は限られますが、LLM エージェントに固有のリスクとして残ります。
+- **OpenCourant と Open MPI。** OpenCourant の MPI 版は Open MPI 4.1.2 で確認済みで、4.1.6 では異常終了します。
+- **文書の言語。** 各コンポーネントに英語の README と日本語の README（`README.ja.md`）があります。コードのコメントやテストデータの一部は日本語です。
+
+## ライセンス
+
+Copyright (C) 2026 Hiroshi Tanaka
+
+このプログラムはフリーソフトウェアです。Free Software Foundation が公表した GNU 一般公衆利用許諾書（GPL）バージョン 3 の条件の下で、再配布や改変ができます。有用であることを願って配布しますが、商品性や特定目的への適合性の黙示的な保証も含めて、一切の保証はありません。詳しくは [LICENSE](LICENSE)（英語の原文）を参照してください。
+
+## 商標とサードパーティのソフトウェア
+
+- This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.（本ソフトウェアは OpenCFD Limited の承認・推奨を受けたものではありません。OpenCFD Limited は www.openfoam.com で OpenFOAM を開発・配布し、OPENFOAM® と OpenCFD® の商標を所有しています。）
+- OpenFOAM（GPL-3.0）と OpenCourant（AGPL-3.0）は、クラスタ上で別のプログラムとして実行します。このリポジトリには含めていません。`solvers/opencourant/install.sh` は、OpenCourant の公式リリースをダウンロードし、SHA-256 を検証します。
+- `solvers/openfoam/les/` の OpenFOAM の設定は、OpenFOAM のチュートリアル `incompressible/pisoFoam/LES/motorBike` を元にしています。motorBike の形状と、`incompressible/simpleFoam/motorBike` および `multiphase/interFoam/RAS/motorBike` のケース（定常空力と水かけの製品のひな形）は、実行時に利用者の OpenFOAM のインストールからコピーします。このリポジトリでは再配布していません。
+- ソルバーのサンプルに使う OpenCourant の QA モデルは © Siemens Industry Software Inc. で、ライセンスは CC BY-NC 4.0（非商用のみ）です。このリポジトリには含めていません。`solvers/opencourant/fetch_samples.sh` でダウンロードします。
+- OpenRadioss は各権利者の商標です。OpenCourant は OpenRadioss の独立したコミュニティ継続版です。
+- Python と JavaScript の依存パッケージには、それぞれのライセンスが適用されます（`uv.lock` と `apps/dashboard/package-lock.json` を参照）。Gmsh は GPL-2.0-or-later で、このプロジェクトのライセンスと両立します。
+
+## 作者
+
+Hiroshi Tanaka（[@hirtanak](https://github.com/hirtanak)）

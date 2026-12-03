@@ -1,0 +1,22 @@
+# simkivo-llm
+
+[English](README.md)
+
+ツール呼び出しに対応したチャット LLM を扱う、小さなプロバイダの抽象化です。Simkivo の Chat アシスタントが使います。
+
+- `LLMProvider`：プロバイダに依存しない形式のメッセージ、ツール呼び出し、ストリーミング、トークン数と費用（`Pricing`、`Usage`）。
+- `create_provider({"type": "ollama", "model": ..., "base_url": ...})`：Ollama は実装済みです。他のバックエンド（Claude API、vLLM など）は、`registry.py` に `@register("名前")` で追加します。0.1.0 の `anthropic` は予約だけです。
+- `run_tools(provider, messages, tools, approve=...)`：ツール呼び出しのループです。
+  - ローカルモデルはスキーマを守らないことがあるため、引数を各ツールの JSON Schema で検証し、違反があればエラーとしてモデルに返します。
+  - 承認が必要なツールでは、`approve` が許可するまでループを止めます。
+
+```bash
+source examples/llm.env                      # または SIMKIVO_OLLAMA_URL / SIMKIVO_LLM_MODEL を設定
+simkivo-llm models                           # サーバーにあるモデルの一覧
+simkivo-llm chat "Slurm と PBS の違いを一言で"
+simkivo-llm --model qwen3-coder-next:latest tool-demo   # モデルが 2 つの模擬ツールを呼べるか確認
+```
+
+既定値：`SIMKIVO_LLM_TYPE=ollama`、`SIMKIVO_OLLAMA_URL=http://localhost:11434`、`SIMKIVO_LLM_MODEL=qwen3.5:35b-a3b-q4_K_M`。
+
+`tool-demo` の実測（Apple M5 Max）：qwen3.5:35b-a3b 4.8 秒、qwen3-coder-next 11.3 秒、gpt-oss:120b 3.9 秒。gpt-oss は最初に列挙値の制約を破ったが、スキーマのエラーを受けて自分で修正した。

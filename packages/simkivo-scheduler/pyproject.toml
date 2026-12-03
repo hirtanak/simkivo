@@ -1,0 +1,30 @@
+[project]
+name = "simkivo-scheduler"
+version = "0.1.0"
+description = "Slurm / PBS job adapters over SSH for on-prem HPC, Azure CycleCloud and AWS ParallelCluster"
+requires-python = ">=3.12"
+license = "GPL-3.0-only"
+authors = [{ name = "Hiroshi Tanaka" }]
+readme = "README.md"
+license-files = ["LICENSE"]
+dependencies = [
+    "asyncssh>=2.17",
+    "httpx>=0.27",
+    "jinja2>=3.1",
+    "pydantic>=2.8",
+    "pyyaml>=6.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/hirtanak/simkivo"
+Issues = "https://github.com/hirtanak/simkivo/issues"
+
+[project.scripts]
+simkivo = "simkivo_scheduler.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/simkivo_scheduler"]

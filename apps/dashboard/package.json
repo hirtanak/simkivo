@@ -1,0 +1,31 @@
+{
+  "name": "dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "author": "Hiroshi Tanaka",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hirtanak/simkivo.git",
+    "directory": "apps/dashboard"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "NODE_ENV=production node server.mjs",
+    "start:http": "next start -H 127.0.0.1 -p 3000"
+  },
+  "dependencies": {
+    "next": "16.4.6",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/three": "^0.180.0",
+    "typescript": "^5"
+  }
+}

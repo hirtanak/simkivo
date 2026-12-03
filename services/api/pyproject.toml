@@ -1,0 +1,33 @@
+[project]
+name = "simkivo-api"
+version = "0.1.0"
+description = "Dashboard backend: runs (build -> submit -> monitor -> results), KPIs, 3D result meshes, SSE events"
+requires-python = ">=3.12"
+license = "GPL-3.0-only"
+authors = [{ name = "Hiroshi Tanaka" }]
+readme = "README.md"
+license-files = ["LICENSE"]
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy>=2.0",
+    "simkivo-scheduler",
+    "simkivo-model",
+    "simkivo-llm",
+    "vtk>=9.3",
+    "numpy>=1.26",
+]
+
+[project.urls]
+Homepage = "https://github.com/hirtanak/simkivo"
+Issues = "https://github.com/hirtanak/simkivo/issues"
+
+[project.scripts]
+simkivo-api = "simkivo_api.main:run"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/simkivo_api"]

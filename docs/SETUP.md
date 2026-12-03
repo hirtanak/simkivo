@@ -1,0 +1,229 @@
+# Simkivo setup guide
+
+[日本語版はこちら / Japanese](SETUP.ja.md)
+
+This guide sets up Simkivo from scratch: one server that runs the dashboard and the API, one or more HPC clusters reached over SSH, and optionally a local LLM (Ollama) for the chat assistant. All addresses, user names and host names below are placeholders; replace them with your own.
+
+## 1. Architecture
+
+```mermaid
+flowchart LR
+  subgraph clients["Client PCs (browser)"]
+    B["Browser"]
+  end
+  subgraph server["Simkivo server"]
+    W["Dashboard<br/>server.mjs (Next.js)<br/>HTTPS :8443, HTTP :8080 → HTTPS<br/>IP allowlist"]
+    A["API (FastAPI)<br/>127.0.0.1:8000<br/>SQLite, results, case builder<br/>(CadQuery, Gmsh, VTK)"]
+    W -- "/api/* (loopback)" --> A
+  end
+  subgraph llm["LLM host (optional)"]
+    O["Ollama :11434"]
+  end
+  subgraph hpc["HPC clusters"]
+    L["Login node<br/>Slurm or PBS<br/>OpenFOAM, Open MPI, OpenCourant"]
+    C["Compute nodes"]
+    L --> C
+  end
+  subgraph cloud["Cloud control planes (optional)"]
+    P["AWS ParallelCluster API"]
+    Q["Azure CycleCloud REST"]
+  end
+  B -- "HTTPS :8443" --> W
+  A -- "HTTP :11434" --> O
+  A -- "SSH :22 (key auth)<br/>submit / poll / copy" --> L
+  A -- "HTTPS" --> P
+  A -- "HTTPS" --> Q
+```
+
+Plain-text version:
+
+```
+Browser ──HTTPS :8443──▶ Dashboard (server.mjs) ──loopback──▶ API 127.0.0.1:8000 ──SSH :22──▶ cluster login node ──▶ compute nodes
+                         TLS, IP allowlist, login             SQLite, results,      ──HTTP :11434──▶ Ollama (optional)
+                                                               case builder          ──HTTPS──▶ ParallelCluster / CycleCloud (optional)
+```
+
+What happens in a run:
+
+1. The API builds the case on the server: parametric CAD (CadQuery), meshing (Gmsh), solver input decks.
+2. It copies the case to the cluster over SSH, writes a Slurm or PBS job script and submits it.
+3. It polls the scheduler and the solver logs (live progress), then fetches the results as one archive.
+4. It computes KPIs and 3D views, and the dashboard shows them.
+
+The cluster only needs SSH access. Nothing on the cluster connects back to the server.
+
+## 2. Required resources
+
+### Simkivo server
+
+| Item | Requirement |
+|---|---|
+| OS | macOS (Apple silicon, tested) or Linux (x86_64 / arm64) |
+| CPU / memory | 4 cores, 8 GB minimum. 16 GB is recommended if you open large 3D results (transient CFD) |
+| Disk | About 5 GB for the Python and Node environments, plus results: about 1 GB for a 10-second LES run, a few MB for a steady case |
+| Software | [uv](https://docs.astral.sh/uv/) (installs Python 3.12), Node.js 20.9 or later, OpenSSL, Git, OpenSSH client |
+| Docker | Only for the local development clusters (section 6) |
+
+### Local development clusters (optional, Docker)
+
+| Item | Requirement |
+|---|---|
+| Docker | Docker Desktop or Docker Engine with Compose |
+| CPU / memory given to Docker | 12 CPUs / 8 GB to match `infra/dev-cluster/compose.yaml` (Slurm 8 CPUs / 5 GB, PBS 4 CPUs / 2.5 GB). Lower `cpus` and `mem_limit` there on smaller machines |
+| Disk | About 4.5 GB of images, plus job directories |
+
+### HPC cluster (each)
+
+| Item | Requirement |
+|---|---|
+| Scheduler | Slurm or OpenPBS / PBS Pro on the login node (`sbatch`/`squeue`/`sacct` or `qsub`/`qstat`/`qdel`) |
+| Shared file system | The job directory (`workdir_root`) and the solver wrappers (`solvers_root`) must be visible on the login and compute nodes |
+| OpenFOAM | v2606 (openfoam.com). Set `OPENFOAM_ROOT` if it is not in `/usr/lib/openfoam/openfoam2606` |
+| MPI | Open MPI 4.1.x. The OpenCourant MPI build is verified with 4.1.2; it crashes with 4.1.6 |
+| OpenCourant | Installed by `simkivo deploy-solvers --opencourant`. The login node then needs outbound HTTPS to github.com, or copy the release in yourself |
+| Access | An SSH account with key authentication |
+
+### LLM host (optional)
+
+| Item | Requirement |
+|---|---|
+| Software | [Ollama](https://ollama.com) |
+| Model | The default `qwen3.5:35b-a3b-q4_K_M` is a 22 GB download and needs about 24 GB of free GPU or unified memory. Any Ollama model with tool calling can be chosen per chat |
+| Placement | The same machine as the server (simplest), or another machine on the LAN |
+
+Without an LLM, everything except the Chat page works.
+
+## 3. Network and ports
+
+| From | To | Port | Purpose | Exposure |
+|---|---|---|---|---|
+| Client PCs | Server | TCP 8443 (HTTPS) | Dashboard | Allowed sources only (`SIMKIVO_ALLOW`) |
+| Client PCs | Server | TCP 8080 (HTTP) | Redirect to HTTPS only | Same as above. Set `SIMKIVO_HTTP_PORT=` to disable |
+| Dashboard | API | TCP 8000 | API proxy | **Loopback only** (127.0.0.1). Never expose it |
+| Server | Cluster login node | TCP 22 (SSH) | Copy cases, submit, poll, fetch results | Outbound from the server |
+| Server | LLM host | TCP 11434 (HTTP) | Chat | Ollama has **no authentication**: restrict it with a firewall to the server's address, or use an SSH tunnel |
+| Server | AWS / CycleCloud | TCP 443 | Cloud cluster start, stop and status | Outbound |
+| Login node | github.com | TCP 443 | OpenCourant download (one time) | Outbound, optional |
+| Server (local) | Dev clusters | TCP 2221, 2222 | SSH into the Docker clusters | Bound to 127.0.0.1 |
+
+## 4. Address and access settings
+
+Site-specific values go in `local.env` in the repository root. It is listed in `.gitignore`, so it is never committed. Start from the template:
+
+```bash
+cp local.env.example local.env
+chmod 600 local.env
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SIMKIVO_ALLOW` | `127.0.0.1/32,::1/128` | Comma-separated CIDRs that may connect to the dashboard. Add your LAN, for example `127.0.0.1/32,::1/128,192.168.1.0/24`, or single client addresses. Other sources are refused and logged |
+| `SIMKIVO_OLLAMA_URL` | `http://localhost:11434` | Ollama endpoint, for example `http://192.168.1.20:11434` |
+| `SIMKIVO_LLM_MODEL` | `qwen3.5:35b-a3b-q4_K_M` | Default chat model |
+| `SIMKIVO_CLUSTERS` | `examples/clusters.yaml` | Cluster registry. Keep your real one outside the repository, for example `~/.config/simkivo/clusters.yaml` |
+| `SIMKIVO_HTTPS_PORT` / `SIMKIVO_HTTP_PORT` | `8443` / `8080` | Dashboard ports (`SIMKIVO_HTTP_PORT=` disables the redirect) |
+
+**TLS certificate.** On first start, `infra/web/gen-tls.sh` creates a local CA and a server certificate in `var/tls/`. The certificate's names are the host name, `<host>.local`, `localhost` and every IPv4 address of the machine at that moment.
+
+- **Address changes:** if the server's address changes, re-run `infra/web/gen-tls.sh` and restart. The CA stays the same.
+- **Client trust:** install `var/tls/ca.crt` (never `ca.key`) on each client once, as a trusted root:
+  - **macOS:** `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ca.crt`
+  - **Windows:** open `ca.crt`, choose Install Certificate, then Local Machine, then Trusted Root Certification Authorities.
+  - **iOS / iPadOS:** install the profile, then enable it under Settings › General › About › Certificate Trust Settings.
+- **Renewal:** server certificates last 397 days. Re-run `gen-tls.sh` to renew.
+
+**Ollama on another machine.** Make Ollama listen on the LAN (`OLLAMA_HOST=0.0.0.0:11434`) and allow only the Simkivo server's address in that machine's firewall. For a Mac, `infra/macstudio-llm-lan` contains a pf-based helper (`llm-lan open | close | status`). Alternatively, keep Ollama on loopback and use an SSH tunnel:
+
+```bash
+ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
+# local.env: SIMKIVO_OLLAMA_URL=http://127.0.0.1:11435
+```
+
+## 5. Authentication and credentials
+
+| What | How | Where it is stored |
+|---|---|---|
+| Dashboard login | User name + password. `uv run simkivo-api user add NAME` (prompts twice), `user passwd NAME` (also logs that user out everywhere), `user delete NAME`, `user list`. There is no self sign-up | `var/simkivo.db`, password hashed with scrypt |
+| Sessions | Signed cookie, HttpOnly, Secure, SameSite=Strict, valid for 7 days. Five failed logins from one address lock that address out for 10 minutes | Signing key `var/secret.key` (created with mode 600). Deleting it invalidates all sessions |
+| CSRF | Every state-changing request must carry the `X-SIMKIVO-CSRF: 1` header (the dashboard adds it, cross-site pages cannot) | – |
+| Data separation | Each user sees only their own runs, chats and events | – |
+| Cluster access | SSH key authentication. `key_file` in `clusters.yaml`, or the ssh-agent when it is omitted. Optional `jump_host` | Your key files. `clusters.yaml` holds paths only, never keys |
+| Cluster host keys | `strict_host_key: true` (the default) checks `~/.ssh/known_hosts`. Connect once with `ssh` first, or add the key with `ssh-keyscan`. `false` is for the local Docker clusters only | `~/.ssh/known_hosts` |
+| AWS ParallelCluster | `pcluster` CLI with the normal AWS credential chain (`profile` in `clusters.yaml`, environment, SSO) | `~/.aws/` |
+| Azure CycleCloud | Status: REST with basic auth from the environment variable named by `credentials_env` (default `CYCLECLOUD_CREDENTIALS=user:password`). Start and stop: the `cyclecloud` CLI after `cyclecloud initialize` | Environment or `local.env` (mode 600), CycleCloud CLI config |
+| Ollama | None (see section 4) | – |
+
+Notes:
+
+- Logged-in users share all configured clusters. Per-user cluster permissions are not implemented yet.
+- Chat actions that start or cancel jobs always stop and wait for the user's approval.
+- Never commit `var/`, `local.env`, keys or a real `clusters.yaml`. The repository's `.gitignore` covers the first three.
+
+## 6. Installation from scratch
+
+### 6.1 Server
+
+```bash
+git clone https://github.com/<owner>/simkivo.git
+cd simkivo
+uv sync                                    # Python 3.12 environment and all packages
+uv run pytest                              # optional: unit tests
+(cd apps/dashboard && npm ci && npm run build)
+cp local.env.example local.env && chmod 600 local.env   # then edit (section 4)
+uv run simkivo-api user add USERNAME      # first login
+```
+
+### 6.2 A cluster to run on
+
+**Option A: local Docker clusters (development and trying things out)**
+
+```bash
+infra/dev-cluster/setup-keys.sh            # creates ~/.ssh/simkivo_dev and the authorized_keys file
+# OpenCourant release for the containers (see solvers/README.md, "Local dev clusters: OpenCourant and samples")
+docker compose -f infra/dev-cluster/compose.yaml up -d --build
+uv run simkivo --config examples/clusters.yaml check dev-slurm
+```
+
+**Option B: an existing cluster (on-premises, Azure CycleCloud or AWS ParallelCluster)**
+
+1. Copy an entry from the commented examples in `examples/clusters.yaml` into your own registry file and point `SIMKIVO_CLUSTERS` at it. Set the host, user, key, `workdir_root`, `solvers_root`, `modules`, `env` (`OPENFOAM_ROOT`, `SIMKIVO_MPIRUN_FLAGS: ""`), queue and walltime. For cloud clusters, also fill in the `parallelcluster:` or `cyclecloud:` section and, optionally, `price_per_core_hour`.
+2. Connect once with `ssh` so that the host key is in `~/.ssh/known_hosts`.
+3. Copy the solver wrappers, and install OpenCourant if you need crash simulations:
+
+   ```bash
+   uv run simkivo deploy-solvers CLUSTER --opencourant
+   ```
+
+4. Check the cluster:
+
+   ```bash
+   uv run simkivo check CLUSTER
+   ```
+
+   Every line should be `[ok]`. The same check is on the dashboard's Clusters page.
+5. Submit one small run from the dashboard (for example the crash box with default parameters) before running long jobs.
+
+### 6.3 Start
+
+```bash
+scripts/services.sh start        # creates the TLS certificate on first start, then the API and the dashboard
+scripts/services.sh status | stop | restart
+```
+
+Open `https://<server>:8443` from an allowed client after installing the CA (section 4).
+
+Logs are in `var/api.log` and `var/dashboard.log`. Refused clients are logged too.
+
+## 7. Before exposing it
+
+- [ ] Only the dashboard port (8443, and 8080 if wanted) is reachable from other machines. The API stays on 127.0.0.1.
+- [ ] `SIMKIVO_ALLOW` is as narrow as practical.
+- [ ] Ollama is not reachable from anywhere except the server.
+- [ ] Every user has their own login with a strong password.
+- [ ] Cluster keys are dedicated to Simkivo and, on real clusters, protected with an agent or passphrase.
+- [ ] `strict_host_key` is `true` for every real cluster.
+- [ ] `var/`, `local.env` and your real `clusters.yaml` are backed up and not shared.
+
+Next: run the sample cases in [SAMPLES.md](SAMPLES.md).
+
+Simkivo is designed for a trusted internal network. Do not publish the dashboard directly to the Internet; use a VPN in front of it.

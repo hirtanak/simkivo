@@ -1,0 +1,87 @@
+// simkivo outputs: time-averaged fields and animation frames (written by the master, no reconstruct)
+
+Q1
+{
+    type            Q;
+    libs            (fieldFunctionObjects);
+    executeControl  adjustableRunTime;
+    executeInterval @FRAME_DT@;
+    writeControl    none;
+}
+
+fieldAverage1
+{
+    type            fieldAverage;
+    libs            (fieldFunctionObjects);
+    timeStart       @AVG_START@;
+    writeControl    writeTime;
+    fields
+    (
+        U { mean on; prime2Mean off; base time; }
+        p { mean on; prime2Mean on;  base time; }
+    );
+}
+
+// Animation frames, three cadences to keep the output around 1 GB for a 10 s run
+framesPlanes
+{
+    type                surfaces;
+    libs                (sampling);
+    writeControl        adjustableRunTime;
+    writeInterval       @FRAME_DT@;
+    surfaceFormat       vtk;
+    formatOptions       { vtk { format binary; } }
+    interpolationScheme cellPoint;
+    fields              (p U);
+    surfaces
+    {
+        midPlane
+        {
+            type        cuttingPlane;
+            planeType   pointAndNormal;
+            pointAndNormalDict { point (0 0 0); normal (0 1 0); }
+            bounds      (-1 -1 0) (5 1 2.2);
+            interpolate true;
+        }
+        wakePlane
+        {
+            type        cuttingPlane;
+            planeType   pointAndNormal;
+            pointAndNormalDict { point (2.2 0 0); normal (1 0 0); }
+            bounds      (2 -1 0) (2.4 1 2);
+            interpolate true;
+        }
+    }
+}
+
+framesBody
+{
+    type                surfaces;
+    libs                (sampling);
+    writeControl        adjustableRunTime;
+    writeInterval       @BODY_DT@;
+    surfaceFormat       vtk;
+    formatOptions       { vtk { format binary; } }
+    interpolationScheme cellPoint;
+    fields              (p);
+    surfaces
+    {
+        body { type patch; patches ("motorBike.*"); interpolate true; }
+    }
+}
+
+framesVortices
+{
+    type                surfaces;
+    libs                (sampling);
+    writeControl        adjustableRunTime;
+    writeInterval       @VORTEX_DT@;
+    surfaceFormat       vtk;
+    formatOptions       { vtk { format binary; } }
+    interpolationScheme cellPoint;
+    fields              (U);
+    surfaces
+    {
+        vortices { type isoSurface; isoField Q; isoValue @Q_ISO@; interpolate true; }
+    }
+}

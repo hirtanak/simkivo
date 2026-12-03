@@ -1,0 +1,182 @@
+import time
+
+from conftest import FIXTURES, wait_state
+from simkivo_llm import ChatResponse, LLMProvider, Message, ToolCall, Usage
+
+
+class ScriptedLLM(LLMProvider):
+    """Replays tool calls; each step may look at the conversation so far."""
+
+    name = "scripted"
+
+    def __init__(self, steps):
+        super().__init__("scripted-model")
+        self.steps = list(steps)
+        self.seen: list[list[Message]] = []
+
+    async def chat(self, messages, tools=None, system=None, **options):
+        self.seen.append(list(messages))
+        step = self.steps.pop(0)
+        msg = step(messages) if callable(step) else step
+        return ChatResponse(message=msg, model=self.model, usage=Usage(100, 20))
+
+    async def stream(self, *a, **k):  # pragma: no cover - not used by the chat service
+        raise NotImplementedError
+
+
+def call(name, **args):
+    return Message(role="assistant", content="", tool_calls=[ToolCall(f"c-{name}", name, args)])
+
+
+def say(text):
+    return Message(role="assistant", content=text)
+
+
+def wait_chat(client, chat_id, statuses, timeout=60):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        c = client.get(f"/api/chats/{chat_id}").json()
+        if c["status"] in statuses:
+            return c
+        time.sleep(0.1)
+    raise AssertionError(f"chat stuck in {c['status']}")
+
+
+def last_tool(chat, name):
+    return next(m for m in reversed(chat["messages"]) if m["role"] == "tool" and m["name"] == name)
+
+
+def test_submit_needs_approval_then_runs(make_client):
+    def submit_from_check(messages):
+        # the model uses the run id it got from the first tool result
+        return call("submit_run", product="crashbox", cluster="dev", label="t2.0 via chat",
+                    params={"thickness": 2.0}, base_run_id=base_id[0])
+
+    def wait_for_new(messages):
+        import json
+        new_id = json.loads(messages[-1].content)["run_id"]
+        return call("wait_for_runs", run_ids=[new_id], timeout_s=30)
+
+    llm = ScriptedLLM([
+        call("check_design", product="crashbox", params={"thickness": 2.0}),
+        submit_from_check,
+        wait_for_new,
+        say("done: absorbed energy reported"),
+    ])
+    client, fake = make_client(FIXTURES / "crashbox", llm=lambda *a: llm)
+    base_id = []
+    with client:
+        base = client.post("/api/runs", json={"product": "crashbox", "cluster": "dev", "label": "base"}).json()
+        wait_state(client, base["id"], {"COMPLETED"})
+        base_id.append(base["id"])
+
+        chat = client.post("/api/chats").json()
+        assert client.post(f"/api/chats/{chat['id']}/messages", json={"text": "板厚を2.0に"}).status_code == 202
+        c = wait_chat(client, chat["id"], {"waiting_approval", "error"})
+        assert c["status"] == "waiting_approval"
+        prev = c["pending"]["preview"]
+        assert prev["changed_params"] == {"thickness": 2.0} and prev["base_run"] == "base"
+        assert len(fake.submitted) == 1  # nothing submitted before approval
+        check = last_tool(c, "check_design")["content"]
+        assert '"valid": true' in check and "estimated_mean_crush_force_kN" in check
+
+        # a second message while waiting is refused
+        assert client.post(f"/api/chats/{chat['id']}/messages", json={"text": "x"}).status_code == 409
+
+        assert client.post(f"/api/chats/{chat['id']}/decision", json={"approved": True}).status_code == 202
+        c = wait_chat(client, chat["id"], {"idle", "error"})
+        assert c["status"] == "idle", c
+        assert len(fake.submitted) == 2
+        waited = last_tool(c, "wait_for_runs")["content"]
+        assert '"all_finished": true' in waited and "absorbed_energy_J" in waited
+        assert c["messages"][-1]["content"] == "done: absorbed energy reported"
+        assert c["title"] == "板厚を2.0に" and c["usage"]["input_tokens"] == 400
+
+        runs = client.get("/api/runs").json()
+        new = next(r for r in runs if r["label"] == "t2.0 via chat")
+        assert new["params"]["thickness"] == 2.0 and new["params"]["length"] == 200
+
+
+def test_rejection_is_reported_to_the_model(make_client):
+    llm = ScriptedLLM([
+        call("submit_run", product="crashbox", cluster="dev", label="x", params={"thickness": 3.0}),
+        lambda msgs: say("ok, not submitted" if "rejected" in msgs[-1].content else "??"),
+    ])
+    client, fake = make_client(FIXTURES / "crashbox", llm=lambda *a: llm)
+    with client:
+        chat = client.post("/api/chats").json()
+        client.post(f"/api/chats/{chat['id']}/messages", json={"text": "go"})
+        wait_chat(client, chat["id"], {"waiting_approval"})
+        client.post(f"/api/chats/{chat['id']}/decision", json={"approved": False, "note": "too thick"})
+        c = wait_chat(client, chat["id"], {"idle", "error"})
+        assert c["messages"][-1]["content"] == "ok, not submitted"
+        assert "too thick" in last_tool(c, "submit_run")["content"]
+        assert fake.submitted == []
+
+
+def test_invalid_parameters_come_back_as_tool_errors(make_client):
+    llm = ScriptedLLM([
+        call("check_design", product="crashbox", params={"beads": [{"z": 50, "depth": 30}]}),
+        call("get_product", product="nonexistent"),
+        say("fixed"),
+    ])
+    client, _ = make_client(None, llm=lambda *a: llm)
+    with client:
+        chat = client.post("/api/chats").json()
+        client.post(f"/api/chats/{chat['id']}/messages", json={"text": "deep bead"})
+        c = wait_chat(client, chat["id"], {"idle", "error"})
+        assert "too deep" in last_tool(c, "check_design")["content"]
+        assert "invalid arguments" in last_tool(c, "get_product")["content"]  # enum enforced
+        assert c["status"] == "idle"
+
+
+def test_submit_study_one_approval_for_all_designs(make_client):
+    llm = ScriptedLLM([
+        call("submit_study", product="crashbox", cluster="dev", label_prefix="Thick study",
+             doe={"n": 3, "ranges": {"thickness": [1.4, 2.2]}, "seed": 3}, include_baseline=True),
+        call("wait_for_runs", run_ids=[], timeout_s=30),  # replaced below
+        say("done"),
+    ])
+
+    def wait_all(messages):
+        import json
+        ids = [r["run_id"] for r in json.loads(messages[-1].content)["runs"]]
+        return call("wait_for_runs", run_ids=ids, timeout_s=60)
+
+    llm.steps[1] = wait_all
+    llm.steps.insert(2, call("rank_runs", product="crashbox", label_prefix="Thick study",
+                             sort_by="peak_force_kN", second_objective="absorbed_energy_J"))
+    client, fake = make_client(FIXTURES / "crashbox", llm=lambda *a: llm)
+    with client:
+        chat = client.post("/api/chats").json()
+        client.post(f"/api/chats/{chat['id']}/messages", json={"text": "板厚を振って3案"})
+        c = wait_chat(client, chat["id"], {"waiting_approval", "error"})
+        prev = c["pending"]["preview"]
+        assert prev["action"] == "Submit study" and prev["count"] == 4 and len(prev["designs"]) == 3
+        assert all(1.4 <= d["thickness"] <= 2.2 for d in prev["designs"])
+        assert fake.submitted == []
+        client.post(f"/api/chats/{chat['id']}/decision", json={"approved": True})
+        c = wait_chat(client, chat["id"], {"idle", "error"}, timeout=120)
+        assert c["status"] == "idle", c
+        assert len(fake.submitted) == 4  # baseline + 3 designs, one approval
+        labels = sorted(r["label"] for r in client.get("/api/runs").json())
+        assert labels[0] == "Thick study D01 thickness=" + labels[0].split("=")[1] and "Thick study baseline" in labels
+        ranked = last_tool(c, "rank_runs")["content"]
+        assert '"pareto_optimal"' in ranked and "/study?product=crashbox&prefix=Thick%20study" in ranked
+
+
+def test_submit_study_rejects_non_numeric_ranges(make_client):
+    llm = ScriptedLLM([
+        call("submit_study", product="crashbox", cluster="dev", label_prefix="x",
+             doe={"n": 2, "ranges": {"beads": [0, 1]}}),
+        say("ok"),
+    ])
+    client, fake = make_client(None, llm=lambda *a: llm)
+    with client:
+        chat = client.post("/api/chats").json()
+        client.post(f"/api/chats/{chat['id']}/messages", json={"text": "go"})
+        c = wait_chat(client, chat["id"], {"waiting_approval", "idle", "error"})
+        # invalid requests are not put to the user: the model gets the error to fix
+        assert c["status"] == "idle" and c["pending"] is None
+        assert "not numeric" in last_tool(c, "submit_study")["content"]
+        assert fake.submitted == []

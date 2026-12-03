@@ -1,0 +1,67 @@
+# simkivo cluster registry. Holds connection references only — no keys or passwords.
+clusters:
+  dev-slurm:
+    description: local Docker Slurm (infra/dev-cluster)
+    scheduler: slurm
+    transport: {type: ssh, host: 127.0.0.1, port: 2221, user: hpcuser,
+                key_file: ~/.ssh/simkivo_dev, strict_host_key: false}
+    workdir_root: ~/simkivo-jobs
+    defaults: {queue: debug, walltime: "00:30:00"}
+
+  dev-pbs:
+    description: local Docker OpenPBS (infra/dev-cluster)
+    scheduler: pbs
+    transport: {type: ssh, host: 127.0.0.1, port: 2222, user: hpcuser,
+                key_file: ~/.ssh/simkivo_dev, strict_host_key: false}
+    workdir_root: ~/simkivo-jobs
+    defaults: {queue: debug, walltime: "00:30:00"}
+
+  # --- real clusters (uncomment and edit) -------------------------------------------------
+  # Onboarding: add the entry -> `simkivo deploy-solvers NAME [--opencourant]` -> `simkivo check NAME`
+  # (or the Clusters page) -> one small run. Credentials never go in this file: SSH keys come
+  # from key_file / ssh-agent, cloud credentials from the AWS CLI chain / an env variable.
+  #
+  # Job environment, applied before every job (see `simkivo render`):
+  #   solvers_root  where deploy-solvers puts the wrappers (default /opt/solvers)
+  #   modules       `module load` lines;  setup: raw shell lines;  env: exported variables
+  #   SIMKIVO_MPIRUN_FLAGS  "" on real nodes (the dev containers need --oversubscribe)
+  #   OPENFOAM_ROOT        OpenFOAM v2606 install (default /usr/lib/openfoam/openfoam2606)
+  #
+  # onprem-hpc:
+  #   description: in-house Slurm cluster
+  #   scheduler: slurm
+  #   transport: {type: ssh, host: login.hpc.example.co.jp, user: alice,
+  #               key_file: ~/.ssh/id_ed25519, jump_host: "alice@bastion.example.co.jp:22"}
+  #   workdir_root: /scratch/alice/simkivo
+  #   solvers_root: /home/alice/simkivo-solvers
+  #   modules: [openmpi/4.1.5]
+  #   env: {OPENFOAM_ROOT: /apps/openfoam/v2606, SIMKIVO_MPIRUN_FLAGS: ""}
+  #   defaults: {queue: normal, walltime: "04:00:00"}
+  #   max_tasks_per_node: 64
+  #
+  # azure-cc:
+  #   description: Azure CycleCloud Slurm (HBv4, 176 cores/node)
+  #   scheduler: slurm            # CycleCloud runs Slurm or OpenPBS
+  #   provider: cyclecloud        # status: REST with $CYCLECLOUD_CREDENTIALS="user:password";
+  #                               # start/terminate: the `cyclecloud` CLI (cyclecloud initialize)
+  #   cyclecloud: {url: "https://cyclecloud.example.com", cluster_name: simkivo-slurm}
+  #   transport: {type: ssh, host: 10.0.0.4, user: alice, key_file: ~/.ssh/azure_hpc}
+  #   workdir_root: /shared/home/alice/simkivo-jobs
+  #   solvers_root: /shared/home/alice/simkivo-solvers
+  #   modules: [mpi/openmpi]
+  #   env: {SIMKIVO_MPIRUN_FLAGS: ""}
+  #   defaults: {queue: hpc, walltime: "04:00:00"}
+  #   price_per_core_hour: 0.05   # USD, for the cost estimate shown per run
+  #
+  # aws-pc:
+  #   description: AWS ParallelCluster v3 (hpc7g, 64 cores/node)
+  #   scheduler: slurm            # ParallelCluster v3 is Slurm-only
+  #   provider: parallelcluster   # needs `pcluster` (pip install aws-parallelcluster) + AWS creds
+  #   parallelcluster: {cluster_name: simkivo, region: ap-northeast-1, profile: hpc}
+  #   transport: {type: ssh, host: 13.0.0.1, user: ec2-user, key_file: ~/.ssh/aws_hpc.pem}
+  #   workdir_root: /shared/simkivo-jobs        # FSx for Lustre / EFS mount shared with compute
+  #   solvers_root: /shared/simkivo-solvers
+  #   modules: [openmpi]
+  #   env: {SIMKIVO_MPIRUN_FLAGS: ""}
+  #   defaults: {queue: compute, walltime: "04:00:00"}
+  #   price_per_core_hour: 0.03

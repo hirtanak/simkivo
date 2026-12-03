@@ -1,0 +1,95 @@
+#!/bin/sh
+# llm-lan: expose Ollama (TCP 11434) to LAN clients on this Mac Studio.
+#   llm-lan open [minutes]   no minutes = until 'llm-lan close' (survives reboot)
+#   llm-lan close | status | enforce (used by launchd)
+# Inbound only. Outbound firewall rules are not touched: replies to
+# LAN clients are already allowed by it, and nothing here opens a path to the Internet.
+# Ollama has no authentication; the pf rule below limits who can reach it ($ALLOW).
+ANCHOR="com.apple/910.llm-lan"
+CONF="/etc/llm-lan.conf"                 # ALLOW="192.168.1.0/24" (pf address list), LLM_USER
+FLAG="/var/db/llm-lan.open-until"        # epoch seconds, 0 = no expiry; persistent
+AGENT="local.ollama"
+PORT=11434
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+ALLOW="192.168.1.0/24"
+LLM_USER=""                              # user whose LaunchAgent runs Ollama
+# PAUSE_FLAG: if another tool stopped Ollama on purpose it may create this file; llm-lan then
+# only rewrites the plist and leaves restarting to that tool
+PAUSE_FLAG="/var/run/llm-lan.paused"
+[ -f "$CONF" ] && . "$CONF"
+# default: the user logged in at the console (launchd runs this as root, without SUDO_USER)
+[ -n "$LLM_USER" ] || LLM_USER=$(stat -f %Su /dev/console)
+
+[ "$(id -u)" = 0 ] || { echo "run with sudo: sudo llm-lan $*" >&2; exit 1; }
+UID_L=$(id -u "$LLM_USER")
+HOME_L=$(dscl . -read "/Users/$LLM_USER" NFSHomeDirectory | awk '{print $2}')
+PLIST="$HOME_L/Library/LaunchAgents/$AGENT.plist"
+
+pf_on() { pfctl -s info 2>/dev/null | grep -q "Status: Enabled" || pfctl -E >/dev/null 2>&1; }
+
+load_rules() {  # $1 = open | closed
+  pf_on
+  {
+    [ "$1" = open ] && echo "pass in quick inet proto tcp from { $ALLOW } to any port $PORT keep state label \"llm-lan\""
+    echo "block drop in quick on ! lo0 proto tcp from any to any port $PORT"
+  } | pfctl -a "$ANCHOR" -f - 2>/dev/null || { echo "failed to load pf rules into $ANCHOR" >&2; exit 1; }
+}
+rules_open() { pfctl -a "$ANCHOR" -s rules 2>/dev/null | grep -q 'label "llm-lan"'; }
+rules_loaded() { [ "$(pfctl -a "$ANCHOR" -s rules 2>/dev/null | wc -l)" -ge 1 ]; }
+
+bind_addr() { /usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:OLLAMA_HOST" "$PLIST" 2>/dev/null; }
+set_bind() {
+  [ "$(bind_addr)" = "$1" ] && return 0
+  sudo -u "$LLM_USER" plutil -replace EnvironmentVariables.OLLAMA_HOST -string "$1" "$PLIST" \
+    || { echo "failed to edit $PLIST" >&2; exit 1; }
+  # Restart Ollama unless another tool has it stopped on purpose (see PAUSE_FLAG).
+  if [ ! -f "$PAUSE_FLAG" ]; then
+    launchctl bootout "gui/$UID_L/$AGENT" 2>/dev/null; sleep 2
+    launchctl bootstrap "gui/$UID_L" "$PLIST" 2>/dev/null
+  fi
+  logger -t llm-lan "ollama bind -> $1"
+}
+listening() { lsof -nP -iTCP:$PORT -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {print $9}' | sort -u | tr '\n' ' '; }
+
+close() {
+  rm -f "$FLAG"
+  load_rules closed
+  set_bind "127.0.0.1:$PORT"
+  logger -t llm-lan "CLOSED"
+}
+
+case "$1" in
+  open)
+    m=${2:-0}; case "$m" in *[!0-9]*) echo "minutes must be a number" >&2; exit 1;; esac
+    if [ "$m" -gt 0 ]; then echo $(( $(date +%s) + m*60 )) > "$FLAG"; else echo 0 > "$FLAG"; fi
+    load_rules open
+    set_bind "0.0.0.0:$PORT"
+    i=0; while [ $i -lt 15 ] && ! listening | grep -q "\*:$PORT"; do sleep 1; i=$((i+1)); done
+    logger -t llm-lan "OPENED for ${m:-0} min (allow $ALLOW)"
+    if [ "$m" -gt 0 ]; then echo "OPEN to $ALLOW for $m minutes (auto-closes at $(date -r "$(cat "$FLAG")" '+%H:%M'))"
+    else echo "OPEN to $ALLOW until 'sudo llm-lan close'"; fi
+    echo "listening: $(listening)" ;;
+  close) close; echo "closed: Ollama is localhost-only" ;;
+  enforce)
+    if [ -f "$FLAG" ]; then
+      until=$(cat "$FLAG")
+      if [ "$until" -ne 0 ] 2>/dev/null && [ "$until" -le "$(date +%s)" ]; then close; exit 0; fi
+      rules_open || load_rules open           # e.g. after reboot pf anchors are empty
+    else
+      rules_loaded && ! rules_open || load_rules closed
+      [ "$(bind_addr)" = "127.0.0.1:$PORT" ] || set_bind "127.0.0.1:$PORT"
+    fi ;;
+  status|"")
+    if [ -f "$FLAG" ]; then
+      until=$(cat "$FLAG")
+      [ "$until" = 0 ] && when="until closed" || when="until $(date -r "$until" '+%Y-%m-%d %H:%M')"
+      echo "state: OPEN to $ALLOW $when"
+    else
+      echo "state: CLOSED (localhost only)"
+    fi
+    echo "ollama bind: $(bind_addr)   listening: $(listening)"
+    rules_open && echo "pf: allow $ALLOW -> :$PORT, block others" \
+      || { rules_loaded && echo "pf: block :$PORT from non-loopback" || echo "pf: no rules loaded"; } ;;
+  *) echo "usage: llm-lan open [minutes] | close | status" >&2; exit 2 ;;
+esac

@@ -1,0 +1,231 @@
+"""Cluster lifecycle (start/stop/readiness), separate from job submission.
+
+On-prem clusters are always up. Cloud clusters keep a head node running and grow compute nodes on
+demand through the scheduler, so "ready" means: the head node is up and the compute fleet may be
+started. `Cluster.submit()` calls `ensure_ready()` first, which starts a stopped cloud cluster
+and waits for it.
+
+- ParallelCluster (AWS, v3): the `pcluster` CLI (`pip install aws-parallelcluster`), with AWS
+  credentials from the usual chain (profile, env, SSO). Only the compute fleet is started or
+  stopped; a stopped head node is reported, not started (that is an EC2 action).
+- CycleCloud (Azure): cluster status over the REST API (`GET /clusters/{name}/status`) with HTTP
+  basic auth from the environment variable named in the config; start/terminate through the
+  `cyclecloud` CLI, which keeps its own credentials (`cyclecloud initialize`).
+
+Credentials never live in clusters.yaml.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+from abc import ABC, abstractmethod
+from enum import StrEnum
+
+from .config import ClusterConfig
+
+
+class ClusterState(StrEnum):
+    READY = "READY"
+    STARTING = "STARTING"
+    STOPPING = "STOPPING"
+    STOPPED = "STOPPED"
+    UNKNOWN = "UNKNOWN"
+
+
+class ProviderError(RuntimeError):
+    pass
+
+
+async def run_cli(*args: str, env: dict[str, str] | None = None) -> str:
+    """Run a local CLI and return stdout; raise ProviderError with stderr on failure."""
+    if shutil.which(args[0]) is None:
+        raise ProviderError(f"`{args[0]}` not found on this machine (PATH)")
+    proc = await asyncio.create_subprocess_exec(
+        *args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE, env={**os.environ, **(env or {})},
+    )
+    out, err = await proc.communicate()
+    if proc.returncode:
+        raise ProviderError(f"{' '.join(args[:2])} failed ({proc.returncode}): "
+                            f"{(err or out).decode().strip()[:500]}")
+    return out.decode()
+
+
+class ClusterProvider(ABC):
+    poll_s = 20.0
+
+    def __init__(self, name: str, cfg: ClusterConfig) -> None:
+        self.name, self.cfg = name, cfg
+
+    @abstractmethod
+    async def state(self) -> ClusterState: ...
+
+    async def detail(self) -> dict:
+        """Provider-specific status for display (head node, fleet, ...)."""
+        return {"state": await self.state()}
+
+    async def ensure_ready(self) -> None:
+        """Start the cluster if it is stopped. No-op for clusters that are always up."""
+
+    async def stop(self) -> None:
+        raise ProviderError(f"{type(self).__name__} cannot be stopped")
+
+    async def _wait_ready(self, timeout_s: float) -> None:
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        while (st := await self.state()) != ClusterState.READY:
+            elapsed = loop.time() - t0
+            # a stopped cluster may take a few polls to show the start request; after that it
+            # did not take (or the cluster went down again)
+            if st in (ClusterState.STOPPED, ClusterState.UNKNOWN) and elapsed > 3 * self.poll_s:
+                raise ProviderError(f"cluster {self.name} is {st} after the start request")
+            if elapsed > timeout_s:
+                raise ProviderError(f"cluster {self.name} still {st} after {timeout_s:.0f} s")
+            await asyncio.sleep(self.poll_s)
+
+
+class OnPremProvider(ClusterProvider):
+    async def state(self) -> ClusterState:
+        return ClusterState.READY
+
+
+class ParallelClusterProvider(ClusterProvider):
+    """AWS ParallelCluster v3 via `pcluster describe-cluster` / `update-compute-fleet`."""
+
+    # clusterStatus of a usable cluster; *_IN_PROGRESS = being created/updated
+    _OK = {"CREATE_COMPLETE", "UPDATE_COMPLETE", "UPDATE_FAILED"}  # UPDATE_FAILED rolls back
+    _FLEET = {
+        "RUNNING": ClusterState.READY, "ENABLED": ClusterState.READY,  # ENABLED = AWS Batch
+        "START_REQUESTED": ClusterState.STARTING, "STARTING": ClusterState.STARTING,
+        "STOP_REQUESTED": ClusterState.STOPPING, "STOPPING": ClusterState.STOPPING,
+        "STOPPED": ClusterState.STOPPED, "DISABLED": ClusterState.STOPPED,
+    }
+
+    def __init__(self, name: str, cfg: ClusterConfig) -> None:
+        super().__init__(name, cfg)
+        if cfg.parallelcluster is None:
+            raise ValueError(f"cluster {name}: provider parallelcluster needs a "
+                             "`parallelcluster:` section (cluster_name, region)")
+        self.pc = cfg.parallelcluster
+
+    async def _pcluster(self, *args: str) -> dict:
+        out = await run_cli(
+            "pcluster", *args, "--cluster-name", self.pc.cluster_name, "--region", self.pc.region,
+            env={"AWS_PROFILE": self.pc.profile} if self.pc.profile else None)
+        return json.loads(out or "{}")
+
+    async def detail(self) -> dict:
+        d = await self._pcluster("describe-cluster")
+        head = d.get("headNode") or {}
+        return {"state": self._state(d), "cluster_status": d.get("clusterStatus"),
+                "fleet_status": d.get("computeFleetStatus"), "head_node": head.get("state"),
+                "head_node_ip": head.get("publicIpAddress") or head.get("privateIpAddress"),
+                "version": d.get("version")}
+
+    def _state(self, d: dict) -> ClusterState:
+        status = d.get("clusterStatus", "")
+        if status.endswith("_IN_PROGRESS"):
+            return ClusterState.STARTING if status.startswith(("CREATE", "UPDATE")) \
+                else ClusterState.STOPPING
+        if status not in self._OK:
+            return ClusterState.UNKNOWN
+        if (d.get("headNode") or {}).get("state", "running") != "running":
+            return ClusterState.STOPPED
+        return self._FLEET.get(d.get("computeFleetStatus", ""), ClusterState.UNKNOWN)
+
+    async def state(self) -> ClusterState:
+        return self._state(await self._pcluster("describe-cluster"))
+
+    async def ensure_ready(self) -> None:
+        d = await self._pcluster("describe-cluster")
+        st = self._state(d)
+        if st == ClusterState.READY:
+            return
+        head = (d.get("headNode") or {}).get("state", "running")
+        if head != "running":
+            raise ProviderError(f"cluster {self.name}: head node is {head}; start it in EC2 "
+                                "(pcluster only starts and stops the compute fleet)")
+        if st in (ClusterState.STOPPED, ClusterState.STOPPING):
+            await self._pcluster("update-compute-fleet", "--status", "START_REQUESTED")
+        elif st == ClusterState.UNKNOWN:
+            raise ProviderError(f"cluster {self.name}: status {d.get('clusterStatus')} / "
+                                f"fleet {d.get('computeFleetStatus')}")
+        await self._wait_ready(self.pc.start_timeout_s)
+
+    async def stop(self) -> None:
+        await self._pcluster("update-compute-fleet", "--status", "STOP_REQUESTED")
+
+
+class CycleCloudProvider(ClusterProvider):
+    """Azure CycleCloud: REST `GET /clusters/{name}/status`; `cyclecloud start_cluster` /
+    `terminate_cluster` (terminate removes the nodes but keeps the cluster definition)."""
+
+    _STATES = {
+        "started": ClusterState.READY,
+        "starting": ClusterState.STARTING, "activating": ClusterState.STARTING,
+        "validating": ClusterState.STARTING,
+        "terminating": ClusterState.STOPPING, "deactivating": ClusterState.STOPPING,
+        "terminated": ClusterState.STOPPED, "off": ClusterState.STOPPED,
+    }
+
+    def __init__(self, name: str, cfg: ClusterConfig) -> None:
+        super().__init__(name, cfg)
+        if cfg.cyclecloud is None:
+            raise ValueError(f"cluster {name}: provider cyclecloud needs a `cyclecloud:` "
+                             "section (url, cluster_name)")
+        self.cc = cfg.cyclecloud
+
+    async def _status(self) -> dict:
+        import httpx
+
+        cred = os.environ.get(self.cc.credentials_env, "")
+        if ":" not in cred:
+            raise ProviderError(f"set {self.cc.credentials_env}=user:password for the "
+                                "CycleCloud REST API")
+        user, password = cred.split(":", 1)
+        url = f"{self.cc.url.rstrip('/')}/clusters/{self.cc.cluster_name}/status"
+        try:
+            async with httpx.AsyncClient(auth=(user, password), verify=self.cc.verify_tls,
+                                         timeout=30) as client:
+                r = await client.get(url, params={"nodes": "false"})
+        except httpx.HTTPError as e:
+            raise ProviderError(f"CycleCloud {url}: {e}") from e
+        if r.status_code != 200:
+            raise ProviderError(f"CycleCloud {url}: HTTP {r.status_code} {r.text[:200]}")
+        return r.json()
+
+    def _state(self, d: dict) -> ClusterState:
+        return self._STATES.get(str(d.get("state", "")).lower(), ClusterState.UNKNOWN)
+
+    async def state(self) -> ClusterState:
+        return self._state(await self._status())
+
+    async def detail(self) -> dict:
+        d = await self._status()
+        return {"state": self._state(d), "cluster_state": d.get("state"),
+                "target_state": d.get("targetState"),
+                "nodearrays": [{"name": a.get("name"), "max_core_count": a.get("maxCoreCount")}
+                               for a in d.get("nodearrays") or []]}
+
+    async def ensure_ready(self) -> None:
+        st = await self.state()
+        if st == ClusterState.READY:
+            return
+        if st in (ClusterState.STOPPED, ClusterState.STOPPING):
+            await run_cli("cyclecloud", "start_cluster", self.cc.cluster_name)
+        elif st == ClusterState.UNKNOWN:
+            raise ProviderError(f"cluster {self.name}: unexpected CycleCloud state")
+        await self._wait_ready(self.cc.start_timeout_s)
+
+    async def stop(self) -> None:
+        await run_cli("cyclecloud", "terminate_cluster", self.cc.cluster_name)
+
+
+PROVIDERS: dict[str, type[ClusterProvider]] = {
+    "onprem": OnPremProvider,
+    "cyclecloud": CycleCloudProvider,
+    "parallelcluster": ParallelClusterProvider,
+}

@@ -1,0 +1,97 @@
+import base64
+
+import numpy as np
+from conftest import FIXTURES, wait_state
+from simkivo_scheduler import JobState
+
+
+def test_products_and_clusters(make_client):
+    client, _ = make_client(None)
+    with client:
+        names = {p["name"]: p for p in client.get("/api/products").json()}
+        assert {"crashbox", "ahmed"} <= set(names)
+        assert "thickness" in names["crashbox"]["params_schema"]["properties"]
+        assert client.get("/api/clusters").json()[0]["name"] == "dev"
+
+
+def test_validation_errors_are_422(make_client):
+    client, _ = make_client(None)
+    with client:
+        r = client.post("/api/runs", json={"product": "crashbox", "cluster": "dev",
+                                           "params": {"thickness": -1}})
+        assert r.status_code == 422
+        assert client.post("/api/runs", json={"product": "x", "cluster": "dev"}).status_code == 422
+
+
+def test_crashbox_run_end_to_end(make_client):
+    client, fake = make_client(FIXTURES / "crashbox")
+    with client:
+        r = client.post("/api/runs", json={"product": "crashbox", "cluster": "dev", "ntasks": 2,
+                                           "params": {"thickness": 1.8}, "label": "t1.8"})
+        assert r.status_code == 201
+        run = wait_state(client, r.json()["id"], {"COMPLETED", "FAILED", "ERROR"})
+        assert run["state"] == "COMPLETED", run["error"]
+        spec, files = fake.submitted[0]
+        assert "CRASHBOX_0000.rad" in files and spec.resources.ntasks_per_node == 2
+        assert spec.resources.walltime == "02:00:00"  # product default, not the cluster's 30 min
+        assert run["kpis"]["normal_termination"] is True
+        assert run["created_at"].endswith("+00:00")  # explicit UTC for the browser
+        assert run["kpis"]["absorbed_energy_J"] > 2000
+
+        s = client.get(f"/api/runs/{run['id']}/series").json()
+        assert len(s["force_kN"]) == len(s["displacement_mm"]) > 10
+
+        m = client.get(f"/api/runs/{run['id']}/mesh").json()
+        assert len(m["frames"]) == 2 and "Plastic strain" in m["fields"]
+        idx = np.frombuffer(base64.b64decode(m["indices"]), "<u4")
+        pos = np.frombuffer(base64.b64decode(m["frames"][0]["positions"]), "<f4")
+        assert idx.max() < len(pos) // 3 and len(idx) % 3 == 0
+        # rigid walls (PART 2, +-100 mm planes) are not part of the tube mesh
+        xyz = pos.reshape(-1, 3)[np.unique(idx)]
+        assert np.abs(xyz[:, 0]).max() < 40
+
+        assert client.get(f"/api/runs/{run['id']}/log").json()["text"]
+        assert [x["id"] for x in client.get("/api/runs").json()] == [run["id"]]
+        assert client.delete(f"/api/runs/{run['id']}").status_code == 204
+        assert client.get(f"/api/runs/{run['id']}").status_code == 404
+
+
+def test_cancelled_job_skips_fetch(make_client):
+    client, _ = make_client(None, final=JobState.CANCELLED)
+    with client:
+        r = client.post("/api/runs", json={"product": "crashbox", "cluster": "dev"})
+        run = wait_state(client, r.json()["id"], {"CANCELLED", "ERROR"})
+        assert run["state"] == "CANCELLED"
+        assert client.get(f"/api/runs/{run['id']}/mesh").status_code == 404
+
+
+def test_missing_results_end_in_error_not_crash(make_client, tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    client, _ = make_client(empty)
+    with client:
+        r = client.post("/api/runs", json={"product": "crashbox", "cluster": "dev"})
+        run = wait_state(client, r.json()["id"], {"COMPLETED", "FAILED", "ERROR"})
+        # no engine output -> treated as failed, with a reason
+        assert run["state"] == "FAILED" and run["error"]
+
+
+
+def test_job_usage_and_cost(tmp_path):
+    from simkivo_api.runner import job_usage
+
+    (tmp_path / "job-7.out").write_text(
+        "[simkivo] start 2026-12-02T23:30:28+00:00 on n1 nprocs=8\n...\n"
+        "[simkivo] end 2026-12-03T01:00:28+00:00\n")
+    assert job_usage(tmp_path, 8, 0.05) == {"wall_s": 5400.0, "core_hours": 12.0,
+                                            "price_per_core_hour": 0.05, "cost_usd": 0.6}
+    assert job_usage(tmp_path, 8, None) == {"wall_s": 5400.0, "core_hours": 12.0}
+    (tmp_path / "job-7.out").write_text("[simkivo] start 2026-12-02T23:30:28+00:00\n")  # killed
+    assert job_usage(tmp_path, 8, 0.05) is None
+
+
+def test_cluster_state_on_prem(make_client):
+    c, _ = make_client(None)
+    with c:
+        assert c.get("/api/clusters/dev/state").json() == {"state": "READY"}
+        assert c.get("/api/clusters/nope/check").status_code == 404

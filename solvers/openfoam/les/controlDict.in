@@ -1,0 +1,27 @@
+FoamFile { version 2.0; format ascii; class dictionary; object controlDict; }
+// simkivo: motorBike DDES with pimpleFoam (PISO mode, adaptive time step), restartable.
+
+application       pimpleFoam;
+startFrom         latestTime;
+startTime         0;
+stopAt            endTime;
+endTime           @END_TIME@;
+deltaT            1e-4;
+writeControl      adjustableRunTime;
+writeInterval     @CHECKPOINT_DT@;   // checkpoints for restart
+purgeWrite        2;
+writeFormat       binary;
+writePrecision    6;
+writeCompression  off;
+timeFormat        general;
+timePrecision     6;
+runTimeModifiable true;
+adjustTimeStep    yes;
+maxCo             @MAX_CO@;
+maxDeltaT         2e-3;
+
+functions
+{
+    #include "forceCoeffs"
+    #include "simkivoOutputs"
+}

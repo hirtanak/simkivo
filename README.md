@@ -1,0 +1,91 @@
+<p align="center"><img src="docs/assets/simkivo-icon.png" width="96" height="96" alt="Simkivo"></p>
+
+# Simkivo
+
+[日本語](README.ja.md)
+
+[![Simkivo overview video (60 s) — click to play](docs/assets/simkivo-overview-poster.jpg)](docs/assets/simkivo-overview.mp4?raw=true)
+
+▶ **[Overview video (60 s, MP4)](docs/assets/simkivo-overview.mp4?raw=true)**: dashboard pages, integrated solvers, and a run from login to results.
+
+**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.1.0**. It:
+
+- turns product parameters into CAD, meshes and solver cases: OpenCourant for crash, OpenFOAM for CFD
+- runs them on Slurm or PBS clusters over SSH: on-premises, Azure CycleCloud or AWS ParallelCluster
+- shows KPIs, charts and 3D results in a web dashboard
+
+An LLM chat assistant on the dashboard can propose design changes, submit runs and studies (after your approval) and compare the results.
+
+| Area | What it does |
+|---|---|
+| Products | Parametric models with JSON Schema forms: crash box, Ahmed body, motorBike windscreen, transient motorBike, water splash |
+| CAD and mesh | CadQuery, Gmsh, snappyHexMesh |
+| Solvers | OpenCourant (OpenRadioss community continuation), OpenFOAM v2606 |
+| Clusters | Slurm and PBS over SSH, readiness check, solver deployment, cloud start and stop, core-hour and cost display |
+| Dashboard | Run list with live state, run detail with live progress, charts and 3D animations, comparison, design studies with a Pareto front, chat |
+| LLM | Ollama (local models), tool calling with schema validation and approval gates |
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/SETUP.md](docs/SETUP.md) | Architecture, required resources, ports, address and access settings, authentication, installation from scratch |
+| [docs/SAMPLES.md](docs/SAMPLES.md) | The sample cases, reference results and how to reproduce them |
+| [SECURITY.md](SECURITY.md) | Security model and how to report a vulnerability |
+| [CHANGELOG.md](CHANGELOG.md) | Release notes |
+
+## Repository layout
+
+| Directory | Contents |
+|---|---|
+| [`packages/simkivo-scheduler`](packages/simkivo-scheduler) | Slurm and PBS adapters, SSH transport, cloud providers, cluster check, CLI `simkivo` |
+| [`packages/simkivo-llm`](packages/simkivo-llm) | LLM provider abstraction (Ollama), tool-calling loop |
+| [`packages/simkivo-model`](packages/simkivo-model) | Product parameters → CadQuery → Gmsh / snappyHexMesh → solver cases, KPIs |
+| [`services/api`](services/api) | FastAPI backend: run lifecycle, KPIs, 3D meshes, live events, chat agent |
+| [`apps/dashboard`](apps/dashboard) | Next.js dashboard |
+| [`solvers`](solvers) | Solver wrappers run on the clusters, OpenCourant installer, sample download script |
+| [`infra/dev-cluster`](infra/dev-cluster) | Local Slurm and PBS clusters in Docker for development |
+| [`infra/web`](infra/web) | HTTPS and login for LAN access |
+| [`infra/macstudio-llm-lan`](infra/macstudio-llm-lan) | Helper that exposes Ollama on a Mac to selected LAN clients only |
+| [`examples`](examples) | Cluster registry examples and sample scripts |
+
+## Quick start (development)
+
+```bash
+uv sync && uv run pytest
+infra/dev-cluster/setup-keys.sh && docker compose -f infra/dev-cluster/compose.yaml up -d --build
+(cd apps/dashboard && npm ci && npm run build)
+uv run simkivo-api user add USERNAME
+scripts/services.sh start                      # https://localhost:8443
+```
+
+See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant, TLS and real clusters.
+
+## Status and known limitations (v0.1.0)
+
+- **Cloud providers are experimental.** The Azure CycleCloud and AWS ParallelCluster providers (start, stop and status of a cloud cluster) follow the published CLI and REST interfaces, but they have only been tested against mocked responses, not against real cloud clusters. State names or behaviour may need adjustment. Plain SSH access to cloud clusters works like any other cluster.
+- **Verified environment.** End-to-end runs have been verified on the bundled Docker development clusters (Slurm 21.08, OpenPBS 23.06, Ubuntu 22.04, OpenFOAM v2606, Open MPI 4.1.2) with the server on macOS (Apple silicon). Real on-premises clusters have not been tried yet.
+- **Trusted network only.** Simkivo is designed for a trusted internal network. It is not hardened for direct exposure to the Internet (see [SECURITY.md](SECURITY.md)).
+- **No per-user cluster permissions.** Every logged-in user can use every configured cluster. Runs and chats are separated per user.
+- **LLM prompt injection.** Text that the chat assistant reads, such as run labels, could try to steer it. Submitting and cancelling jobs always stop for your approval, which limits the impact, but the risk is inherent to LLM agents.
+- **OpenCourant and Open MPI.** The OpenCourant MPI build is verified with Open MPI 4.1.2 and crashes with 4.1.6.
+- **Documentation language.** Each component has an English README and a Japanese one (`README.ja.md`). Some code comments and test data are Japanese.
+
+## License
+
+Copyright (C) 2026 Hiroshi Tanaka
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for details.
+
+## Trademarks and third-party software
+
+- This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.
+- OpenFOAM (GPL-3.0) and OpenCourant (AGPL-3.0) are run as separate programs on the clusters and are not included in this repository. `solvers/opencourant/install.sh` downloads the official OpenCourant release and checks its SHA-256.
+- The OpenFOAM settings in `solvers/openfoam/les/` are adapted from the OpenFOAM tutorial `incompressible/pisoFoam/LES/motorBike`. The motorBike geometry and the `incompressible/simpleFoam/motorBike` and `multiphase/interFoam/RAS/motorBike` cases (used as templates by the steady aero and water-splash products) are copied from the user's OpenFOAM installation at run time and are not redistributed here.
+- The OpenCourant QA models used as solver samples are © Siemens Industry Software Inc., licensed CC BY-NC 4.0 (non-commercial use only). They are not included in this repository. `solvers/opencourant/fetch_samples.sh` downloads them.
+- OpenRadioss is a trademark of its respective owner. OpenCourant is an independent community continuation of OpenRadioss.
+- Python and JavaScript dependencies keep their own licenses (see `uv.lock` and `apps/dashboard/package-lock.json`). Gmsh is GPL-2.0-or-later, which is compatible with this project's license.
+
+## Author
+
+Hiroshi Tanaka ([@hirtanak](https://github.com/hirtanak))

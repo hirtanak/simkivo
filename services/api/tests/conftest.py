@@ -1,0 +1,116 @@
+import asyncio
+import tarfile
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from simkivo_api.auth import Auth, load_secret
+from simkivo_api.db import Database
+from simkivo_api.main import create_app
+from simkivo_api.runner import Runner
+from simkivo_scheduler import JobState, JobStatus, SubmittedJob
+from simkivo_scheduler.providers import OnPremProvider
+from simkivo_scheduler.transport import CommandResult
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+class FakeTransport:
+    def __init__(self, result_dir: Path | None) -> None:
+        self.result_dir = result_dir
+        self.commands: list[str] = []
+
+    async def run(self, cmd: str, check: bool = True) -> CommandResult:
+        self.commands.append(cmd)
+        return CommandResult(0, "tail text\n", "")
+
+    async def get(self, remote: str, local: Path) -> None:
+        if self.result_dir is None:
+            raise FileNotFoundError(remote)
+        with tarfile.open(local, "w:gz") as tar:
+            for f in self.result_dir.iterdir():
+                tar.add(f, arcname=f.name)
+
+    async def close(self) -> None:
+        pass
+
+
+class FakeCluster:
+    def __init__(self, result_dir: Path | None, final: JobState = JobState.COMPLETED) -> None:
+        self.transport = FakeTransport(result_dir)
+        self.final = final
+        self.provider = OnPremProvider("dev", None)
+        self.submitted = []
+        self.cancelled = []
+
+    async def submit(self, spec, inputs=None) -> SubmittedJob:
+        assert inputs is not None and any(inputs.iterdir())  # case was built
+        self.submitted.append((spec, sorted(p.name for p in inputs.iterdir())))
+        return SubmittedJob(job_id="42", cluster="dev", workdir="/w/job", script_path="/w/job.sh")
+
+    async def wait(self, job_id, poll=5.0, timeout=None, on_change=None) -> JobStatus:
+        for s in (JobState.PENDING, JobState.RUNNING):
+            on_change(JobStatus(job_id=job_id, state=s))
+            await asyncio.sleep(0)
+        return JobStatus(job_id=job_id, state=self.final, raw_state=self.final.value)
+
+    async def cancel(self, job_id) -> None:
+        self.cancelled.append(job_id)
+
+    async def close(self) -> None:
+        pass
+
+
+USER, PASSWORD = "tester", "correct horse battery"
+
+
+def add_user(data_dir: Path, name: str = USER, password: str = PASSWORD) -> None:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    Auth(Database(f"sqlite:///{data_dir / 'simkivo.db'}"), load_secret(data_dir)).set_password(
+        name, password, create=True)
+
+
+class LoggedInClient(TestClient):
+    """TestClient that logs in on enter and sends the CSRF header like the dashboard does."""
+
+    def __init__(self, app, user=USER, password=PASSWORD):
+        super().__init__(app, headers={"x-simkivo-csrf": "1"})
+        self._creds = (user, password)
+
+    def __enter__(self):
+        client = super().__enter__()
+        r = self.post("/api/auth/login", json={"username": self._creds[0], "password": self._creds[1]})
+        assert r.status_code == 200, r.text
+        return client
+
+
+@pytest.fixture
+def make_client(tmp_path):
+    clusters = tmp_path / "clusters.yaml"
+    clusters.write_text("clusters:\n  dev:\n    scheduler: slurm\n    transport: {type: local}\n")
+
+    def factory(result_dir: Path | None, final=JobState.COMPLETED, llm=None):
+        fake = FakeCluster(result_dir, final)
+
+        def runner_factory(db, config, data_dir, broker):
+            return Runner(db, config, data_dir, broker, cluster_factory=lambda name: fake)
+
+        if not (tmp_path / "data" / "simkivo.db").exists():
+            add_user(tmp_path / "data")
+        app = create_app(tmp_path / "data", str(clusters), runner_factory=runner_factory,
+                         llm_factory=llm)
+        return LoggedInClient(app), fake
+    return factory
+
+
+def wait_state(client, run_id, states, timeout=60):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        r = client.get(f"/api/runs/{run_id}").json()
+        if r["state"] in states:
+            return r
+        time.sleep(0.2)
+    raise AssertionError(f"run stuck in {r['state']}: {r.get('error')}")
+
+

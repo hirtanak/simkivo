@@ -1,0 +1,33 @@
+# Local Slurm and OpenPBS clusters reachable over SSH (key: ~/.ssh/simkivo_dev).
+#   infra/dev-cluster/setup-keys.sh && docker compose -f infra/dev-cluster/compose.yaml up -d --build
+services:
+  slurm:
+    build: ./slurm
+    hostname: slurm-dev
+    ports: ["127.0.0.1:2221:22"]
+    volumes:
+      - ./keys:/run/keys:ro
+      - slurm-home:/home/hpcuser
+      - slurm-state:/var/spool/slurmctld   # keep job ids across rebuilds
+      - ../../solvers:/opt/solvers:ro
+    # long transient CFD runs here (Docker VM: 12 CPU / 8 GB total)
+    cpus: 8
+    mem_limit: 5g
+    shm_size: 512m
+
+  pbs:
+    build: ./pbs
+    hostname: pbs-dev
+    ports: ["127.0.0.1:2222:22"]
+    volumes:
+      - ./keys:/run/keys:ro
+      - pbs-home:/home/hpcuser
+      - ../../solvers:/opt/solvers:ro
+    cpus: 4
+    mem_limit: 2560m
+    shm_size: 256m
+
+volumes:
+  slurm-home:
+  slurm-state:
+  pbs-home:

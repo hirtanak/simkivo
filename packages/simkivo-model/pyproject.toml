@@ -1,0 +1,30 @@
+[project]
+name = "simkivo-model"
+version = "0.1.0"
+description = "Parametric products (CadQuery), meshing (Gmsh) and solver case generation (OpenCourant / OpenFOAM)"
+requires-python = ">=3.12"
+license = "GPL-3.0-only"
+authors = [{ name = "Hiroshi Tanaka" }]
+readme = "README.md"
+license-files = ["LICENSE"]
+dependencies = [
+    "cadquery>=2.5",
+    "gmsh>=4.13",
+    "numpy>=1.26",
+    "jinja2>=3.1",
+    "pydantic>=2.8",
+]
+
+[project.urls]
+Homepage = "https://github.com/hirtanak/simkivo"
+Issues = "https://github.com/hirtanak/simkivo/issues"
+
+[project.scripts]
+simkivo-model = "simkivo_model.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/simkivo_model"]

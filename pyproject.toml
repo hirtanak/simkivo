@@ -1,0 +1,43 @@
+[project]
+name = "simkivo-workspace"
+version = "0.1.0"
+requires-python = ">=3.12"
+license = "GPL-3.0-only"
+authors = [{ name = "Hiroshi Tanaka" }]
+readme = "README.md"
+license-files = ["LICENSE"]
+description = "HPC simulation platform (monorepo workspace root; each package is published separately)"
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/hirtanak/simkivo"
+Issues = "https://github.com/hirtanak/simkivo/issues"
+
+[tool.uv.workspace]
+members = ["packages/*", "services/*"]
+
+[tool.uv.sources]
+simkivo-scheduler = { workspace = true }
+simkivo-llm = { workspace = true }
+simkivo-model = { workspace = true }
+simkivo-api = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "simkivo-scheduler",
+    "simkivo-llm",
+    "simkivo-model",
+    "simkivo-api",
+    "httpx>=0.27",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["packages", "services"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

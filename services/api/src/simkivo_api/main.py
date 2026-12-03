@@ -19,12 +19,13 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
+from simkivo_llm import allowed_kinds, current_mode, is_online
 from simkivo_scheduler import load_config
 from simkivo_scheduler.check import diagnose
 from simkivo_scheduler.providers import ProviderError
 
 from .auth import COOKIE, CSRF_HEADER, SESSION_TTL_S, Auth, load_secret
-from .chat import ChatService
+from .chat import ChatService, default_kind, default_model
 from .db import ChatSession, ChatStore, Database, Run
 from .events import Broker
 from .products import PRODUCTS
@@ -37,6 +38,7 @@ class ChatMessageIn(BaseModel):
 
 
 class ChatCreate(BaseModel):
+    provider: str | None = None  # ollama | anthropic; default per SIMKIVO_LLM_MODE
     model: str | None = None
 
 
@@ -404,9 +406,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     def create_study_chat(study_id: str, request: Request, user: UserDep,
                           body: ChatCreate | None = None) -> dict:
         _study_call(_studies(request).get, user, study_id)
-        svc = request.app.state.chats
-        model = (body.model if body else None) or svc.provider.model
-        return svc.store.create(user, model, study_id=study_id).to_dict()
+        return _new_chat(request, user, body, study_id)
 
     # --- chat ---------------------------------------------------------------------------
 
@@ -418,23 +418,47 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
 
     ChatDep = Annotated[ChatSession, Depends(get_chat)]
 
+    def _new_chat(request: Request, user: str, body: ChatCreate | None,
+                  study_id: str | None = None) -> dict:
+        """A chat is bound to one provider for its lifetime; the LLM mode decides which exist."""
+        kind = (body.provider if body else None) or default_kind()
+        if kind not in allowed_kinds():
+            raise HTTPException(422, f"LLM provider '{kind}' is not available in "
+                                     f"SIMKIVO_LLM_MODE={current_mode()}")
+        model = (body.model if body else None) or default_model(kind)
+        return request.app.state.chats.store.create(user, model, study_id=study_id,
+                                                    provider=kind).to_dict()
+
     @app.get("/api/chat/config")
     async def chat_config(request: Request) -> dict:
-        p = request.app.state.chats.provider
-        models = [p.model]
-        if hasattr(p, "list_models"):
+        """The LLM mode and, per allowed provider, its models and prices. Nothing is asked of a
+        provider the mode does not allow."""
+        providers = []
+        for kind in allowed_kinds():
+            if kind == "openai_compat":
+                continue  # not implemented yet
             try:
-                models = await p.list_models()
-            except Exception as e:  # noqa: BLE001 - LLM server down: still report the default
-                logging.getLogger(__name__).warning("listing models failed: %s", e)
-        return {"provider": p.name, "default_model": p.model, "models": models,
-                "pricing_usd_per_mtok": {"input": p.pricing.input, "output": p.pricing.output}}
+                p = request.app.state.chats.provider_for(kind)
+            except Exception as e:  # noqa: BLE001 - e.g. SDK not installed: list it as unavailable
+                logging.getLogger(__name__).warning("LLM provider %s unavailable: %s", kind, e)
+                providers.append({"name": kind, "online": is_online(kind), "available": False,
+                                  "error": "not installed or not configured; see the API log"})
+                continue
+            models = [p.model]
+            if hasattr(p, "list_models"):
+                try:
+                    models = await p.list_models()
+                except Exception as e:  # noqa: BLE001 - LLM server down: still report the default
+                    logging.getLogger(__name__).warning("listing models failed: %s", e)
+            providers.append({"name": kind, "online": p.online, "available": True,
+                              "default_model": p.model, "models": models,
+                              "pricing_usd_per_mtok": {"input": p.pricing.input,
+                                                       "output": p.pricing.output}})
+        return {"mode": current_mode(), "default_provider": default_kind(), "providers": providers}
 
     @app.post("/api/chats", status_code=201)
     def create_chat(request: Request, user: UserDep, body: ChatCreate | None = None) -> dict:
-        svc = request.app.state.chats
-        model = (body.model if body else None) or svc.provider.model
-        return svc.store.create(user, model).to_dict()
+        return _new_chat(request, user, body)
 
     @app.get("/api/chats")
     def list_chats(request: Request, user: UserDep) -> list[dict]:

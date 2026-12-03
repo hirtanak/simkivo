@@ -20,7 +20,18 @@ from typing import Any
 from urllib.parse import quote
 
 from pydantic import ValidationError
-from simkivo_llm import LLMError, LLMProvider, Message, ToolCall, ToolSpec, argument_errors
+from simkivo_llm import (
+    LLMError,
+    LLMProvider,
+    Message,
+    ModeError,
+    ToolCall,
+    ToolSpec,
+    allowed,
+    allowed_kinds,
+    argument_errors,
+    current_mode,
+)
 from simkivo_llm import create_provider as _create_provider
 
 from .analysis import change_pct, pareto, rank, verdict
@@ -46,10 +57,30 @@ def _now() -> str:
 DEFAULT_MODEL = os.environ.get("SIMKIVO_LLM_MODEL", "qwen3.5:35b-a3b-q4_K_M")
 
 
-def default_provider(model: str | None = None) -> LLMProvider:
+def default_kind() -> str:
+    """The provider new chats use: SIMKIVO_LLM_TYPE if the mode allows it, else the first one the
+    mode allows (Ollama offline and hybrid, the Claude API online)."""
+    kind = os.environ.get("SIMKIVO_LLM_TYPE")
+    if kind and kind in allowed_kinds():
+        return kind
+    return "anthropic" if current_mode() == "online" else "ollama"
+
+
+def default_model(kind: str) -> str:
+    if kind == "anthropic":
+        return os.environ.get("SIMKIVO_CLAUDE_MODEL", "claude-opus-5-5")
+    return DEFAULT_MODEL
+
+
+def default_provider(kind: str | None = None, model: str | None = None) -> LLMProvider:
+    """Settings from the environment; `create_provider` refuses kinds the LLM mode does not allow."""
+    kind = kind or default_kind()
+    model = model or default_model(kind)
+    if kind == "anthropic":
+        return _create_provider({"type": kind, "model": model,
+                                 "effort": os.environ.get("SIMKIVO_CLAUDE_EFFORT", "medium") or None})
     return _create_provider({
-        "type": os.environ.get("SIMKIVO_LLM_TYPE", "ollama"),
-        "model": model or DEFAULT_MODEL,
+        "type": kind, "model": model,
         "base_url": os.environ.get("SIMKIVO_OLLAMA_URL"),
         "num_ctx": int(os.environ.get("SIMKIVO_LLM_CTX", "32768")),
     })
@@ -608,10 +639,14 @@ def study_context(toolbox: Toolbox) -> str:
         f"  - {t['label']} (id {t['id']}, {t['kind']}, {t['completed']}/{t['runs']} done"
         + (f", best {t['best']['kpi']}={t['best']['value']:g} in {t['best']['label']}" if t["best"] else "")
         + ")" for t in d["trials"]) or "  (no trials yet)"
+    b = d["budget"]
     return f"""
 This chat belongs to the study "{st.name}" (study_id {st.id}, product {st.product}, objectives
 {", ".join(d["objectives"]) or "none"}, baseline run {st.baseline_run_id or "none"}). Tools that
-take study_id use this study when it is omitted. Trials so far:
+take study_id use this study when it is omitted. Runs: {d["runs"]} ({d["completed"]} completed).
+Budget: ${b["spent_usd"]:.2f} spent + ${b["committed_usd"]:.2f} running of ${b["max_cost_usd"]:.2f};
+{b["runs"]} of {b["max_runs"]} runs; {b["core_hours"]} core-hours. This brief was written when the
+turn started: call get_study for current numbers. Trials so far:
 {trials}
 """
 
@@ -675,7 +710,8 @@ def _to_message(m: dict) -> Message:
     return Message(
         role=m["role"], content=m.get("content", ""),
         tool_calls=[ToolCall(c["id"], c["name"], c["arguments"]) for c in m.get("tool_calls") or []],
-        tool_call_id=m.get("tool_call_id"), name=m.get("name"))
+        tool_call_id=m.get("tool_call_id"), name=m.get("name"),
+        raw=m.get("raw"), raw_provider=m.get("raw_provider"))
 
 
 class ChatService:
@@ -683,19 +719,25 @@ class ChatService:
                  provider_factory: Callable[..., LLMProvider] = default_provider) -> None:
         self.store, self.runner, self.broker = store, runner, broker
         self._provider_factory = provider_factory
-        self._providers: dict[str | None, LLMProvider] = {}
+        self._providers: dict[tuple[str, str], LLMProvider] = {}
         self._tasks: dict[str, asyncio.Task] = {}
 
-    def provider_for(self, model: str | None = None) -> LLMProvider:
-        """One provider per model; `None` is the configured default."""
-        if model not in self._providers:
-            p = self._provider_factory(model) if model else self._provider_factory()
-            self._providers[model] = p
-        return self._providers[model]
+    def provider_for(self, kind: str | None = None, model: str | None = None) -> LLMProvider:
+        """One provider per (kind, model). The LLM mode is checked on every call, also for a
+        chat stored while the server ran in another mode."""
+        kind = kind or default_kind()
+        if not allowed(kind):
+            raise ModeError(f"this chat uses '{kind}', which SIMKIVO_LLM_MODE={current_mode()} does "
+                            "not allow" + (" (it would send the conversation outside the site)"
+                                           if kind == "anthropic" else ""))
+        key = (kind, model or default_model(kind))
+        if key not in self._providers:
+            self._providers[key] = self._provider_factory(*key)
+        return self._providers[key]
 
     @property
     def provider(self) -> LLMProvider:
-        return self.provider_for(None)
+        return self.provider_for()
 
     def _emit(self, chat_id: str, **event: Any) -> None:
         chat = self.store.get(chat_id)
@@ -722,6 +764,9 @@ class ChatService:
     def send(self, chat: ChatSession, text: str) -> None:
         if self.busy(chat.id) or chat.pending:
             raise RuntimeError("the assistant is still working or waiting for approval")
+        if not allowed(chat.provider):
+            raise RuntimeError(f"this chat uses '{chat.provider}', which the server's LLM mode "
+                               f"({current_mode()}) does not allow; start a new chat")
         title = chat.title if chat.messages else text.strip().splitlines()[0][:60]
         chat = self._append(chat, {"role": "user", "content": text}, title=title)
         self._tasks[chat.id] = asyncio.create_task(self._loop(chat.id))
@@ -796,7 +841,7 @@ class ChatService:
         try:
             for _ in range(MAX_STEPS):
                 chat = self._set_status(self.store.get(chat_id), "thinking")
-                provider = self.provider_for(chat.model or None)
+                provider = self.provider_for(chat.provider, chat.model or None)
                 messages = [_to_message(m) for m in chat.messages]
                 resp = await provider.chat(messages, tools=specs, system=system)
                 usage = dict(chat.usage or {})
@@ -819,6 +864,9 @@ class ChatService:
                     "role": "assistant", "content": resp.message.content,
                     "tool_calls": [{"id": c.id, "name": c.name, "arguments": c.arguments} for c in calls],
                     "model": resp.model,
+                    # provider-native turn (Claude's blocks with thinking signatures), replayed as is
+                    **({"raw": resp.message.raw, "raw_provider": resp.message.raw_provider}
+                       if resp.message.raw is not None else {}),
                 }, usage=usage)
                 if not calls:
                     self._set_status(chat, "idle")

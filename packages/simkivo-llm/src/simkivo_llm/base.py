@@ -25,6 +25,10 @@ class Message:
     # for role == "tool"
     tool_call_id: str | None = None
     name: str | None = None
+    # provider-native content of an assistant turn (e.g. Claude's blocks with thinking
+    # signatures), replayed unchanged when the same provider continues the conversation
+    raw: Any = None
+    raw_provider: str | None = None
 
 
 @dataclass
@@ -39,12 +43,14 @@ class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
+    cache_write_tokens: int = 0  # included in input_tokens, like cache reads
 
     def __add__(self, other: Usage) -> Usage:
         return Usage(
             self.input_tokens + other.input_tokens,
             self.output_tokens + other.output_tokens,
             self.cache_read_tokens + other.cache_read_tokens,
+            self.cache_write_tokens + other.cache_write_tokens,
         )
 
 
@@ -72,11 +78,13 @@ class Pricing:
     input: float = 0.0
     output: float = 0.0
     cache_read: float = 0.0
+    cache_write: float | None = None  # None = same as input
 
     def cost(self, u: Usage) -> float:
-        uncached = max(u.input_tokens - u.cache_read_tokens, 0)
+        uncached = max(u.input_tokens - u.cache_read_tokens - u.cache_write_tokens, 0)
+        write = self.input if self.cache_write is None else self.cache_write
         return (uncached * self.input + u.cache_read_tokens * self.cache_read
-                + u.output_tokens * self.output) / 1_000_000
+                + u.cache_write_tokens * write + u.output_tokens * self.output) / 1_000_000
 
 
 class LLMError(RuntimeError):
@@ -85,6 +93,8 @@ class LLMError(RuntimeError):
 
 class LLMProvider(ABC):
     name: str
+    # True = sends conversations to a service outside the site (never allowed in offline mode)
+    online: bool = False
     pricing: Pricing = Pricing()
 
     def __init__(self, model: str) -> None:

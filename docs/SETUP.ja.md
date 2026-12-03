@@ -99,6 +99,16 @@ flowchart LR
 
 LLM が無くても、Chat ページ以外はすべて使えます。
 
+**オフラインとオンラインの LLM**：`SIMKIVO_LLM_MODE` で、Chat の会話をどこへ送ってよいかを決めます。
+
+| モード | Chat で使えるもの | サイトの外へデータが出るか |
+|---|---|---|
+| `offline`（既定） | ローカル LLM（Ollama）だけ。Claude API のクライアントは読み込まない | 出ない |
+| `online` | Claude API だけ（既定は `claude-opus-5-5`） | 出る（Anthropic へ） |
+| `hybrid` | 会話を作るときにどちらかを選ぶ | Claude を選んだ会話だけ |
+
+会話は作ったときのプロバイダに固定されます。Claude の会話は `offline` でも読めますが、続けることはできません。Claude API を使うには `pip install 'simkivo-api[online]'`（または `simkivo-llm[anthropic]`）と API キー（5 章）が必要です。ローカルのモデルでは、回答文中の数値の読み違いが Claude より多くなります。ツールが返す表の数値はどちらでも正確です。
+
 ## 3. ネットワークとポート
 
 | 接続元 | 接続先 | ポート | 用途 | 公開範囲 |
@@ -125,7 +135,10 @@ chmod 600 local.env
 |---|---|---|
 | `SIMKIVO_ALLOW` | `127.0.0.1/32,::1/128` | Dashboard に接続できるアドレス範囲（CIDR、カンマ区切り）。LAN を加える場合は例えば `127.0.0.1/32,::1/128,192.168.1.0/24`、または個々のクライアントのアドレス。範囲外からの接続は拒否され、ログに残る |
 | `SIMKIVO_OLLAMA_URL` | `http://localhost:11434` | Ollama の URL。例：`http://192.168.1.20:11434` |
-| `SIMKIVO_LLM_MODEL` | `qwen3.5:35b-a3b-q4_K_M` | Chat の既定モデル |
+| `SIMKIVO_LLM_MODEL` | `qwen3.5:35b-a3b-q4_K_M` | Chat の既定のローカルモデル |
+| `SIMKIVO_LLM_MODE` | `offline` | `offline`、`online`、`hybrid`（2 章の LLM ホストを参照） |
+| `SIMKIVO_CLAUDE_MODEL` / `SIMKIVO_CLAUDE_EFFORT` | `claude-opus-5-5` / `medium` | オンラインの会話で使う Claude のモデルと effort（`low`〜`max`） |
+| `SIMKIVO_STUDY_BUDGET_USD` / `SIMKIVO_STUDY_MAX_RUNS` | `100` / `1000` | スタディの予算の既定値（スタディごとに変更できる） |
 | `SIMKIVO_CLUSTERS` | `examples/clusters.yaml` | クラスタの登録ファイル。実際の設定はリポジトリの外に置く（例：`~/.config/simkivo/clusters.yaml`） |
 | `SIMKIVO_HTTPS_PORT` / `SIMKIVO_HTTP_PORT` | `8443` / `8080` | Dashboard のポート（`SIMKIVO_HTTP_PORT=` で転送を無効化） |
 
@@ -158,6 +171,7 @@ ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
 | AWS ParallelCluster | `pcluster` CLI と、AWS の通常の資格情報（`clusters.yaml` の `profile`、環境変数、SSO） | `~/.aws/` |
 | Azure CycleCloud | 状態の取得は REST の Basic 認証で、`credentials_env` で指定した環境変数から読む（既定 `CYCLECLOUD_CREDENTIALS=user:password`）。起動・停止は `cyclecloud initialize` 済みの `cyclecloud` CLI | 環境変数または `local.env`（権限 600）、CycleCloud CLI の設定 |
 | Ollama | 認証なし（4 章を参照） | – |
+| Claude API（online / hybrid モード） | `ANTHROPIC_API_KEY`、または API を動かすユーザーの `ant auth login` のプロファイル | 環境変数または `local.env`（権限 600）。リポジトリには置かない |
 
 補足：
 

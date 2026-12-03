@@ -2589,18 +2589,25 @@ dependencies = [
     { name = "vtk" },
 ]
 
+[package.optional-dependencies]
+online = [
+    { name = "simkivo-llm", extra = ["anthropic"] },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.13" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "simkivo-llm", editable = "packages/simkivo-llm" },
+    { name = "simkivo-llm", extras = ["anthropic"], marker = "extra == 'online'", editable = "packages/simkivo-llm" },
     { name = "simkivo-model", editable = "packages/simkivo-model" },
     { name = "simkivo-scheduler", editable = "packages/simkivo-scheduler" },
     { name = "sqlalchemy", specifier = ">=2.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
     { name = "vtk", specifier = ">=9.3" },
 ]
+provides-extras = ["online"]
 
 [[package]]
 name = "simkivo-llm"
@@ -2618,7 +2625,7 @@ anthropic = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=0.70" },
+    { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=2.16" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "jsonschema", specifier = ">=4.23" },
 ]
@@ -2678,7 +2685,7 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "ruff" },
     { name = "simkivo-api" },
-    { name = "simkivo-llm" },
+    { name = "simkivo-llm", extra = ["anthropic"] },
     { name = "simkivo-model" },
     { name = "simkivo-scheduler" },
 ]
@@ -2692,7 +2699,7 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=0.24" },
     { name = "ruff", specifier = ">=0.6" },
     { name = "simkivo-api", editable = "services/api" },
-    { name = "simkivo-llm", editable = "packages/simkivo-llm" },
+    { name = "simkivo-llm", extras = ["anthropic"], editable = "packages/simkivo-llm" },
     { name = "simkivo-model", editable = "packages/simkivo-model" },
     { name = "simkivo-scheduler", editable = "packages/simkivo-scheduler" },
 ]

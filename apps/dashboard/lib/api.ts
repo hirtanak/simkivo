@@ -213,8 +213,26 @@ export interface Chat {
   usage: { input_tokens?: number; output_tokens?: number; cost_usd?: number };
   updated_at: string;
   study_id: string | null;
+  /** LLM provider kind the chat is bound to: ollama (local) | anthropic (Claude API, online) */
+  provider: string;
 }
 export type ChatSummary = Omit<Chat, "messages">;
+
+export interface LlmProvider {
+  name: string;
+  /** sends the conversation outside the site */
+  online: boolean;
+  available: boolean;
+  default_model?: string;
+  models?: string[];
+  pricing_usd_per_mtok?: { input: number; output: number };
+  error?: string;
+}
+export interface ChatConfig {
+  mode: "offline" | "online" | "hybrid";
+  default_provider: string;
+  providers: LlmProvider[];
+}
 
 export type TrialKind = "doe" | "manual" | "refine" | "import";
 export interface Best { run_id: string; label: string; kpi: string; value: number }

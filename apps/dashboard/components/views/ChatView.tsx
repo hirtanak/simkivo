@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import Markdown from "@/components/Markdown";
 import StatusBadge from "@/components/StatusBadge";
 import {
-  api, useChat, useRuns, type Chat, type ChatMessage, type ChatPreview, type ChatSummary,
+  api, useChat, useRuns, type Chat, type ChatConfig, type ChatMessage, type ChatPreview, type ChatSummary,
   type ChatToolCall, type Run,
 } from "@/lib/api";
 import { ago, fmt } from "@/lib/format";
@@ -40,8 +40,9 @@ export default function ChatView() {
   const router = useRouter();
   const chatId = params.get("id");
   const [chats, setChats] = useState<ChatSummary[]>([]);
-  const [models, setModels] = useState<string[]>([]);
-  const [model, setModel] = useState("");
+  const [config, setConfig] = useState<ChatConfig | null>(null);
+  // "<provider>|<model>"
+  const [choice, setChoice] = useState("");
   const { chat, running, error, setError } = useChat(chatId);
   const { runs } = useRuns();
   const [text, setText] = useState(() => {
@@ -59,9 +60,11 @@ export default function ChatView() {
   const reloadChats = () => api<ChatSummary[]>("/chats").then(setChats).catch(() => {});
   useEffect(() => {
     reloadChats();
-    api<{ default_model: string; models: string[] }>("/chat/config").then((c) => {
-      setModels(c.models);
-      setModel(c.default_model);
+    api<ChatConfig>("/chat/config").then((c) => {
+      setConfig(c);
+      const p = c.providers.find((x) => x.name === c.default_provider && x.available)
+        ?? c.providers.find((x) => x.available);
+      if (p?.default_model) setChoice(`${p.name}|${p.default_model}`);
     }).catch((e) => setError(String(e)));
   }, [setError]);
   useEffect(() => { if (chat) reloadChats(); }, [chat?.status, chat?.title]);
@@ -69,7 +72,8 @@ export default function ChatView() {
     [chat?.messages.length, chat?.status, running]);
 
   async function newChat(): Promise<string> {
-    const c = await api<Chat>("/chats", { method: "POST", body: JSON.stringify({ model }) });
+    const [provider, model] = choice.split("|");
+    const c = await api<Chat>("/chats", { method: "POST", body: JSON.stringify({ provider, model }) });
     router.push(`/chat?id=${c.id}`);
     reloadChats();
     return c.id;
@@ -100,7 +104,9 @@ export default function ChatView() {
   const toolResults = new Map((chat?.messages ?? []).filter((m) => m.role === "tool")
     .map((m) => [m.tool_call_id!, m]));
   const working = chat?.status === "thinking";
-  const locked = working || chat?.status === "waiting_approval" || busy;
+  const allowedProviders = new Set((config?.providers ?? []).map((p) => p.name));
+  const blocked = !!chat && !!config && !allowedProviders.has(chat.provider);
+  const locked = working || chat?.status === "waiting_approval" || busy || blocked;
 
   return (
     <div className="chat-layout">
@@ -108,16 +114,28 @@ export default function ChatView() {
         <div className="stack" style={{ gap: 8 }}>
           <button className="primary" onClick={() => newChat()}>New chat</button>
           <label className="field">Model
-            <select value={model} onChange={(e) => setModel(e.target.value)}>
-              {models.map((m) => <option key={m}>{m}</option>)}
+            <select value={choice} onChange={(e) => setChoice(e.target.value)}>
+              {(config?.providers ?? []).filter((p) => p.available).map((p) => (
+                <optgroup key={p.name} label={p.online ? "Claude API (online)" : "Local LLM (offline)"}>
+                  {(p.models ?? []).map((m) => <option key={m} value={`${p.name}|${m}`}>{m}</option>)}
+                </optgroup>
+              ))}
             </select>
           </label>
+          {config && (
+            <span className="muted" style={{ fontSize: 11 }} title="SIMKIVO_LLM_MODE on the server">
+              {config.mode === "offline" ? "Offline: local LLM only, nothing leaves the site"
+                : config.mode === "online" ? "Online: Claude API (conversations are sent to Anthropic)"
+                : "Hybrid: local LLM or Claude API per chat"}
+            </span>
+          )}
         </div>
         <nav className="stack" style={{ gap: 2, marginTop: 12 }}>
           {chats.map((c) => (
             <Link key={c.id} href={`/chat?id=${c.id}`} className={`chat-item${c.id === chatId ? " active" : ""}`}>
               <span className="chat-title">{c.title}</span>
-              <span className="muted" style={{ fontSize: 11 }}>{c.study_id ? "study · " : ""}{c.model.split(":")[0]} · {ago(c.updated_at)}</span>
+              <span className="muted" style={{ fontSize: 11 }}>{c.study_id ? "study · " : ""}
+                {c.provider === "anthropic" ? "☁ " : ""}{c.model.split(":")[0]} · {ago(c.updated_at)}</span>
             </Link>
           ))}
         </nav>
@@ -129,6 +147,12 @@ export default function ChatView() {
             In study: <Link href={`/studies?id=${chat.study_id}&tab=chats`}>
               {studyName ?? "open the study"}</Link>
           </div>
+        )}
+        {blocked && (
+          <p className="error" style={{ margin: "0 0 8px" }}>
+            This chat uses {chat!.provider === "anthropic" ? "the Claude API (online)" : chat!.provider},
+            which the server&apos;s LLM mode ({config!.mode}) does not allow. It stays readable; start a new chat to continue.
+          </p>
         )}
         <div className="chat-scroll">
           {!chat && (

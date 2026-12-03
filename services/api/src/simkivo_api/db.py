@@ -137,6 +137,8 @@ class ChatSession(Base):
     owner_id: Mapped[str] = mapped_column(String(64), index=True, default="local")
     title: Mapped[str] = mapped_column(String(200), default="New chat")
     model: Mapped[str] = mapped_column(String(100), default="")
+    # LLM provider kind (ollama | anthropic); fixed for the chat's lifetime
+    provider: Mapped[str] = mapped_column(String(20), default="ollama", server_default="ollama")
     messages: Mapped[list] = mapped_column(JSON, default=list)
     # tool calls waiting for the user's approval: {"calls": [...]} or None
     pending: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -162,9 +164,11 @@ class ChatStore:
     def __init__(self, db: Database) -> None:
         self.db = db
 
-    def create(self, owner: str, model: str, study_id: str | None = None) -> ChatSession:
+    def create(self, owner: str, model: str, study_id: str | None = None,
+               provider: str = "ollama") -> ChatSession:
         with self.db.session() as s:
-            c = ChatSession(owner_id=owner, model=model, messages=[], usage={}, study_id=study_id)
+            c = ChatSession(owner_id=owner, model=model, messages=[], usage={}, study_id=study_id,
+                            provider=provider)
             s.add(c)
             s.commit()
             s.refresh(c)

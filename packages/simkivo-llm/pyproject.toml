@@ -17,7 +17,7 @@ Homepage = "https://github.com/hirtanak/simkivo"
 Issues = "https://github.com/hirtanak/simkivo/issues"
 
 [project.optional-dependencies]
-anthropic = ["anthropic>=0.70"]
+anthropic = ["anthropic>=2.16"]
 
 [project.scripts]
 simkivo-llm = "simkivo_llm.cli:main"

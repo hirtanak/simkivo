@@ -2,7 +2,16 @@ import json
 
 import httpx
 import pytest
-from simkivo_llm import Message, Pricing, Tool, ToolSpec, Usage, create_provider, run_tools
+from simkivo_llm import (
+    Message,
+    ModeError,
+    Pricing,
+    Tool,
+    ToolSpec,
+    Usage,
+    create_provider,
+    run_tools,
+)
 from simkivo_llm.ollama import OllamaProvider
 
 
@@ -87,7 +96,8 @@ def test_registry_and_pricing(monkeypatch):
     p = create_provider({"type": "ollama", "model": "x"})
     url = p._client.base_url
     assert (url.scheme, url.host, url.port) == ("http", "ollama.example", 11434)
-    with pytest.raises(NotImplementedError):
+    monkeypatch.delenv("SIMKIVO_LLM_MODE", raising=False)  # default: offline
+    with pytest.raises(ModeError):
         create_provider({"type": "anthropic", "model": "x"})
     cost = Pricing(input=4, output=20, cache_read=0.2).cost(
         Usage(input_tokens=20_000, output_tokens=2_000, cache_read_tokens=15_000))

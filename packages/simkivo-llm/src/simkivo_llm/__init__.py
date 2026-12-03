@@ -10,23 +10,39 @@ from .base import (
     ToolSpec,
     Usage,
 )
-from .registry import available, create_provider, register
+from .registry import (
+    MODES,
+    ModeError,
+    allowed,
+    allowed_kinds,
+    available,
+    create_provider,
+    current_mode,
+    is_online,
+    register,
+)
 
 __all__ = [
+    "MODES",
     "AgentResult",
     "ChatResponse",
     "LLMError",
     "LLMProvider",
     "Message",
+    "ModeError",
     "Pricing",
     "StreamEvent",
     "Tool",
     "ToolCall",
     "ToolSpec",
     "Usage",
+    "allowed",
+    "allowed_kinds",
     "argument_errors",
     "available",
     "create_provider",
+    "current_mode",
+    "is_online",
     "register",
     "run_tools",
 ]

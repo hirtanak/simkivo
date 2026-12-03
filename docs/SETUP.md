@@ -93,6 +93,16 @@ The cluster only needs SSH access. Nothing on the cluster connects back to the s
 
 Without an LLM, everything except the Chat page works.
 
+**Offline and online LLMs.** `SIMKIVO_LLM_MODE` decides where chat conversations may go:
+
+| Mode | Chat providers | Data leaves the site |
+|---|---|---|
+| `offline` (default) | Local LLM (Ollama) only. The Claude API client is never loaded | No |
+| `online` | Claude API only (`claude-opus-5-5` by default) | Yes, to Anthropic |
+| `hybrid` | Either, chosen per chat when it is created | Only for Claude chats |
+
+A chat stays bound to its provider: a Claude chat can still be read in `offline` mode but not continued. The Claude API needs `pip install 'simkivo-api[online]'` (or `simkivo-llm[anthropic]`) and an API key (section 5). With a local model the numbers in answers are less reliable than with Claude; the tables the tools return are exact either way.
+
 ## 3. Network and ports
 
 | From | To | Port | Purpose | Exposure |
@@ -119,7 +129,10 @@ chmod 600 local.env
 |---|---|---|
 | `SIMKIVO_ALLOW` | `127.0.0.1/32,::1/128` | Comma-separated CIDRs that may connect to the dashboard. Add your LAN, for example `127.0.0.1/32,::1/128,192.168.1.0/24`, or single client addresses. Other sources are refused and logged |
 | `SIMKIVO_OLLAMA_URL` | `http://localhost:11434` | Ollama endpoint, for example `http://192.168.1.20:11434` |
-| `SIMKIVO_LLM_MODEL` | `qwen3.5:35b-a3b-q4_K_M` | Default chat model |
+| `SIMKIVO_LLM_MODEL` | `qwen3.5:35b-a3b-q4_K_M` | Default local chat model |
+| `SIMKIVO_LLM_MODE` | `offline` | `offline`, `online` or `hybrid` (see section 2, LLM host) |
+| `SIMKIVO_CLAUDE_MODEL` / `SIMKIVO_CLAUDE_EFFORT` | `claude-opus-5-5` / `medium` | Claude model and effort (`low` to `max`) for online chats |
+| `SIMKIVO_STUDY_BUDGET_USD` / `SIMKIVO_STUDY_MAX_RUNS` | `100` / `1000` | Default study budget (each study can override it) |
 | `SIMKIVO_CLUSTERS` | `examples/clusters.yaml` | Cluster registry. Keep your real one outside the repository, for example `~/.config/simkivo/clusters.yaml` |
 | `SIMKIVO_HTTPS_PORT` / `SIMKIVO_HTTP_PORT` | `8443` / `8080` | Dashboard ports (`SIMKIVO_HTTP_PORT=` disables the redirect) |
 
@@ -152,6 +165,7 @@ ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
 | AWS ParallelCluster | `pcluster` CLI with the normal AWS credential chain (`profile` in `clusters.yaml`, environment, SSO) | `~/.aws/` |
 | Azure CycleCloud | Status: REST with basic auth from the environment variable named by `credentials_env` (default `CYCLECLOUD_CREDENTIALS=user:password`). Start and stop: the `cyclecloud` CLI after `cyclecloud initialize` | Environment or `local.env` (mode 600), CycleCloud CLI config |
 | Ollama | None (see section 4) | – |
+| Claude API (online and hybrid modes) | `ANTHROPIC_API_KEY`, or an `ant auth login` profile of the user running the API | Environment or `local.env` (mode 600); never in the repository |
 
 Notes:
 

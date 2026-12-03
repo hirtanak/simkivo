@@ -1,0 +1,75 @@
+import sqlite3
+
+from alembic.autogenerate import compare_metadata
+from alembic.runtime.migration import MigrationContext
+from simkivo_api import auth, migrate  # noqa: F401  (auth registers the users model)
+from simkivo_api.db import Base, Database, Run
+from sqlalchemy import create_engine
+
+# Schema as v0.1.0 created it (Base.metadata.create_all), without alembic_version.
+V010_SCHEMA = """
+CREATE TABLE runs (id VARCHAR(32) NOT NULL, owner_id VARCHAR(64) NOT NULL,
+  label VARCHAR(200) NOT NULL, product VARCHAR(50) NOT NULL, params JSON NOT NULL,
+  options JSON NOT NULL, cluster VARCHAR(100) NOT NULL, ntasks INTEGER NOT NULL,
+  state VARCHAR(20) NOT NULL, job_id VARCHAR(100), workdir VARCHAR(500), kpis JSON NOT NULL,
+  build_info JSON NOT NULL, error TEXT, created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL, finished_at DATETIME, PRIMARY KEY (id));
+CREATE INDEX ix_runs_state ON runs (state);
+CREATE INDEX ix_runs_owner_id ON runs (owner_id);
+CREATE INDEX ix_runs_product ON runs (product);
+CREATE TABLE chat_sessions (id VARCHAR(32) NOT NULL, owner_id VARCHAR(64) NOT NULL,
+  title VARCHAR(200) NOT NULL, model VARCHAR(100) NOT NULL, messages JSON NOT NULL,
+  pending JSON, status VARCHAR(20) NOT NULL, usage JSON NOT NULL, created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL, PRIMARY KEY (id));
+CREATE INDEX ix_chat_sessions_owner_id ON chat_sessions (owner_id);
+CREATE TABLE users (id VARCHAR(64) NOT NULL, password_hash VARCHAR(300) NOT NULL,
+  session_version INTEGER NOT NULL, created_at DATETIME NOT NULL, PRIMARY KEY (id));
+INSERT INTO runs VALUES ('abc123', 'local', 'Screen D01', 'motorbike_screen', '{"tilt": 30}',
+  '{}', 'dev', 4, 'COMPLETED', '7', '/w', '{"Cd": 0.41}', '{}', NULL,
+  '2026-12-01 00:00:00', '2026-12-01 01:00:00', '2026-12-01 01:00:00');
+"""
+
+
+def _v010_db(path):
+    with sqlite3.connect(path) as conn:
+        conn.executescript(V010_SCHEMA)
+
+
+def test_new_database_is_at_head(tmp_path):
+    db = Database(f"sqlite:///{tmp_path / 'new.db'}")
+    assert migrate.current(db.engine) == migrate.head()
+    assert not list(tmp_path.glob("*.bak-*"))
+
+
+def test_v010_database_is_stamped_and_keeps_data(tmp_path):
+    path = tmp_path / "simkivo.db"
+    _v010_db(path)
+    db = Database(f"sqlite:///{path}")
+    assert migrate.current(db.engine) == migrate.head()
+    run = db.get("abc123")
+    assert run is not None and run.kpis == {"Cd": 0.41} and run.params == {"tilt": 30}
+    # opening again is a no-op
+    Database(f"sqlite:///{path}")
+    assert migrate.current(db.engine) == migrate.head()
+
+
+def test_backup_before_upgrading_an_older_revision(tmp_path):
+    path = tmp_path / "simkivo.db"
+    _v010_db(path)
+    engine = create_engine(f"sqlite:///{path}")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+        conn.exec_driver_sql(f"INSERT INTO alembic_version VALUES ('{migrate.BASELINE}')")
+    migrate.upgrade(engine)
+    backups = list(tmp_path.glob("simkivo.db.bak-*"))
+    assert (backups == [tmp_path / f"simkivo.db.bak-{migrate.BASELINE}"]) == (
+        migrate.head() != migrate.BASELINE)
+
+
+def test_models_match_migrations(tmp_path):
+    """A model change without a matching revision fails here."""
+    db = Database(f"sqlite:///{tmp_path / 'm.db'}")
+    with db.engine.connect() as conn:
+        diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
+    assert diff == [], diff
+    assert Run.__tablename__ in Base.metadata.tables

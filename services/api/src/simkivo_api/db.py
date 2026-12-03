@@ -1,4 +1,8 @@
-"""Run records. SQLite for the personal setup; the schema already carries owner_id for multi-user."""
+"""Run records. SQLite for the personal setup; the schema already carries owner_id for multi-user.
+
+The schema is owned by the Alembic revisions in `migrations/` (see `migrate.py`): a model change
+here needs a new revision, which `test_migrations` checks.
+"""
 
 from __future__ import annotations
 
@@ -56,7 +60,9 @@ class Database:
     def __init__(self, url: str) -> None:
         self.engine = create_engine(url, connect_args={"check_same_thread": False}
                                     if url.startswith("sqlite") else {})
-        Base.metadata.create_all(self.engine)
+        from .migrate import upgrade
+
+        upgrade(self.engine)
         self.session = sessionmaker(self.engine, expire_on_commit=False)
 
     def get(self, run_id: str) -> Run | None:
@@ -139,7 +145,6 @@ class ChatSession(Base):
 class ChatStore:
     def __init__(self, db: Database) -> None:
         self.db = db
-        Base.metadata.create_all(db.engine)
 
     def create(self, owner: str, model: str) -> ChatSession:
         with self.db.session() as s:

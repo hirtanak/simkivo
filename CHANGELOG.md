@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (0.1.1)
+
+**English**
+
+- **Database migrations** (Alembic): the API upgrades the schema when it starts and keeps a copy of the previous database (`simkivo.db.bak-<revision>`). A v0.1.0 database is recognised and upgraded in place. `simkivo-api db current | upgrade | history`.
+
+**日本語**
+
+- **データベースのマイグレーション**（Alembic）：API の起動時にスキーマを最新にし、更新前のデータベースの複製（`simkivo.db.bak-<リビジョン>`）を残す。v0.1.0 のデータベースもそのまま更新できる。`simkivo-api db current | upgrade | history`。
+
 ## 0.1.0 — first public release
 
 **English**

@@ -22,3 +22,5 @@ __pycache__/
 node_modules/
 .next/
 .DS_Store
+# local design notes for unreleased versions (dev branch stays local)
+docs/design/

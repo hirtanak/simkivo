@@ -1,4 +1,5 @@
-"""`simkivo-api user ...`: manage dashboard logins (works while the server is running)."""
+"""`simkivo-api user ...`: manage dashboard logins (works while the server is running).
+`simkivo-api db ...`: show or apply schema migrations."""
 
 from __future__ import annotations
 
@@ -12,10 +13,35 @@ from .auth import Auth, load_secret
 from .db import Database
 
 
-def _auth() -> Auth:
+def _data_dir() -> Path:
     data_dir = Path(os.environ.get("SIMKIVO_DATA", "var"))
     data_dir.mkdir(parents=True, exist_ok=True)
+    return data_dir
+
+
+def _auth() -> Auth:
+    data_dir = _data_dir()
     return Auth(Database(f"sqlite:///{data_dir / 'simkivo.db'}"), load_secret(data_dir))
+
+
+def db_command(argv: list[str]) -> int:
+    from sqlalchemy import create_engine
+
+    from . import migrate
+
+    ap = argparse.ArgumentParser(prog="simkivo-api db")
+    ap.add_argument("cmd", choices=["current", "upgrade", "history"])
+    args = ap.parse_args(argv)
+    if args.cmd == "history":
+        print("\n".join(migrate.history()))
+        return 0
+    engine = create_engine(f"sqlite:///{_data_dir() / 'simkivo.db'}")
+    if args.cmd == "current":
+        rev = migrate.current(engine)
+        print(f"{rev or '(none)'} (latest: {migrate.head()})")
+    else:
+        print(f"at {migrate.upgrade(engine)}")
+    return 0
 
 
 def _password(args: argparse.Namespace) -> str:

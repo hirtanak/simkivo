@@ -2,6 +2,7 @@
 
     uv run simkivo-api                      # serve on http://127.0.0.1:8000
     uv run simkivo-api user add NAME        # create a login (prompts for the password)
+    uv run simkivo-api db current|upgrade|history   # schema migrations
 
 Bind to localhost only: browsers reach it through the dashboard's HTTPS server.
 """
@@ -318,6 +319,10 @@ def run() -> None:
         from .cli import user_command
 
         sys.exit(user_command(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "db":
+        from .cli import db_command
+
+        sys.exit(db_command(sys.argv[2:]))
     import uvicorn
 
     # proxy_headers: trust X-Forwarded-* from the local dashboard proxy only

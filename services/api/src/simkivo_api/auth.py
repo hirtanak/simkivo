@@ -80,7 +80,6 @@ def load_secret(data_dir: Path) -> bytes:
 class Auth:
     def __init__(self, db: Database, secret: bytes) -> None:
         self.db, self.secret = db, secret
-        Base.metadata.create_all(db.engine)
         self._fails: dict[str, deque[float]] = defaultdict(deque)
 
     # users ---------------------------------------------------------------------------

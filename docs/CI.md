@@ -6,7 +6,7 @@
 |---|---|---|
 | [`ci.yml`](../.github/workflows/ci.yml) | Every push to `main`, every pull request, manual | **python**: Ubuntu 24.04, Python from `.python-version` (3.12), exact versions from `uv.lock` (`uv sync --locked`), `ruff check`, `pytest`. **dashboard**: Node 22, `npm ci`, `tsc --noEmit`, `npm run build`. **audit**: `pip-audit` and `npm audit` |
 | [`release.yml`](../.github/workflows/release.yml) | Push of a tag `vX.Y.Z` | Checks that the tag matches every package version and that `CHANGELOG.md` has a section for it, builds the Python wheels and source distributions, then creates the GitHub Release with them (release notes taken from `CHANGELOG.md`). The release job waits for approval in the `release` environment |
-| [`integration.yml`](../.github/workflows/integration.yml) | Mondays 03:17 UTC, manual | Builds the Docker dev clusters, installs OpenCourant, runs `simkivo check` and one crash box (Slurm) plus one short OpenFOAM motorBike job (PBS). Takes 30 to 60 min |
+| [`integration.yml`](../.github/workflows/integration.yml) | Mondays 03:17 UTC, manual | Builds the Docker dev clusters, installs OpenCourant, runs `simkivo check` and one crash box (Slurm) plus one short OpenFOAM motorBike job (PBS). About 10 min |
 | [`dependabot.yml`](../.github/dependabot.yml) | Weekly (Docker monthly) | Update pull requests for uv, npm, GitHub Actions and the dev-cluster base images |
 
 Design rules:
@@ -38,7 +38,7 @@ uv sync --locked && uv run ruff check . && uv run pytest -q
 | Settings → Rules → Rulesets | Ruleset for `main`: block force pushes and deletion, **require status checks** `Python (lint + tests)`, `Dashboard (types + build)`. Pull requests optional while working alone (allow yourself to bypass) |
 | Settings → Advanced Security | Dependabot alerts and security updates: **on**. After making the repository public: CodeQL default setup, secret scanning with push protection, private vulnerability reporting: **on** |
 
-Minutes: on a private repository the Free plan includes 2,000 Linux minutes per month (CI uses about 5 to 8 per run, the integration test about 45). Public repositories use standard runners for free.
+Minutes: on a private repository the Free plan includes 2,000 Linux minutes per month (CI uses about 5 to 8 per run, the integration test about 10). Public repositories use standard runners for free.
 
 ---
 
@@ -48,7 +48,7 @@ Minutes: on a private repository the Free plan includes 2,000 Linux minutes per 
 |---|---|---|
 | [`ci.yml`](../.github/workflows/ci.yml) | `main` への push、すべての Pull Request、手動 | **python**：Ubuntu 24.04、Python は `.python-version`（3.12）、依存は `uv.lock` どおり（`uv sync --locked`）、`ruff check`、`pytest`。**dashboard**：Node 22、`npm ci`、`tsc --noEmit`、`npm run build`。**audit**：`pip-audit` と `npm audit` |
 | [`release.yml`](../.github/workflows/release.yml) | タグ `vX.Y.Z` の push | タグとすべてのパッケージのバージョンが一致すること、`CHANGELOG.md` にその版の節があることを確認し、Python の wheel と sdist を作って GitHub Release を作成（リリースノートは `CHANGELOG.md` から）。Release を作るジョブは `release` 環境での承認を待つ |
-| [`integration.yml`](../.github/workflows/integration.yml) | 毎週月曜 03:17 UTC、手動 | Docker の開発用クラスタを作り、OpenCourant を導入し、`simkivo check`、クラッシュボックス 1 件（Slurm）、短い OpenFOAM の motorBike 1 件（PBS）を流す。30〜60 分 |
+| [`integration.yml`](../.github/workflows/integration.yml) | 毎週月曜 03:17 UTC、手動 | Docker の開発用クラスタを作り、OpenCourant を導入し、`simkivo check`、クラッシュボックス 1 件（Slurm）、短い OpenFOAM の motorBike 1 件（PBS）を流す。約 10 分 |
 | [`dependabot.yml`](../.github/dependabot.yml) | 毎週（Docker は毎月） | uv・npm・GitHub Actions・開発用クラスタのベースイメージの更新 PR |
 
 方針：
@@ -80,4 +80,4 @@ uv sync --locked && uv run ruff check . && uv run pytest -q
 | Settings → Rules → Rulesets | `main` 用：強制 push と削除を禁止、ステータスチェック `Python (lint + tests)` と `Dashboard (types + build)` の成功を**必須**。一人で開発している間は PR を必須にせず、自分は例外（bypass）にしてよい |
 | Settings → Advanced Security | Dependabot alerts と security updates を**有効**。Public 化後に CodeQL（default setup）、Secret scanning と push protection、Private vulnerability reporting を**有効** |
 
-実行時間：Private のリポジトリでは無料プランで Linux 月 2,000 分（CI は 1 回 5〜8 分、結合テストは約 45 分）。Public なら標準の実行環境は無料。
+実行時間：Private のリポジトリでは無料プランで Linux 月 2,000 分（CI は 1 回 5〜8 分、結合テストは約 10 分）。Public なら標準の実行環境は無料。

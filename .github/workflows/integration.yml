@@ -1,6 +1,6 @@
 # End-to-end check on the bundled Docker clusters: build Slurm and PBS, install OpenCourant,
 # run the cluster check, one crash box and one short OpenFOAM motorBike job.
-# Slow (image builds take 15-25 min), so it runs weekly and on demand only.
+# About 10 min (mostly image builds), so it runs weekly and on demand only.
 name: Integration (dev clusters)
 
 on:

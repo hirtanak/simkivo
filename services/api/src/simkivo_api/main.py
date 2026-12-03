@@ -26,6 +26,7 @@ from simkivo_scheduler.config import Config
 from simkivo_scheduler.providers import ProviderError
 
 from .auth import COOKIE, CSRF_HEADER, SESSION_TTL_S, Auth, load_secret
+from .autostop import AutoStop
 from .chat import ChatService, default_kind, default_model
 from .cloud import CloudService
 from .clusters import ClusterRegistry
@@ -169,6 +170,9 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         app.state.clusters = ClusterRegistry(db, config, data_dir, runner)
         app.state.cloud = CloudService(db, app.state.clusters, broker, data_dir,
                                        **({"loader": cloud_loader} if cloud_loader else {}))
+        app.state.autostop = AutoStop(db, config, runner, broker)
+        app.state.cloud.autostop = app.state.autostop
+        app.state.autostop.start()
         app.state.auth = Auth(db, load_secret(data_dir))
         runner.resume_all()
         # chats interrupted by a restart are not resumable mid-turn
@@ -176,6 +180,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             chats.store.update(c.id, status="error")
         yield
         await chats.close()
+        await app.state.autostop.close()
         await app.state.cloud.close()
         await runner.close()
 
@@ -241,7 +246,10 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                  "host": getattr(c.transport, "host", "local"),
                  "price_per_core_hour": c.price_per_core_hour,
                  "max_tasks_per_node": c.max_tasks_per_node,
-                 "source": request.app.state.clusters.source(n)}
+                 "source": request.app.state.clusters.source(n),
+                 "auto_stop_idle_minutes": c.auto_stop_idle_minutes,
+                 # cloud clusters: last seen state and idle time (None on-premises)
+                 "cloud_status": request.app.state.autostop.status(n)}
                 for n, c in request.app.state.config.clusters.items()]
 
     def _registry_call(fn, *args):

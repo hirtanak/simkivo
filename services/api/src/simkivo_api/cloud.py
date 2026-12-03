@@ -87,6 +87,7 @@ class CloudService:
         self.workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._load = loader
         self._tasks: dict[str, asyncio.Task] = {}
+        self.autostop: Any = None  # set by the app: started clusters count as active
         with db.session() as s:  # an API restart stops whatever was running
             for op in s.scalars(select(Operation).where(Operation.state == "running")):
                 op.state, op.error = "interrupted", "the API restarted during this operation"
@@ -275,6 +276,8 @@ class CloudService:
             self.registry.ensure_idle(name)
 
         async def work(progress):
+            if action == "start" and self.autostop:
+                self.autostop.touch(name)
             provider = runner.cluster(name).provider
             await progress(action, "running", "this can take several minutes")
             await (provider.ensure_ready() if action == "start" else provider.stop())

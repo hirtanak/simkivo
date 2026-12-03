@@ -45,8 +45,11 @@ class Product:
     results: list[str]
     kpis: Callable[..., dict]  # (results dir, options, params) -> KPIs
     series: Callable[[Path, dict], dict]
-    # KPI keys shown in tables, with unit and whether higher is better
+    # KPI keys shown in tables: (key, unit, better) with better "lower" | "higher" | "none"
+    # ("none" = diagnostic, e.g. the cell count: shown, never ranked or optimised)
     kpi_columns: list[tuple[str, str, str]] = field(default_factory=list)
+    # default objectives for studies and ranking, most important first (keys of kpi_columns)
+    objectives: list[str] = field(default_factory=list)
     # 3D views for the viewer: (results dir, options) -> {view name: mesh json}
     meshes: Callable[[Path, dict], dict[str, dict]] | None = None
     # live progress while RUNNING: a shell command run in the job workdir, and a parser
@@ -63,7 +66,12 @@ class Product:
             "options_schema": self.options.model_json_schema(),
             "defaults": {"params": self.params().model_dump(), "options": self.options().model_dump()},
             "kpi_columns": [{"key": k, "unit": u, "better": b} for k, u, b in self.kpi_columns],
+            "objectives": self.objectives,
         }
+
+    @property
+    def better(self) -> dict[str, str]:
+        return {k: b for k, _, b in self.kpi_columns}
 
 
 def _read(path: Path) -> str:
@@ -352,14 +360,16 @@ PRODUCTS: dict[str, Product] = {
         kpi_columns=[("absorbed_energy_J", "J", "higher"), ("max_crush_mm", "mm", "lower"),
                      ("peak_force_kN", "kN", "lower"), ("mean_force_kN", "kN", "higher"),
                      ("crush_force_efficiency", "", "higher")],
+        objectives=["absorbed_energy_J", "peak_force_kN"],
     ),
     "ahmed": Product(
         name="ahmed", title="Ahmed body (external aero)", solver="openfoam",
         params=AhmedParams, options=AeroOptions, build_args=_aero_build,
         results=[_COEFF, "log.checkMesh", "VTK", "job*.out"],
         kpis=_aero_kpis, series=_aero_series, meshes=_aero_meshes,
-        kpi_columns=[("Cd", "", "lower"), ("Cl", "", "lower"), ("cells", "", "higher"),
-                     ("iterations", "", "higher")],
+        kpi_columns=[("Cd", "", "lower"), ("Cl", "", "lower"), ("cells", "", "none"),
+                     ("iterations", "", "none")],
+        objectives=["Cd", "Cl"],
         progress_cmd=_STEADY_PROGRESS, progress=_steady_progress,
     ),
     "motorbike_screen": Product(
@@ -368,7 +378,8 @@ PRODUCTS: dict[str, Product] = {
         results=["postProcessing/forceCoeffs*/0/coefficient.dat", "log.checkMesh", "VTK", "job*.out"],
         kpis=_screen_kpis, series=_aero_series, meshes=_aero_meshes,
         kpi_columns=[("Cd", "", "lower"), ("Cl", "", "lower"), ("Cd_screen", "", "lower"),
-                     ("Cd_helmet", "", "lower"), ("Cd_rider", "", "lower"), ("cells", "", "higher")],
+                     ("Cd_helmet", "", "lower"), ("Cd_rider", "", "lower"), ("cells", "", "none")],
+        objectives=["Cd", "Cd_helmet"],
         progress_cmd=_STEADY_PROGRESS, progress=_steady_progress,
     ),
     "motorbike_les": Product(
@@ -381,7 +392,8 @@ PRODUCTS: dict[str, Product] = {
                  "postProcessing/framesVortices/$(ls postProcessing/framesVortices | sort -g | tail -1)"],
         kpis=_les_kpis, series=_les_series, meshes=_les_meshes,
         kpi_columns=[("Cd_mean", "", "lower"), ("Cd_rms", "", "lower"), ("Cl_mean", "", "lower"),
-                     ("strouhal", "", "higher"), ("sim_time_s", "s", "higher"), ("cells", "", "higher")],
+                     ("strouhal", "", "none"), ("sim_time_s", "s", "none"), ("cells", "", "none")],
+        objectives=["Cd_mean", "Cd_rms"],
         progress_cmd=_LES_PROGRESS, progress=_les_progress, walltime="24:00:00",
     ),
     "motorbike_splash": Product(
@@ -394,8 +406,9 @@ PRODUCTS: dict[str, Product] = {
                  "job*.out"],
         kpis=_splash_kpis, series=_splash_series, meshes=_splash_meshes,
         kpi_columns=[("peak_down_N_total", "N", "lower"), ("peak_down_N_rider", "N", "lower"),
-                     ("impulse_Ns_total", "N·s", "lower"), ("peak_time_s_total", "s", "higher"),
-                     ("final_cells", "", "higher")],
+                     ("impulse_Ns_total", "N·s", "lower"), ("peak_time_s_total", "s", "none"),
+                     ("final_cells", "", "none")],
+        objectives=["peak_down_N_total", "impulse_Ns_total"],
         progress_cmd=_SPLASH_PROGRESS, progress=_splash_progress, walltime="24:00:00",
     ),
 }

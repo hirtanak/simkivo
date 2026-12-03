@@ -4,11 +4,13 @@
 
 **English**
 
-- **Database migrations** (Alembic): the API upgrades the schema when it starts and keeps a copy of the previous database (`simkivo.db.bak-<revision>`). A v0.1.0 database is recognised and upgraded in place. `simkivo-api db current | upgrade | history`.
+- **Database migrations** (Alembic): the API upgrades the schema when it starts and keeps a copy of the previous database (`simkivo.db.bak-<revision>`, or `.bak-v0.1.0`). A v0.1.0 database is recognised and upgraded in place. `simkivo-api db current | upgrade | history`.
+- **Product-agnostic study views**: each product declares its default objectives, and each KPI is "lower", "higher" or "none" (diagnostics such as the cell count). The Study page picks its axes and ranking from these (selectable ranking KPI), and the Pareto front handles mixed directions (for example, maximise absorbed energy and minimise peak force). Runs and Compare follow the same definitions as the chat tools.
 
 **日本語**
 
-- **データベースのマイグレーション**（Alembic）：API の起動時にスキーマを最新にし、更新前のデータベースの複製（`simkivo.db.bak-<リビジョン>`）を残す。v0.1.0 のデータベースもそのまま更新できる。`simkivo-api db current | upgrade | history`。
+- **データベースのマイグレーション**（Alembic）：API の起動時にスキーマを最新にし、更新前のデータベースの複製（`simkivo.db.bak-<リビジョン>`、v0.1.0 からは `.bak-v0.1.0`）を残す。v0.1.0 のデータベースもそのまま更新できる。`simkivo-api db current | upgrade | history`。
+- **製品に依存しない Study 画面**：製品ごとに既定の目的を定め、各 KPI を「小さいほど良い」「大きいほど良い」「なし」（セル数などの参考値）に分類した。Study 画面はこれに従って軸とランキングを決め（ランキングの KPI は選べる）、向きの異なる目的（吸収エネルギーは最大化、ピーク荷重は最小化など）のパレートにも対応した。Runs と Compare も Chat のツールと同じ定義を使う。
 
 ## 0.1.0 — first public release
 

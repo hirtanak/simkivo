@@ -2,7 +2,7 @@
 
 Revisions live in `simkivo_api/migrations/versions`. A database created by v0.1.0 has the tables
 but no `alembic_version`; it is stamped with the baseline revision first, then upgraded. Before an
-upgrade changes a file database, a copy is kept next to it (`simkivo.db.bak-<revision>`).
+upgrade changes a file database, a copy is kept next to it (`simkivo.db.bak-<revision>`, or `.bak-v0.1.0`).
 
     uv run simkivo-api db current | upgrade | history
 """
@@ -49,13 +49,14 @@ def upgrade(engine: Engine) -> str:
     """Bring the schema to the latest revision; returns it."""
     cfg = _config(engine)
     rev = current(engine)
-    if rev is None and inspect(engine).has_table("runs"):
-        command.stamp(cfg, BASELINE)  # v0.1.0 database (made by create_all)
-        rev = BASELINE
     target = head()
+    legacy = rev is None and inspect(engine).has_table("runs")  # v0.1.0 (made by create_all)
+    if (rev is not None or legacy) and rev != target and (f := _db_file(engine)):
+        shutil.copy2(f, f.with_name(f"{f.name}.bak-{rev or 'v0.1.0'}"))
+    if legacy:
+        command.stamp(cfg, BASELINE)
+        rev = BASELINE
     if rev != target:
-        if rev is not None and (f := _db_file(engine)):
-            shutil.copy2(f, f.with_name(f"{f.name}.bak-{rev}"))
         command.upgrade(cfg, "head")
     return target
 

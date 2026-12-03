@@ -26,7 +26,9 @@ export interface Run {
   finished_at: string | null;
 }
 
-export interface KpiColumn { key: string; unit: string; better: "higher" | "lower" }
+/** "none" = diagnostic (e.g. cell count): shown, never ranked or optimised */
+export type Better = "higher" | "lower" | "none";
+export interface KpiColumn { key: string; unit: string; better: Better }
 
 export interface Product {
   name: string;
@@ -36,6 +38,8 @@ export interface Product {
   options_schema: JsonSchema;
   defaults: { params: Record<string, unknown>; options: Record<string, unknown> };
   kpi_columns: KpiColumn[];
+  /** default objectives for studies and ranking, most important first */
+  objectives: string[];
 }
 
 export interface Cluster {

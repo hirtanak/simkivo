@@ -4,26 +4,29 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import StatusBadge from "@/components/StatusBadge";
-import { progressOf, useRuns } from "@/lib/api";
+import { progressOf, useJson, useRuns, type KpiColumn, type Product } from "@/lib/api";
 import { ago, duration, fmt, kpiLabel } from "@/lib/format";
+import { isObjective } from "@/lib/study";
 
-const PRIMARY: Record<string, [string, string][]> = {
-  crashbox: [["absorbed_energy_J", "J"], ["peak_force_kN", "kN"], ["mean_force_kN", "kN"]],
-  ahmed: [["Cd", ""], ["Cl", ""]],
-  motorbike_screen: [["Cd", ""], ["Cd_screen", ""], ["Cd_helmet", ""]],
-  motorbike_les: [["Cd_mean", ""], ["Cd_rms", ""], ["strouhal", ""]],
-  motorbike_splash: [["peak_down_N_total", "N"], ["peak_down_N_rider", "N"], ["impulse_Ns_total", "N·s"]],
-};
+/** Up to three KPI columns: the product's objectives first, then its other optimisable KPIs. */
+function primaryColumns(p: Product | undefined): KpiColumn[] {
+  if (!p) return [];
+  const goals = p.kpi_columns.filter((c) => isObjective(c.better));
+  const objectives = p.objectives ?? [];
+  const first = objectives.flatMap((k) => goals.filter((c) => c.key === k));
+  return [...first, ...goals.filter((c) => !objectives.includes(c.key))].slice(0, 3);
+}
 
 export default function RunsView() {
   const { runs, error } = useRuns();
+  const catalog = useJson<Product[]>("/products");
   const [product, setProduct] = useState<string>("all");
   const [selected, setSelected] = useState<string[]>([]);
   const router = useRouter();
 
   const products = Array.from(new Set((runs ?? []).map((r) => r.product)));
   const shown = (runs ?? []).filter((r) => product === "all" || r.product === product);
-  const kpiCols = product === "all" ? [] : PRIMARY[product] ?? [];
+  const kpiCols = product === "all" ? [] : primaryColumns(catalog.data?.find((p) => p.name === product));
   const selProducts = new Set((runs ?? []).filter((r) => selected.includes(r.id)).map((r) => r.product));
 
   const toggle = (id: string) =>
@@ -60,7 +63,7 @@ export default function RunsView() {
             <tr>
               <th style={{ width: 32 }}><span className="sr-only">Select</span></th>
               <th>Run</th><th>Product</th><th>Cluster</th><th>Status</th>
-              {kpiCols.map(([k, u]) => <th key={k} className="num">{kpiLabel(k)}{u && ` (${u})`}</th>)}
+              {kpiCols.map((c) => <th key={c.key} className="num">{kpiLabel(c.key)}{c.unit && ` (${c.unit})`}</th>)}
               <th className="num">Duration</th><th>Created</th>
             </tr>
           </thead>
@@ -80,7 +83,7 @@ export default function RunsView() {
                     </span>
                   )}
                 </td>
-                {kpiCols.map(([k]) => <td key={k} className="num">{fmt(r.kpis?.[k])}</td>)}
+                {kpiCols.map((c) => <td key={c.key} className="num">{fmt(r.kpis?.[c.key])}</td>)}
                 <td className="num secondary">{duration(r.created_at, r.finished_at)}</td>
                 <td className="secondary">{ago(r.created_at)}</td>
               </tr>

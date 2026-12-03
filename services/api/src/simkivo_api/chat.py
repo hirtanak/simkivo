@@ -25,6 +25,7 @@ from pydantic import ValidationError
 from simkivo_llm import LLMError, LLMProvider, Message, ToolCall, ToolSpec, argument_errors
 from simkivo_llm import create_provider as _create_provider
 
+from .analysis import change_pct, pareto, rank, verdict
 from .db import ChatSession, ChatStore, Run
 from .events import Broker
 from .products import PRODUCTS
@@ -286,12 +287,10 @@ class Toolbox:
             row = {"kpi": key, "unit": unit, "better": better, "baseline": b, "designs": []}
             for r in others:
                 v = r.kpis.get(key)
-                pct = (round((v - b) / abs(b) * 100, 1)
-                       if isinstance(v, (int, float)) and isinstance(b, (int, float)) and b else None)
-                verdict = None if pct is None or abs(pct) < 0.05 else (
-                    "better" if (pct > 0) == (better == "higher") else "worse")
+                pct = change_pct(v, b)
+                pct = round(pct, 1) if pct is not None else None
                 row["designs"].append({"run": r.label, "value": v, "change_vs_baseline_pct": pct,
-                                       "verdict": verdict})
+                                       "verdict": verdict(pct, better)})
             kpis.append(row)
         ids = [base.id, *(r.id for r in others)]
         return {"baseline": {"id": base.id, "label": base.label, "params": base.params},
@@ -393,32 +392,23 @@ class Toolbox:
                     if r.label.startswith(label_prefix)]
         else:
             raise ValueError("give run_ids or label_prefix")
-        better = {k: b for k, _, b in PRODUCTS[product].kpi_columns}
-        if sort_by not in better:
-            raise ValueError(f"unknown KPI {sort_by!r}; choose from {sorted(better)}")
-        done = [r for r in runs if isinstance(r.kpis.get(sort_by), (int, float))]
-        done.sort(key=lambda r: r.kpis[sort_by], reverse=better[sort_by] == "higher")
+        better = PRODUCTS[product].better
+        goals = sorted(k for k, b in better.items() if b != "none")
+        for k in filter(None, (sort_by, second_objective)):
+            if better.get(k, "none") == "none":
+                raise ValueError(f"{k!r} is not an objective of {product}; choose from {goals}")
+        done = [runs[i] for i in rank([r.kpis for r in runs], sort_by, better[sort_by])]
         base = (self._run(baseline_run_id) if baseline_run_id
                 else next((r for r in done if "baseline" in r.label.lower()), None))
 
         def pct(r: Run, k: str):
-            v, b = r.kpis.get(k), base.kpis.get(k) if base else None
-            return round((v - b) / abs(b) * 100, 2) if isinstance(v, (int, float)) and b else None
+            p = change_pct(r.kpis.get(k), base.kpis.get(k) if base else None)
+            return round(p, 2) if p is not None else None
 
-        pareto: list[str] = []
-        if second_objective in better:
-            # both objectives as "lower is better"; dominated = another run is no worse on both
-            # and strictly better on one
-            def obj(r: Run) -> tuple[float, float]:
-                return tuple(r.kpis[k] * (1 if better[k] == "lower" else -1)
-                             for k in (sort_by, second_objective))
-            pts = [r for r in done if isinstance(r.kpis.get(second_objective), (int, float))]
-            for r in pts:
-                a = obj(r)
-                dominated = any(all(x <= y for x, y in zip(obj(o), a, strict=True)) and obj(o) != a
-                                for o in pts if o is not r)
-                if not dominated:
-                    pareto.append(r.label)
+        front: list[str] = []
+        if second_objective:
+            objs = {sort_by: better[sort_by], second_objective: better[second_objective]}
+            front = [done[i].label for i in pareto([r.kpis for r in done], objs)]
         return {
             "sort_by": sort_by, "better": better[sort_by], "baseline": base.label if base else None,
             "pending": [r.label for r in runs if not r.is_terminal],
@@ -426,7 +416,7 @@ class Toolbox:
                          **({second_objective: r.kpis.get(second_objective)} if second_objective else {}),
                          "change_vs_baseline_pct": pct(r, sort_by), "params": r.params}
                         for i, r in enumerate(done[:30])],
-            "pareto_optimal": pareto,
+            "pareto_optimal": front,
             "study_url": f"/study?product={product}" + (f"&prefix={quote(label_prefix)}" if label_prefix else ""),
         }
 
@@ -472,7 +462,9 @@ class Toolbox:
 
 def system_prompt(runner: Runner) -> str:
     products = "\n".join(f"- {p.name}: {p.title} (solver {p.solver}); KPIs: "
-                         + ", ".join(f"{k} [{u or '-'}] {b} is better" for k, u, b in p.kpi_columns)
+                         + ", ".join(f"{k} [{u or '-'}] " + (f"{b} is better" if b != "none"
+                                                             else "diagnostic")
+                                     for k, u, b in p.kpi_columns)
                          for p in PRODUCTS.values())
     clusters = "\n".join(f"- {n}: {c.scheduler}, {c.description}"
                          for n, c in runner.config.clusters.items())

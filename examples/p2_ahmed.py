@@ -74,9 +74,9 @@ async def main() -> None:
     (root / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
     print(f"\n{'slant':>6}{'state':>12}{'cells':>10}{'iters':>7}{'Cd':>9}{'Cd std':>9}{'Cl':>9}{'exp Cd':>9}")
     for ang, r in summary.items():
-        print(f"{ang:>6}{str(r['state']):>12}{str(r.get('cells')):>10}{str(r.get('iterations')):>7}"
-              f"{str(r.get('Cd')):>9}{str(r.get('Cd_std_last50')):>9}{str(r.get('Cl')):>9}"
-              f"{str(r.get('experiment_Cd')):>9}")
+        print(f"{ang:>6}{r['state']!s:>12}{r.get('cells')!s:>10}{r.get('iterations')!s:>7}"
+              f"{r.get('Cd')!s:>9}{r.get('Cd_std_last50')!s:>9}{r.get('Cl')!s:>9}"
+              f"{r.get('experiment_Cd')!s:>9}")
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, Field
 from simkivo_model import kpi
 from simkivo_model.opencourant_deck import ImpactLoad, RunControl
 from simkivo_model.products.ahmed import AhmedParams
@@ -15,7 +16,6 @@ from simkivo_model.products.crashbox import CrashBoxParams
 from simkivo_model.products.motorbike_les import LesParams
 from simkivo_model.products.motorbike_screen import ScreenParams
 from simkivo_model.products.motorbike_splash import SplashParams
-from pydantic import BaseModel, Field
 
 from . import results
 

@@ -51,8 +51,7 @@ def main(argv=None):
         faces += [(g, [i + off for i in ids]) for g, ids in pf]
 
     with open(a.out, "w") as f:
-        for v in verts:
-            f.write("v " + " ".join(v) + "\n")
+        f.writelines("v " + " ".join(v) + "\n" for v in verts)
         current = None
         for g, ids in faces:
             if g != current:

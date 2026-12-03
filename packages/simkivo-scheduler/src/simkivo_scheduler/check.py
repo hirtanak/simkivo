@@ -19,7 +19,6 @@ from .models import JobSpec
 from .providers import ClusterState, ProviderError
 from .transport import TransportError
 
-
 _MARK = "__simkivo_check__"
 
 

@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-from .check import diagnose, deploy_solvers
+from .check import deploy_solvers, diagnose
 from .cluster import Cluster
 from .config import load_config
 from .models import JobSpec, JobState, Resources

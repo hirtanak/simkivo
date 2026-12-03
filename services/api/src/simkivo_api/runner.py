@@ -259,7 +259,7 @@ def _public(run: Run) -> dict:
     return d
 
 
-_STAMP = re.compile(r"^\[simkivo\] (start|end) (\S+)", re.M)
+_STAMP = re.compile(r"^\[simkivo\] (start|end) (\S+)", re.MULTILINE)
 
 
 def job_usage(res_dir: Path, ntasks: int, price_per_core_hour: float | None) -> dict | None:

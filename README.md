@@ -2,7 +2,7 @@
 
 # Simkivo
 
-[日本語](README.ja.md)
+[日本語](README.ja.md) · [![CI](https://github.com/hirtanak/simkivo/actions/workflows/ci.yml/badge.svg)](https://github.com/hirtanak/simkivo/actions/workflows/ci.yml)
 
 [![Simkivo overview video (60 s) — click to play](docs/assets/simkivo-overview-poster.jpg)](docs/assets/simkivo-overview.mp4?raw=true)
 
@@ -33,6 +33,7 @@ An LLM chat assistant on the dashboard can propose design changes, submit runs a
 | [docs/SAMPLES.md](docs/SAMPLES.md) | The sample cases, reference results and how to reproduce them |
 | [SECURITY.md](SECURITY.md) | Security model and how to report a vulnerability |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
+| [docs/CI.md](docs/CI.md) | CI/CD workflows, releases and repository settings |
 
 ## Repository layout
 

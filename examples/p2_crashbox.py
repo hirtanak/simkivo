@@ -78,7 +78,7 @@ async def main() -> None:
             "mean_force_kN", "crush_force_efficiency"]
     print("\n" + f"{'variant':10}" + "".join(f"{k[:14]:>16}" for k in keys))
     for n, r in summary.items():
-        print(f"{n:10}" + "".join(f"{str(r.get(k, '-')):>16}" for k in keys))
+        print(f"{n:10}" + "".join(f"{r.get(k, '-')!s:>16}" for k in keys))
 
 
 if __name__ == "__main__":

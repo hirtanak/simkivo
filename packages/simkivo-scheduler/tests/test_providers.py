@@ -7,7 +7,10 @@ from simkivo_scheduler import Cluster, ClusterConfig, JobSpec
 from simkivo_scheduler import providers as prov
 from simkivo_scheduler.check import diagnose
 from simkivo_scheduler.providers import (
-    ClusterState, CycleCloudProvider, ParallelClusterProvider, ProviderError,
+    ClusterState,
+    CycleCloudProvider,
+    ParallelClusterProvider,
+    ProviderError,
 )
 from simkivo_scheduler.transport import CommandResult
 from test_adapters import FakeTransport, ok

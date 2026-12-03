@@ -17,10 +17,10 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field, ValidationError
 from simkivo_scheduler import load_config
 from simkivo_scheduler.check import diagnose
 from simkivo_scheduler.providers import ProviderError
-from pydantic import BaseModel, Field, ValidationError
 
 from .auth import COOKIE, CSRF_HEADER, SESSION_TTL_S, Auth, load_secret
 from .chat import ChatService

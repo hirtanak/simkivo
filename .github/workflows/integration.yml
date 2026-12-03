@@ -1,0 +1,60 @@
+# End-to-end check on the bundled Docker clusters: build Slurm and PBS, install OpenCourant,
+# run the cluster check, one crash box and one short OpenFOAM motorBike job.
+# Slow (image builds take 15-25 min), so it runs weekly and on demand only.
+name: Integration (dev clusters)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"   # Mondays 03:17 UTC
+
+permissions:
+  contents: read
+
+jobs:
+  dev-clusters:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System libraries for Gmsh and VTK
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            libglu1-mesa libgl1 libxrender1 libxcursor1 libxft2 libxinerama1 libxext6 libgomp1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: OpenCourant release (checked by SHA-256) for the containers
+        run: SIMKIVO_SOLVERS="$PWD/solvers" solvers/opencourant/install.sh
+      - name: Start the dev clusters (sized for a 4-CPU runner)
+        run: |
+          infra/dev-cluster/setup-keys.sh
+          cat > infra/dev-cluster/compose.ci.yaml <<'YAML'
+          services:
+            slurm: {cpus: 2, mem_limit: 5g}
+            pbs: {cpus: 2, mem_limit: 3g}
+          YAML
+          docker compose -f infra/dev-cluster/compose.yaml -f infra/dev-cluster/compose.ci.yaml up -d --build
+      - name: Wait for both clusters
+        run: |
+          for c in dev-slurm dev-pbs; do
+            for i in $(seq 1 30); do
+              uv run simkivo --config examples/clusters.yaml check "$c" && break
+              [ "$i" = 30 ] && exit 1; sleep 10
+            done
+          done
+      - name: Crash box on Slurm (OpenCourant)
+        run: uv run python examples/p2_crashbox.py --cluster dev-slurm --only plain --ntasks 2
+      - name: motorBike on PBS (OpenFOAM, 20 iterations)
+        run: |
+          # single quotes on purpose: the variables expand in the job script on the cluster
+          # shellcheck disable=SC2016
+          uv run simkivo --config examples/clusters.yaml submit dev-pbs --name motorbike --ntasks 2 --wait -- \
+            '$SIMKIVO_SOLVERS/openfoam/run_motorbike.sh "$SIMKIVO_NPROCS" 20'
+      - name: Cluster logs on failure
+        if: failure()
+        run: docker compose -f infra/dev-cluster/compose.yaml logs --tail 200

@@ -1,0 +1,19 @@
+# Weekly dependency update pull requests (security alerts are separate and immediate).
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      python: {patterns: ["*"]}
+  - package-ecosystem: npm
+    directory: /apps/dashboard
+    schedule: {interval: weekly}
+    groups:
+      npm: {patterns: ["*"]}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+  - package-ecosystem: docker
+    directories: [/infra/dev-cluster/slurm, /infra/dev-cluster/pbs]
+    schedule: {interval: monthly}

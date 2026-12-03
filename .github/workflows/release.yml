@@ -1,0 +1,59 @@
+# Push a tag vX.Y.Z to build the Python packages and publish a GitHub Release with them.
+# The release job runs in the "release" environment (add yourself as required reviewer).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - name: Tag must match every package version
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          for f in pyproject.toml packages/*/pyproject.toml services/api/pyproject.toml; do
+            grep -q "^version = \"$v\"" "$f" || { echo "::error file=$f::version is not $v"; exit 1; }
+          done
+          grep -q "\"version\": \"$v\"" apps/dashboard/package.json || { echo "::error::dashboard version is not $v"; exit 1; }
+          grep -q "^## $v" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
+      - name: Build wheels and source distributions
+        run: uv build --all-packages -o dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v h="## $v" 'index($0, h) == 1 {f = 1; next} /^## / {f = 0} f' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+            --title "Simkivo $v" --notes-file "$RUNNER_TEMP/notes.md"

@@ -21,9 +21,9 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
+from pydantic import ValidationError
 from simkivo_llm import LLMError, LLMProvider, Message, ToolCall, ToolSpec, argument_errors
 from simkivo_llm import create_provider as _create_provider
-from pydantic import ValidationError
 
 from .db import ChatSession, ChatStore, Run
 from .events import Broker

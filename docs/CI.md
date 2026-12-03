@@ -1,0 +1,83 @@
+# CI/CD
+
+[日本語は下にあります / Japanese below](#cicd-日本語)
+
+| Workflow | When | What |
+|---|---|---|
+| [`ci.yml`](../.github/workflows/ci.yml) | Every push to `main`, every pull request, manual | **python**: Ubuntu 24.04, Python from `.python-version` (3.12), exact versions from `uv.lock` (`uv sync --locked`), `ruff check`, `pytest`. **dashboard**: Node 22, `npm ci`, `tsc --noEmit`, `npm run build`. **audit**: `pip-audit` and `npm audit` |
+| [`release.yml`](../.github/workflows/release.yml) | Push of a tag `vX.Y.Z` | Checks that the tag matches every package version and that `CHANGELOG.md` has a section for it, builds the Python wheels and source distributions, then creates the GitHub Release with them (release notes taken from `CHANGELOG.md`). The release job waits for approval in the `release` environment |
+| [`integration.yml`](../.github/workflows/integration.yml) | Mondays 03:17 UTC, manual | Builds the Docker dev clusters, installs OpenCourant, runs `simkivo check` and one crash box (Slurm) plus one short OpenFOAM motorBike job (PBS). Takes 30 to 60 min |
+| [`dependabot.yml`](../.github/dependabot.yml) | Weekly (Docker monthly) | Update pull requests for uv, npm, GitHub Actions and the dev-cluster base images |
+
+Design rules:
+
+- No secrets are needed. Workflows get a read-only token; only the release job may write (to create the release).
+- Every action is pinned to a full commit SHA (the version is in a comment). Dependabot proposes updates.
+- Python is pinned to 3.12 by `.python-version`. Without it, uv picks the newest Python, which some dependencies (VTK) do not support yet.
+- Gmsh and VTK need these system libraries on Ubuntu: `libglu1-mesa libgl1 libxrender1 libxcursor1 libxft2 libxinerama1 libxext6 libgomp1`.
+
+## Run the same checks locally
+
+```bash
+uv sync --locked && uv run ruff check . && uv run pytest -q
+(cd apps/dashboard && npm ci && npx tsc --noEmit && npm run build)
+```
+
+## Making a release
+
+1. Set the same version in every `pyproject.toml` and `apps/dashboard/package.json`, and add a `## X.Y.Z` section to `CHANGELOG.md`.
+2. Commit, then run `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. Approve the `release` deployment in the Actions tab.
+
+## Repository settings (once)
+
+| Where | Setting |
+|---|---|
+| Settings → Actions → General | Workflow permissions: **Read repository contents**. Do not allow Actions to create or approve pull requests. Fork pull request workflows (once public): **Require approval for first-time contributors** |
+| Settings → Environments | Create `release`, add yourself as **required reviewer**, deployment branches and tags: `v*` |
+| Settings → Rules → Rulesets | Ruleset for `main`: block force pushes and deletion, **require status checks** `Python (lint + tests)`, `Dashboard (types + build)`. Pull requests optional while working alone (allow yourself to bypass) |
+| Settings → Advanced Security | Dependabot alerts and security updates: **on**. After making the repository public: CodeQL default setup, secret scanning with push protection, private vulnerability reporting: **on** |
+
+Minutes: on a private repository the Free plan includes 2,000 Linux minutes per month (CI uses about 5 to 8 per run, the integration test about 45). Public repositories use standard runners for free.
+
+---
+
+# CI/CD（日本語）
+
+| ワークフロー | 実行のタイミング | 内容 |
+|---|---|---|
+| [`ci.yml`](../.github/workflows/ci.yml) | `main` への push、すべての Pull Request、手動 | **python**：Ubuntu 24.04、Python は `.python-version`（3.12）、依存は `uv.lock` どおり（`uv sync --locked`）、`ruff check`、`pytest`。**dashboard**：Node 22、`npm ci`、`tsc --noEmit`、`npm run build`。**audit**：`pip-audit` と `npm audit` |
+| [`release.yml`](../.github/workflows/release.yml) | タグ `vX.Y.Z` の push | タグとすべてのパッケージのバージョンが一致すること、`CHANGELOG.md` にその版の節があることを確認し、Python の wheel と sdist を作って GitHub Release を作成（リリースノートは `CHANGELOG.md` から）。Release を作るジョブは `release` 環境での承認を待つ |
+| [`integration.yml`](../.github/workflows/integration.yml) | 毎週月曜 03:17 UTC、手動 | Docker の開発用クラスタを作り、OpenCourant を導入し、`simkivo check`、クラッシュボックス 1 件（Slurm）、短い OpenFOAM の motorBike 1 件（PBS）を流す。30〜60 分 |
+| [`dependabot.yml`](../.github/dependabot.yml) | 毎週（Docker は毎月） | uv・npm・GitHub Actions・開発用クラスタのベースイメージの更新 PR |
+
+方針：
+
+- 秘密情報（Secrets）は不要。ワークフローのトークンは読み取り専用で、書き込みは Release を作るジョブだけ。
+- 各 Action はコミット ID で固定（バージョンはコメントに記載）。更新は Dependabot が提案する。
+- Python は `.python-version` で 3.12 に固定。無いと uv が最新の Python を選び、一部の依存（VTK）が対応していない。
+- Ubuntu では Gmsh と VTK に次のシステムライブラリが必要：`libglu1-mesa libgl1 libxrender1 libxcursor1 libxft2 libxinerama1 libxext6 libgomp1`。
+
+## 手元で同じ確認をする
+
+```bash
+uv sync --locked && uv run ruff check . && uv run pytest -q
+(cd apps/dashboard && npm ci && npx tsc --noEmit && npm run build)
+```
+
+## リリースの手順
+
+1. すべての `pyproject.toml` と `apps/dashboard/package.json` を同じバージョンにし、`CHANGELOG.md` に `## X.Y.Z` の節を追加する。
+2. コミットして `git tag vX.Y.Z && git push origin vX.Y.Z`。
+3. Actions タブで `release` のデプロイを承認する。
+
+## リポジトリの設定（最初に一度）
+
+| 場所 | 設定 |
+|---|---|
+| Settings → Actions → General | Workflow permissions は **Read repository contents**。Actions に PR の作成・承認を許可しない。Public 化後のフォークからの PR は **Require approval for first-time contributors** |
+| Settings → Environments | `release` を作り、自分を **Required reviewers** に追加。対象のブランチ・タグは `v*` |
+| Settings → Rules → Rulesets | `main` 用：強制 push と削除を禁止、ステータスチェック `Python (lint + tests)` と `Dashboard (types + build)` の成功を**必須**。一人で開発している間は PR を必須にせず、自分は例外（bypass）にしてよい |
+| Settings → Advanced Security | Dependabot alerts と security updates を**有効**。Public 化後に CodeQL（default setup）、Secret scanning と push protection、Private vulnerability reporting を**有効** |
+
+実行時間：Private のリポジトリでは無料プランで Linux 月 2,000 分（CI は 1 回 5〜8 分、結合テストは約 45 分）。Public なら標準の実行環境は無料。

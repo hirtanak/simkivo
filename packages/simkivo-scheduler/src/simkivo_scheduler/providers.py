@@ -23,6 +23,7 @@ import os
 import shutil
 from abc import ABC, abstractmethod
 from enum import StrEnum
+from typing import ClassVar
 
 from .config import ClusterConfig
 
@@ -96,8 +97,8 @@ class ParallelClusterProvider(ClusterProvider):
     """AWS ParallelCluster v3 via `pcluster describe-cluster` / `update-compute-fleet`."""
 
     # clusterStatus of a usable cluster; *_IN_PROGRESS = being created/updated
-    _OK = {"CREATE_COMPLETE", "UPDATE_COMPLETE", "UPDATE_FAILED"}  # UPDATE_FAILED rolls back
-    _FLEET = {
+    _OK: ClassVar[frozenset[str]] = frozenset({"CREATE_COMPLETE", "UPDATE_COMPLETE", "UPDATE_FAILED"})  # UPDATE_FAILED rolls back
+    _FLEET: ClassVar[dict[str, ClusterState]] = {
         "RUNNING": ClusterState.READY, "ENABLED": ClusterState.READY,  # ENABLED = AWS Batch
         "START_REQUESTED": ClusterState.STARTING, "STARTING": ClusterState.STARTING,
         "STOP_REQUESTED": ClusterState.STOPPING, "STOPPING": ClusterState.STOPPING,
@@ -163,7 +164,7 @@ class CycleCloudProvider(ClusterProvider):
     """Azure CycleCloud: REST `GET /clusters/{name}/status`; `cyclecloud start_cluster` /
     `terminate_cluster` (terminate removes the nodes but keeps the cluster definition)."""
 
-    _STATES = {
+    _STATES: ClassVar[dict[str, ClusterState]] = {
         "started": ClusterState.READY,
         "starting": ClusterState.STARTING, "activating": ClusterState.STARTING,
         "validating": ClusterState.STARTING,

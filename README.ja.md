@@ -2,7 +2,7 @@
 
 # Simkivo（シムキボ）
 
-[English](README.md)
+[English](README.md) · [![CI](https://github.com/hirtanak/simkivo/actions/workflows/ci.yml/badge.svg)](https://github.com/hirtanak/simkivo/actions/workflows/ci.yml)
 
 [![Simkivo の紹介動画（60 秒）— クリックで再生](docs/assets/simkivo-overview-poster.jpg)](docs/assets/simkivo-overview.mp4?raw=true)
 
@@ -33,6 +33,7 @@ Dashboard の Chat では、LLM のアシスタントが設計変更を提案し
 | [docs/SAMPLES.ja.md](docs/SAMPLES.ja.md) | サンプルケース、参考結果、再現手順 |
 | [SECURITY.md](SECURITY.md) | セキュリティの考え方と脆弱性の報告方法 |
 | [CHANGELOG.md](CHANGELOG.md) | リリースノート |
+| [docs/CI.md](docs/CI.md) | CI/CD のワークフロー、リリース手順、リポジトリの設定 |
 
 ## ディレクトリ構成
 

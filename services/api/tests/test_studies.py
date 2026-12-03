@@ -45,6 +45,8 @@ def test_study_lifecycle(make_client):
         assert (st["runs"], st["completed"], st["active"]) == (4, 4, 0)
         assert st["trials"][0]["completed"] == 4 and st["best"]["kpi"] == "absorbed_energy_J"
         assert client.get(f"/api/runs?study_id={st['id']}").json().__len__() == 4
+        listed = client.get("/api/studies").json()[0]
+        assert listed["trial_seq"] == {t1["id"]: 1}
 
         # make the KPIs differ, then refine around the best designs of T1
         db = client.app.state.db

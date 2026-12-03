@@ -237,6 +237,8 @@ export interface Study extends RunCounts {
   description: string;
   status: "active" | "done" | "archived";
   trials_count: number;
+  /** trial id -> sequence number (T1, T2, ...) */
+  trial_seq: Record<string, number>;
   created_at: string;
   updated_at: string;
   /** detail only */

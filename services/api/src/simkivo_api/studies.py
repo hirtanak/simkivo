@@ -394,6 +394,7 @@ class Studies:
                                **counts(runs), "best": best(runs)}
         trials = self.trials(study.id)
         d["trials_count"] = len(trials)
+        d["trial_seq"] = {t.id: t.seq for t in trials}  # T1, T2 ... for run lists
         if detail:
             d["trials"] = [t.to_dict() | counts(rs) | {"best": best(rs)}
                            for t in trials

@@ -50,7 +50,13 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, t
   const front = isObjective(better[xKey]) && isObjective(better[yKey]) && xKey !== yKey
     ? pareto(designs, [[xKey, better[xKey]], [yKey, better[yKey]]]) : [];
   const frontIds = new Set(front.map((r) => r.id));
-  const short = (r: Run) => (isBaseline(r) ? "base" : r.label.match(/D\d+/)?.[0] ?? r.label.slice(0, 8));
+  // with several trials on one chart, "D04" alone is ambiguous: prefix the trial ("T2 D04")
+  const short = (r: Run) => {
+    if (isBaseline(r)) return "base";
+    const d = r.label.match(/D\d+/)?.[0] ?? r.label.slice(0, 8);
+    const t = trialLabel?.(r);
+    return t ? `${t} ${d}` : d;
+  };
 
   const points: ScatterPoint[] = done.flatMap((r) => {
     const x = num(r.kpis[xKey] ?? r.params[xKey]), y = num(r.kpis[yKey]);

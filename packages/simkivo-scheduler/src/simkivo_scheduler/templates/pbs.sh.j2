@@ -24,6 +24,10 @@ module load {{ m }}
 {% for line in job.setup %}
 {{ line }}
 {% endfor %}
+{% if res.nodes > 1 %}
+# an MPI without PBS support (e.g. HPC-X) sees only this node: name the allocated hosts
+export SIMKIVO_MPIRUN_FLAGS="--hostfile ${PBS_NODEFILE} ${SIMKIVO_MPIRUN_FLAGS-}"
+{% endif %}
 
 cd {{ workdir | shquote }}
 echo "[simkivo] start $(date -Is) on $(hostname) nprocs=${SIMKIVO_NPROCS}"

@@ -162,6 +162,10 @@ async def deploy_solvers(cluster: Cluster, source: Path, opencourant: bool = Fal
     root = cluster.cfg.solvers_root
     out = await cluster.transport.run(f"mkdir -p {shell_path(root)} && cd {shell_path(root)} && pwd")
     abs_root = out.stdout.strip().splitlines()[-1]
+    if (await cluster.transport.run(f"test -w {shlex.quote(abs_root)}", check=False)).returncode:
+        # e.g. the dev clusters mount the repository's solvers/ read-only: already up to date
+        log(f"{cluster.name}:{abs_root} is read-only (mounted?): nothing copied")
+        return
     for d in DEPLOY_DIRS:
         src = source / d
         if not src.is_dir():

@@ -965,9 +965,11 @@ class AzureCycleCloud(CloudProvisioner):
             "env": {"SIMKIVO_MPIRUN_FLAGS": " ".join(
                 f"--mca {k}_tcp_if_include {server.get('compute_subnet_cidr', ServerSpec().compute_subnet_cidr)}"
                 for k in ("btl", "oob"))},
-            # plain Ubuntu nodes get the OS Open MPI with OpenFOAM; otherwise the HPC image's module
+            # plain Ubuntu nodes get the OS Open MPI with OpenFOAM; otherwise HPC-X (Open MPI 4.1.9,
+            # verified with OpenCourant on 2 nodes; the images' mpi/openmpi 5.0.9 misses hwloc 2
+            # on AlmaLinux 8)
             **({} if c.install_openfoam and node_os(c) == "ubuntu22"
-               else {"modules": ["mpi/openmpi"]}),
+               else {"modules": ["mpi/hpcx"]}),
             "cyclecloud": {"cluster_name": name, "url": server["url"],
                            "ssh": {"type": "ssh", "host": server["public_ip"],
                                    "user": server["admin_user"], "key_file": str(d / "id_rsa"),

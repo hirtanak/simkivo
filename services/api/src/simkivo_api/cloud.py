@@ -270,6 +270,9 @@ class CloudService:
                        + (" and install OpenCourant" if opencourant else ""))
         lines: list[str] = []
         await deploy_solvers(cluster, source, opencourant=opencourant, log=lines.append)
+        if any("read-only" in ln for ln in lines):
+            await progress("solvers", "skipped", lines[-1])
+            return
         await progress("solvers", "done", self.registry.config.clusters[name].solvers_root
                        + (" (OpenCourant installed)" if opencourant else ""))
 

@@ -17,7 +17,10 @@ echo "[opencourant] starter: $starter_deck np=$np"
 echo "[opencourant] engine: $engine_deck np=$np"
 if [ "$np" -gt 1 ]; then
   # unset SIMKIVO_MPIRUN_FLAGS = --oversubscribe (small dev containers report fewer slots than ranks)
-  mpirun ${SIMKIVO_MPIRUN_FLAGS---oversubscribe} -np "$np" "engine_${OC_ARCH}_gf_ompi" -i "$engine_deck" -nt 1
+  # absolute path and the environment passed on: ranks started over ssh on other nodes (an MPI
+  # without scheduler support, e.g. HPC-X under PBS) get neither PATH nor env.sh's variables
+  mpirun ${SIMKIVO_MPIRUN_FLAGS---oversubscribe} -x LD_LIBRARY_PATH -x RAD_CFG_PATH -x RAD_H3D_PATH \
+    -x OMP_STACKSIZE -np "$np" "$OPENCOURANT_HOME/exec/engine_${OC_ARCH}_gf_ompi" -i "$engine_deck" -nt 1
 else
   "engine_${OC_ARCH}_gf" -i "$engine_deck" -nt 1
 fi

@@ -119,6 +119,8 @@ async def test_pbs_submit_renders_and_parses():
     assert "#PBS -N motorBike_run_1" in script
     assert "#PBS -l select=2:ncpus=4:mpiprocs=4:ompthreads=1\n" in script
     assert "#PBS -q debug" in script
+    # 2 nodes: MPI builds without PBS support get the allocated hosts from the node file
+    assert 'SIMKIVO_MPIRUN_FLAGS="--hostfile ${PBS_NODEFILE} ${SIMKIVO_MPIRUN_FLAGS-}"' in script
 
 
 @pytest.mark.parametrize("state,exit_status,expected,reason", [
@@ -177,3 +179,11 @@ def test_ranks_are_spread_evenly_over_nodes():
     assert split(4, None) == (1, 4) and split(4, 8) == (1, 4)
     assert split(8, 4) == (2, 4) and split(10, 4) == (5, 2) and split(7, 4) == (7, 1)
     assert Resources.spread(8, 4, walltime="00:10:00").total_tasks == 8
+
+
+async def test_deploy_skips_a_read_only_solvers_root(tmp_path):
+    from simkivo_scheduler.check import deploy_solvers
+    t = FakeTransport([("pwd", ok("/opt/solvers\n")), ("test -w", CommandResult(1, "", ""))])
+    lines = []
+    await deploy_solvers(make_cluster("slurm", t), tmp_path, log=lines.append)
+    assert "read-only" in lines[-1] and not any("rm -rf" in c for c in t.commands)

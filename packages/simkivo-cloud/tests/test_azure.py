@@ -217,13 +217,14 @@ async def test_create_cluster_registers_ssh_through_the_cyclecloud_vm(prov, tmp_
     assert params["MaxHPCExecuteNodeCount"] == 0 and "HPCUseLowPrio" not in params
     assert params["SchedulerMachineType"] == "Standard_D4as_v7"
     # OpenFOAM comes with the simkivo cluster-init project, uploaded to the locker first
-    init = params["HTCClusterInitSpecs"]["simkivo:default:1.0.0"]
+    init = params["HTCClusterInitSpecs"]["simkivo:default:1.0.1"]
     assert init["Project"] == "simkivo" and init["Locker"] == "azure-storage"
     assert params["SchedulerClusterInitSpecs"] == params["HTCClusterInitSpecs"]
     upload = next(i for i, c in enumerate(cc.commands) if "project upload azure-storage" in c)
     assert upload < next(i for i, c in enumerate(cc.commands) if "create_cluster" in c)
     script = next(v for k, v in cc.files.items() if k.endswith("10-openfoam.sh"))
     assert "openfoam2606-default" in script and "signed-by=" in script
+    assert "openmpi-bin libopenmpi-dev" in script  # the HPC images only pretend to have them
     assert out["config"]["defaults"] == {"queue": "htc"} and "modules" not in out["config"]
     cfg = out["config"]
     assert cfg["transport"]["host"] == "10.40.1.5"
@@ -444,5 +445,5 @@ def test_openfoam_cluster_init_is_optional(prov):
     assert not any(k.endswith("ClusterInitSpecs") for k in off)
     pbs = p._cluster_params(srv, ClusterSpec(scheduler="pbs", scheduler_vm_size="A",
                                              compute_vm_size="B"), 4)
-    assert set(pbs["ExecuteClusterInitSpecs"]) == {"simkivo:default:1.0.0"}
+    assert set(pbs["ExecuteClusterInitSpecs"]) == {"simkivo:default:1.0.1"}
     assert pbs["serverClusterInitSpecs"] == pbs["ExecuteClusterInitSpecs"]

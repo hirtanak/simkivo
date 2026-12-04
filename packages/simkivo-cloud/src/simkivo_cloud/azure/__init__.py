@@ -143,7 +143,7 @@ def node_image(c: ClusterSpec) -> tuple[str, bool | None]:
 # CycleCloud cluster-init project that prepares every node for Simkivo's solvers: OpenFOAM v2606
 # from openfoam.com (as on the dev clusters), which brings the OS Open MPI. RHEL-family nodes have
 # no package and are skipped (OpenCourant runs there with HPC-X).
-PROJECT_VERSION = "1.0.0"
+PROJECT_VERSION = "1.0.1"
 PROJECT_INI = f"""[project]
 name = simkivo
 version = {PROJECT_VERSION}
@@ -164,7 +164,10 @@ if [ ! -d /usr/lib/openfoam/openfoam2606 ]; then
   echo "deb [signed-by=/etc/apt/keyrings/openfoam.gpg] https://dl.openfoam.com/repos/deb $VERSION_CODENAME main" \\
     > /etc/apt/sources.list.d/openfoam.list
   apt-get update -q
-  apt-get install -y -q --no-install-recommends openfoam2606-default
+  dpkg --configure -a  # an interrupted earlier attempt would block apt (and CycleCloud's own installs)
+  # the Azure HPC images mark libopenmpi-dev as provided (hpcx-provides-doca-ofed-deps), so it
+  # must be named: without it the "mpi" alternative is missing and libhdf5-openmpi-dev fails
+  apt-get install -y -q --no-install-recommends openmpi-bin libopenmpi-dev openfoam2606-default
 fi
 """
 
@@ -468,7 +471,7 @@ class AzureCycleCloud(CloudProvisioner):
                      c.compute_vm_size + (" Spot" if c.spot else ""), c.max_compute_nodes, node,
                      note="started and stopped by the scheduler's autoscaling; "
                      + why[c.compute_vm_size]),
-            PlanItem("Scheduler disks: /sched and /shared (Premium SSD)",
+            PlanItem("Scheduler disks: /sched and /shared (Standard SSD)",
                      f"{c.sched_disk_gb} GB + {c.shared_disk_gb} GB", 1, None, "month",
                      "kept while the cluster exists, deleted with it"),
         ], steps=[

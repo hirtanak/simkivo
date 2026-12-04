@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.2 — cluster lifecycle and CycleCloud buttons
+
+**English**
+
+- **Stop keeps, Start reuses, Delete removes the scheduler's disks** (`/sched`, `/shared`), as verified in Azure: Stop is CycleCloud's terminate, Start attaches the same disks again with their files. Starting now waits until the scheduler node itself is up (minutes after CycleCloud says the cluster started) and records its new host key (a new VM at the same address), so runs and terminals reach it. Deleting a cluster goes through CycleCloud's CLI; CycleCloud 8.11 keeps persistent disks, so the disks tagged with that cluster are then deleted from Azure, saying so (never attached ones). Cluster cards show the disks a cluster keeps, and the delete confirmation says what is lost.
+- **Clusters page**: an **Azure CycleCloud** box with **New server**, **Slurm cluster** and **OpenPBS cluster**. A cluster goes on the ready server (or the one you pick); without one, the server is created together with it. The server wizard can create Slurm and/or OpenPBS clusters once the server is ready, priced together.
+- **Upgrading from 0.2.1**: nothing to do; restart with `scripts/services.sh restart`.
+
+**日本語**
+
+- **停止でスケジューラのディスク（`/sched`、`/shared`）を残し、起動で再利用し、削除で消す**（Azure で確認）：停止は CycleCloud の terminate で、起動すると同じディスクがファイルごと付き直る。起動は、スケジューラノード自体が使えるようになるまで待ち（CycleCloud がクラスタを起動済みとしてから数分かかる）、新しいホスト鍵（同じアドレスの新しい VM）を記録するので、ランとターミナルがそのまま使える。クラスタの削除は CycleCloud の CLI で行う。CycleCloud 8.11 は永続ディスクを消さないので、その後そのクラスタのタグが付いたディスクを Azure から削除し、その旨を表示する（接続中のディスクは消さない）。クラスタのカードに保持しているディスクを表示し、削除の確認で失われるものを示す。
+- **Clusters 画面**：**Azure CycleCloud** の枠に **New server**、**Slurm cluster**、**OpenPBS cluster**。クラスタは準備のできたサーバー（または選んだサーバー）に作り、サーバーが無ければ一緒に作る。サーバー作成画面では、サーバーの準備後に作る Slurm / OpenPBS クラスタも選べ、料金も合わせて表示する。
+- **0.2.1 からの更新**：作業は不要。`scripts/services.sh restart` で再起動する。
+
 ## 0.2.1 — browser terminal
 
 **English**

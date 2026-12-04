@@ -8,7 +8,7 @@
 
 ▶ **[Overview video (60 s, MP4)](docs/assets/simkivo-overview.mp4?raw=true)**: dashboard pages, integrated solvers, and a run from login to results.
 
-**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.2.1**. It:
+**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.2.2**. It:
 
 - turns product parameters into CAD, meshes and solver cases: OpenCourant for crash, OpenFOAM for CFD
 - runs them on Slurm or PBS clusters over SSH: on-premises, Azure CycleCloud or AWS ParallelCluster
@@ -23,7 +23,7 @@ Design studies keep the search for a better design together: trials of runs (a D
 | Solvers | OpenCourant (OpenRadioss community continuation), OpenFOAM v2606 |
 | Clusters | Slurm and PBS over SSH, readiness check, solver deployment, cloud start and stop, idle stop, core-hour and cost display |
 | Terminal | Browser SSH terminal on Azure CycleCloud clusters (scheduler node, a run's job directory or compute node) in a new tab; opt-in per login, every session logged and recorded |
-| Cloud | Azure CycleCloud servers and Slurm / OpenPBS clusters created from the dashboard: read-only checks, a priced plan to approve, a dedicated resource group, AMD-first VM sizes, Spot compute nodes, start, stop and delete (with the disks left behind) |
+| Cloud | Azure CycleCloud servers and Slurm / OpenPBS clusters created from the dashboard: read-only checks, a priced plan to approve, a dedicated resource group, AMD-first VM sizes, Spot compute nodes, Slurm / OpenPBS clusters on their own or with a new server; stop keeps the scheduler disks for the next start, delete removes them |
 | Dashboard | Run list with live state, run detail with live progress, charts and 3D animations, comparison, retry and resume of failed runs, chat |
 | Studies | Studies with trial threads (DOE, hand-picked, refine around the best), Pareto front for objectives in either direction, per-study budget (cost and run count), chats per study |
 | LLM | Ollama (local models) or the Claude API, kept apart by an offline / online / hybrid mode (offline by default); tool calling with schema validation and approval gates |
@@ -66,7 +66,7 @@ scripts/services.sh start                      # https://localhost:8443
 
 See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant, TLS and real clusters.
 
-## Status and known limitations (v0.2.1)
+## Status and known limitations (v0.2.2)
 
 - **Azure CycleCloud is new.** Creating a CycleCloud server and Slurm and OpenPBS clusters, stopping, starting and deleting them have been tested in Azure (japaneast), with the crash box on 8 ranks over 2 nodes on Slurm (Ubuntu 22.04, Open MPI 4.1.2) and OpenPBS (AlmaLinux 8, HPC-X), the Ahmed body (OpenFOAM) on Slurm, and nodes booted from a prebuilt node image. InfiniBand sizes are not verified yet. Only Azure can be created from the dashboard.
 - **AWS ParallelCluster is experimental.** Its provider (start, stop and status of an existing cluster) has only been tested against mocked responses.

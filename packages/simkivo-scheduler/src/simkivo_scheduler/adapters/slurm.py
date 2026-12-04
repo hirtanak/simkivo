@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import shlex
+import time
 
 from ..models import JobState, JobStatus
 from .base import SchedulerAdapter
@@ -58,6 +59,16 @@ def parse_scontrol(line: str) -> dict[str, str]:
     return dict(m.groups() for m in re.finditer(r"(\w+)=(\S*)", line))
 
 
+def expand_task_ids(spec: str) -> list[int]:
+    """ "4" | "3-7%2" | "1,3,5-6" -> task indices."""
+    out: list[int] = []
+    for part in spec.split("%")[0].split(","):
+        a, _, b = part.partition("-")
+        if a.isdigit():
+            out += range(int(a), int(b) + 1) if b.isdigit() else [int(a)]
+    return out
+
+
 class SlurmAdapter(SchedulerAdapter):
     kind = "slurm"
     template = "slurm.sh.j2"
@@ -70,21 +81,50 @@ class SlurmAdapter(SchedulerAdapter):
         line = stdout.strip().splitlines()[-1]
         return line.split(";")[0].strip()
 
+    ARRAY_TTL_S = 3.0  # the runs of one array share one scontrol call per poll
+
+    def __init__(self, *a, **kw) -> None:
+        super().__init__(*a, **kw)
+        self._arrays: dict[str, tuple[float, dict[int, dict[str, str]]]] = {}
+
+    async def _array_tasks(self, array_id: str) -> dict[int, dict[str, str]]:
+        """Every task of a job array from one `scontrol show job -o <array id>`: running and
+        finished tasks have a line each, pending ones share one ("ArrayTaskId=3-7%2")."""
+        now = time.monotonic()
+        hit = self._arrays.get(array_id)
+        if hit and now - hit[0] < self.ARRAY_TTL_S:
+            return hit[1]
+        out = await self.transport.run(f"scontrol show job -o {shlex.quote(array_id)}", check=False)
+        tasks: dict[int, dict[str, str]] = {}
+        for line in out.stdout.splitlines() if out.returncode == 0 else []:
+            f = parse_scontrol(line)
+            for i in expand_task_ids(f.get("ArrayTaskId", "")):
+                tasks[i] = f
+        self._arrays[array_id] = (now, tasks)
+        return tasks
+
+    @staticmethod
+    def _from_fields(job_id: str, f: dict[str, str]) -> JobStatus:
+        raw = f.get("JobState", "")
+        return JobStatus(
+            job_id=job_id,
+            state=map_state(raw),
+            raw_state=raw,
+            exit_code=parse_exit_code(f.get("ExitCode")),
+            nodes=f.get("NodeList") if f.get("NodeList") not in (None, "(null)") else None,
+            reason=failure_reason(raw),
+        )
+
     async def status(self, job_id: str) -> JobStatus:
+        if m := re.fullmatch(r"(\d+)_(\d+)", job_id):  # an element of a job array
+            f = (await self._array_tasks(m.group(1))).get(int(m.group(2)))
+            if f and "JobState" in f:
+                return self._from_fields(job_id, f)
         jid = shlex.quote(job_id)
         # scontrol works without accounting (slurmdbd) as long as the job is within MinJobAge.
         out = await self.transport.run(f"scontrol show job -o {jid}", check=False)
         if out.returncode == 0 and "JobState=" in out.stdout:
-            f = parse_scontrol(out.stdout)
-            raw = f.get("JobState", "")
-            return JobStatus(
-                job_id=job_id,
-                state=map_state(raw),
-                raw_state=raw,
-                exit_code=parse_exit_code(f.get("ExitCode")),
-                nodes=f.get("NodeList") if f.get("NodeList") not in (None, "(null)") else None,
-                reason=failure_reason(raw),
-            )
+            return self._from_fields(job_id, parse_scontrol(out.stdout))
         # Fallback to accounting for jobs purged from slurmctld memory.
         out = await self.transport.run(
             f"sacct -n -X -P -j {jid} -o State,ExitCode,NodeList", check=False
@@ -101,6 +141,9 @@ class SlurmAdapter(SchedulerAdapter):
                 reason=failure_reason(raw),
             )
         return JobStatus(job_id=job_id, state=JobState.UNKNOWN)
+
+    def array_element(self, array_id: str, index: int) -> str:
+        return f"{array_id}_{index}"  # "123" -> "123_4"
 
     async def first_host(self, nodes: str) -> str | None:
         """Slurm node lists are compressed ("htc-[1-2]"): scontrol expands them."""

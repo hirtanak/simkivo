@@ -57,6 +57,10 @@ class JobSpec(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
     modules: list[str] = Field(default_factory=list)
     setup: list[str] = Field(default_factory=list)
+    # job array: elements 0..array_size-1, each in its own subdirectory d<index> of the job
+    # directory (its case), at most array_max_parallel running at once
+    array_size: int | None = Field(None, ge=2)
+    array_max_parallel: int | None = Field(None, ge=1)
 
     @field_validator("env")
     @classmethod

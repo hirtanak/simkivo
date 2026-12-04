@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shlex
 from pathlib import Path
 
 from .adapters import ADAPTERS, SchedulerAdapter
@@ -55,7 +56,13 @@ class Cluster:
         await self.provider.ensure_ready()
         spec = self.with_defaults(spec)
         workdir = await self.adapter.prepare_workdir(spec)
-        if inputs is not None:
+        if inputs is not None and inputs.is_file() and inputs.name.endswith(".tar.gz"):
+            # many cases (a job array) travel as one archive, unpacked in the job directory
+            remote = f"{workdir}/{inputs.name}"
+            await self.transport.put(inputs, remote)
+            await self.transport.run(f"cd {shlex.quote(workdir)} && tar xzf {shlex.quote(inputs.name)}"
+                                     f" && rm -f {shlex.quote(inputs.name)}")
+        elif inputs is not None:
             await self.upload(inputs, workdir)
         return await self.adapter.submit(spec, workdir)
 

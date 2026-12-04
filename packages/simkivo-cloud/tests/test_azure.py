@@ -235,6 +235,7 @@ async def test_create_cluster_registers_ssh_through_the_cyclecloud_vm(prov, tmp_
     assert "get-pip.py" in next(v for k, v in cc.files.items() if k.endswith("05-python.sh"))
     assert init["Order"] < 10000  # before the Slurm project, which needs that pip
     assert out["config"]["defaults"] == {"queue": "htc"} and "modules" not in out["config"]
+    assert out["config"]["array_max_parallel"] == 2  # max_compute_nodes
     assert out["config"]["env"]["SIMKIVO_MPIRUN_FLAGS"] == (
         "--mca btl_tcp_if_include 10.40.1.0/24 --mca oob_tcp_if_include 10.40.1.0/24")
     cfg = out["config"]

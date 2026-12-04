@@ -95,6 +95,7 @@ class TrialCreate(BaseModel):
     include_baseline: bool = False
     label: str = Field("", max_length=200)
     note: str = Field("", max_length=4000)
+    array: bool = True  # several designs as one job array where the cluster allows it
 
 
 class TrialPatch(BaseModel):
@@ -643,7 +644,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         trial, runs = _study_call(
             _studies(request).submit, user, study_id, body.kind, body.spec, body.cluster,
             body.ntasks, body.options, body.include_baseline, body.parent_trial_id, body.label,
-            body.note)
+            body.note, array=body.array)
         return {"trial": trial.to_dict(), "runs": [_public(r) for r in runs]}
 
     @app.patch("/api/studies/{study_id}/trials/{trial_id}")

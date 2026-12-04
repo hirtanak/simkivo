@@ -68,6 +68,10 @@ class ClusterConfig(BaseModel):
     max_tasks_per_node: int | None = None
     # solvers installed on the cluster (None = not declared: any product may be submitted)
     solvers: list[str] | None = None
+    # trials of several designs go as one job array; at most this many elements run at once
+    # (None = as the scheduler allows), e.g. a cloud cluster's maximum compute nodes
+    job_arrays: bool = True
+    array_max_parallel: int | None = Field(None, ge=1)
     cyclecloud: CycleCloudConfig | None = None
     parallelcluster: ParallelClusterConfig | None = None
     # Optional per-core-hour price (USD) for cost display on cloud clusters.

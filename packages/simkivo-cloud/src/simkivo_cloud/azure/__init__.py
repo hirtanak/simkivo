@@ -959,6 +959,8 @@ class AzureCycleCloud(CloudProvisioner):
             "workdir_root": "~/simkivo-jobs", "solvers_root": "~/simkivo-solvers",
             **({"defaults": {"queue": self.partition(c)}} if self.partition(c) else {}),
             "max_tasks_per_node": vcpus,
+            # a trial's job array runs at most as many designs at once as there are nodes
+            "array_max_parallel": c.max_compute_nodes,
             "solvers": ["opencourant", *(["openfoam"] if c.install_openfoam and node_os(c) == "ubuntu22"
                                          else [])],
             "price_per_core_hour": round(price / vcpus, 6) if price and vcpus else None,

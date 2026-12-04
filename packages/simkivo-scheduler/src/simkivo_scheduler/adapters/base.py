@@ -87,6 +87,10 @@ class SchedulerAdapter(ABC):
     @abstractmethod
     async def cancel(self, job_id: str) -> None: ...
 
+    def array_element(self, array_id: str, index: int) -> str:
+        """The job id of one element of a job array, as the scheduler names it."""
+        raise NotImplementedError(f"{self.kind} has no job arrays here")
+
     async def head_node(self, job_id: str) -> str | None:
         """Host name of the first node a running job has, or None."""
         st = await self.status(job_id)

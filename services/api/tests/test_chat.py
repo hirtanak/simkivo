@@ -158,8 +158,11 @@ def test_submit_study_one_approval_for_all_designs(make_client):
         client.post(f"/api/chats/{chat['id']}/decision", json={"approved": True})
         c = wait_chat(client, chat["id"], {"idle", "error"}, timeout=120)
         assert c["status"] == "idle", c
-        assert len(fake.submitted) == 4  # baseline + 3 designs, one approval
         runs = client.get("/api/runs").json()
+        for r in runs:
+            wait_state(client, r["id"], {"COMPLETED", "FAILED", "ERROR"})
+        # baseline + 3 designs, one approval, one job array
+        assert [s.array_size for s, _ in fake.submitted] == [4]
         labels = sorted(r["label"] for r in runs)
         assert labels[0] == "Thick study T1 D01 thickness=" + labels[0].split("=")[1]
         assert "Thick study T1 baseline" in labels
@@ -219,7 +222,7 @@ def test_study_chat_adds_trials_to_its_study(make_client):
         assert len(runs) == 2
         for r in runs:
             wait_state(client, r["id"], {"COMPLETED", "FAILED", "ERROR"})
-        assert len(fake.submitted) == 2
+        assert [s.array_size for s, _ in fake.submitted] == [2]  # the trial's 2 designs, one array
         trial = client.get(f"/api/studies/{st['id']}").json()["trials"][0]
         assert trial["chat_session_id"] == chat["id"] and trial["note"] == "asked in chat"
         assert f'study_id {st["id"]}' in seen_systems[0]

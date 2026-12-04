@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
+import time
 
 from ..models import JobSpec, JobState, JobStatus
 from .base import SchedulerAdapter, safe_name
@@ -56,7 +58,27 @@ class PBSAdapter(SchedulerAdapter):
     async def first_host(self, nodes: str) -> str | None:
         return first_exec_host(nodes)
 
+    def array_element(self, array_id: str, index: int) -> str:
+        # qsub prints "123[].server" for an array; its subjobs are "123[4].server"
+        return array_id.replace("[]", f"[{index}]", 1)
+
+    ARRAY_TTL_S = 3.0  # the runs of one array share one qstat call per poll
+
+    def __init__(self, *a, **kw) -> None:
+        super().__init__(*a, **kw)
+        self._arrays: dict[str, tuple[float, str]] = {}
+
     async def status(self, job_id: str) -> JobStatus:
+        if re.search(r"\[\d+\]", job_id):  # a subjob: all subjobs of the array in one qstat
+            array_id = re.sub(r"\[\d+\]", "[]", job_id, count=1)
+            now = time.monotonic()
+            hit = self._arrays.get(array_id)
+            if not hit or now - hit[0] >= self.ARRAY_TTL_S:
+                out = await self.transport.run(f"qstat -t -fx -F json {shlex.quote(array_id)}", check=False)
+                hit = (now, out.stdout if out.returncode == 0 else "")
+                self._arrays[array_id] = hit
+            if hit[1].strip() and job_id in json.loads(hit[1]).get("Jobs", {}):
+                return parse_qstat_json(job_id, hit[1])
         out = await self.transport.run(f"qstat -fx -F json {shlex.quote(job_id)}", check=False)
         if out.returncode != 0 or not out.stdout.strip():
             return JobStatus(job_id=job_id, state=JobState.UNKNOWN, raw_state=out.stderr.strip() or None)

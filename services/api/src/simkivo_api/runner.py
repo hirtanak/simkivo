@@ -34,6 +34,14 @@ FAILURE_TEXT = {
 }
 
 
+def _pack(archive: Path, cases: list[Path]) -> None:
+    """The cases of a job array as d0, d1, ... in one archive."""
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(archive, "w:gz") as tar:
+        for i, case in enumerate(cases):
+            tar.add(case, arcname=f"d{i}")
+
+
 class Runner:
     def __init__(self, db: Database, config: Config, data_dir: Path, broker: Broker,
                  cluster_factory: Callable[[str], Cluster] | None = None,
@@ -48,6 +56,7 @@ class Runner:
         self._clusters: dict[str, Cluster] = {}
         self._factory = cluster_factory or (lambda name: Cluster.from_config(config, name))
         self._tasks: dict[str, asyncio.Task] = {}
+        self._arrays: dict[asyncio.Task, list[str]] = {}  # job-array task -> its runs
         self._build_slots = asyncio.Semaphore(2)
 
     # -- helpers -------------------------------------------------------------------------
@@ -79,8 +88,10 @@ class Runner:
     def create(self, owner: str, product: str, cluster: str, params: dict, options: dict,
                ntasks: int = 4, label: str = "", study_id: str | None = None,
                trial_id: str | None = None, walltime: str | None = None,
-               restart_of: str | None = None, restart_mode: str | None = None) -> Run:
-        """Validate and queue a run. Raises ValueError / pydantic.ValidationError."""
+               restart_of: str | None = None, restart_mode: str | None = None,
+               start: bool = True) -> Run:
+        """Validate and queue a run. Raises ValueError / pydantic.ValidationError. With
+        start=False the run waits for start_array (several runs as one job array)."""
         p = PRODUCTS.get(product)
         if p is None:
             raise ValueError(f"unknown product {product!r} (known: {', '.join(PRODUCTS)})")
@@ -106,9 +117,22 @@ class Runner:
             options=p.options.model_validate(options).model_dump(),
             label=label or product, state="building", study_id=study_id, trial_id=trial_id,
             walltime=walltime or None, restart_of=restart_of, restart_mode=restart_mode))
-        self.start(run)
+        if start:
+            self.start(run)
         self.broker.publish({"type": "run", "run": _public(run)})
         return run
+
+    def uses_arrays(self, cluster: str, n: int) -> bool:
+        cfg = self.config.clusters[cluster]
+        return n >= 2 and cfg.job_arrays and cfg.scheduler in ("slurm", "pbs")
+
+    def start_array(self, run_ids: list[str]) -> None:
+        """Build the runs' cases and submit them as one job array (same product, cluster,
+        ranks and wall time: the runs of one trial). Each run is then followed on its own."""
+        task = asyncio.create_task(self._array_lifecycle(run_ids), name=f"array-{run_ids[0]}")
+        for rid in run_ids:  # cancel() before submission reaches the shared task's runs this way
+            self._tasks[rid] = task
+        self._arrays[task] = list(run_ids)
 
     def restart(self, run_id: str, mode: str = "retry", walltime: str | None = None) -> Run:
         """A new run from a finished one: `retry` builds a fresh case and job directory;
@@ -168,12 +192,14 @@ class Runner:
             else:
                 self._set(run.id, state="ERROR", error="interrupted before submission")
 
-    async def _lifecycle(self, run_id: str) -> None:
+    async def _lifecycle(self, run_id: str, prebuilt: tuple[Path, dict] | None = None) -> None:
         try:
             run = self.db.get(run_id)
             product = PRODUCTS[run.product]
             cluster = self.cluster(run.cluster)
-            if run.restart_mode == "resume":
+            if prebuilt is not None:
+                (inputs, info), workdir = prebuilt, None
+            elif run.restart_mode == "resume":
                 # same directory and command: the script picks up its last checkpoint
                 info, workdir, inputs = run.build_info, run.workdir, None
                 await self._keep_previous_output(run, cluster)
@@ -201,6 +227,77 @@ class Runner:
             log.exception("run %s failed", run_id)
             self._set(run_id, state="ERROR", error=f"{type(e).__name__}: {e}\n"
                       + "".join(traceback.format_exc(limit=3)))
+
+    async def _array_lifecycle(self, run_ids: list[str]) -> None:
+        pending = list(run_ids)
+        try:
+            first = self.db.get(run_ids[0])
+            product, cluster = PRODUCTS[first.product], self.cluster(first.cluster)
+
+            async def build(rid: str) -> tuple[str, Path, dict] | None:
+                run = self.db.get(rid)
+                inputs = self.run_dir(rid) / "case"
+                try:
+                    async with self._build_slots:
+                        info = await self._build(product.build_args(inputs, run.params, run.options))
+                except Exception as e:  # noqa: BLE001 - one bad design does not stop the others
+                    self._set(rid, state="ERROR", error=f"{type(e).__name__}: {e}")
+                    pending.remove(rid)
+                    return None
+                if self.db.get(rid).state == "CANCELLED":  # cancelled while it was built
+                    pending.remove(rid)
+                    return None
+                self._set(rid, state="submitting", build_info=info)
+                return rid, inputs, info
+
+            built = [b for b in await asyncio.gather(*(build(r) for r in run_ids)) if b]
+            if not built:
+                return
+            if len(built) == 1:  # the others failed or were cancelled: an ordinary job
+                rid = built[0][0]
+                pending.clear()
+                self._tasks[rid] = asyncio.create_task(self._lifecycle(rid, prebuilt=built[0][1:]))
+                return
+            commands = {info["command"] for _, _, info in built}
+            if len(commands) == 1:
+                cmds = list(commands)
+            else:  # different commands per design: chosen by the element's index
+                cmds = ['case "$SIMKIVO_ARRAY_INDEX" in']
+                cmds += [f"  {i}) {info['command']} ;;" for i, (_, _, info) in enumerate(built)]
+                cmds += ["esac"]
+            archive = self.run_dir(run_ids[0]) / "cases.tar.gz"
+            await asyncio.to_thread(_pack, archive, [inputs for _, inputs, _ in built])
+            cfg = self.config.clusters[first.cluster]
+            spec = JobSpec(name=f"{first.product}-{first.trial_id or first.id}",
+                           resources=Resources.spread(first.ntasks, cfg.max_tasks_per_node,
+                                                      walltime=first.walltime or product.walltime),
+                           commands=cmds, array_size=len(built),
+                           array_max_parallel=cfg.array_max_parallel)
+            if cfg.provider != "onprem":
+                for rid, _, _ in built:
+                    self._set(rid, state="CONFIGURING")
+            job = await cluster.submit(spec, inputs=archive)
+            archive.unlink(missing_ok=True)
+            for i, (rid, _, _) in enumerate(built):
+                element = cluster.adapter.array_element(job.job_id, i)
+                cancelled = self.db.get(rid).state == "CANCELLED"  # during the submission
+                self._set(rid, job_id=element, workdir=f"{job.workdir}/d{i}",
+                          **({} if cancelled else {"state": "PENDING"}))
+                pending.remove(rid)
+                if cancelled:
+                    await cluster.cancel(element)
+                    continue
+                self._tasks[rid] = asyncio.create_task(self._monitor_and_fetch(rid), name=f"run-{rid}")
+            log.info("job array %s: %d runs on %s", job.job_id, len(built), first.cluster)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.exception("job array of %s failed", run_ids)
+            for rid in pending:
+                self._set(rid, state="ERROR", error=f"{type(e).__name__}: {e}\n"
+                          + "".join(traceback.format_exc(limit=3)))
+        finally:
+            self._arrays.pop(asyncio.current_task(), None)
 
     async def _keep_previous_output(self, run: Run, cluster: Cluster) -> None:
         """PBS writes job.out under a fixed name: keep the stopped job's log before resuming."""
@@ -373,7 +470,9 @@ class Runner:
         if run.job_id and not run.is_terminal:
             await self.cluster(run.cluster).cancel(run.job_id)
         elif not run.job_id and run.id in self._tasks:
-            self._tasks[run.id].cancel()
+            task = self._tasks[run.id]
+            if task not in self._arrays:  # a job array's task builds the others too: it skips this one
+                task.cancel()
             return self._set(run_id, state="CANCELLED")
         return run
 

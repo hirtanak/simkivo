@@ -36,6 +36,12 @@ class FakeTransport:
         pass
 
 
+class FakeAdapter:
+    @staticmethod
+    def array_element(array_id, index):
+        return f"{array_id}_{index}"
+
+
 class FakeCluster:
     def __init__(self, result_dir: Path | None, final: JobState = JobState.COMPLETED,
                  reason: str | None = None) -> None:
@@ -44,6 +50,7 @@ class FakeCluster:
         self.provider = OnPremProvider("dev", None)
         self.submitted = []
         self.cancelled = []
+        self.adapter = FakeAdapter()
 
     async def submit(self, spec, inputs=None) -> SubmittedJob:
         if spec.workdir:  # resubmitted into an existing job directory: nothing to upload
@@ -51,6 +58,12 @@ class FakeCluster:
             self.submitted.append((spec, []))
             return SubmittedJob(job_id=str(42 + len(self.submitted)), cluster="dev",
                                 workdir=spec.workdir, script_path=f"{spec.workdir}/job.sh")
+        if spec.array_size:  # a job array: the cases d0, d1, ... in one archive
+            with tarfile.open(inputs) as tar:
+                tops = sorted({n.split("/")[0] for n in tar.getnames()})
+            assert tops == [f"d{i}" for i in range(spec.array_size)]
+            self.submitted.append((spec, tops))
+            return SubmittedJob(job_id="77", cluster="dev", workdir="/w/trial", script_path="/w/trial/job.sh")
         assert inputs is not None and any(inputs.iterdir())  # case was built
         self.submitted.append((spec, sorted(p.name for p in inputs.iterdir())))
         return SubmittedJob(job_id="42", cluster="dev", workdir="/w/job", script_path="/w/job.sh")

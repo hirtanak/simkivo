@@ -38,6 +38,9 @@ clusters:
   #   env: {OPENFOAM_ROOT: /apps/openfoam/v2606, SIMKIVO_MPIRUN_FLAGS: ""}
   #   defaults: {queue: normal, walltime: "04:00:00"}
   #   max_tasks_per_node: 64
+  #   # a study's trial of several designs goes as one job array (Slurm --array, PBS -J);
+  #   # array_max_parallel caps how many designs run at once, job_arrays: false turns it off
+  #   array_max_parallel: 8
   #
   # azure-cc:
   #   description: Azure CycleCloud Slurm (HBv4, 176 cores/node)

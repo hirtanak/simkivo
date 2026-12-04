@@ -413,7 +413,7 @@ class Studies:
     def submit(self, owner: str, study_id: str, kind: str, spec: dict, cluster: str,
                ntasks: int = 4, options: dict | None = None, include_baseline: bool = False,
                parent_trial_id: str | None = None, label: str = "", note: str = "",
-               chat_session_id: str | None = None) -> tuple[Trial, list[Run]]:
+               chat_session_id: str | None = None, array: bool = True) -> tuple[Trial, list[Run]]:
         st = self.get(owner, study_id)
         planned = self.plan(owner, study_id, kind, {**spec, "include_baseline": include_baseline},
                             parent_trial_id)
@@ -435,7 +435,9 @@ class Studies:
             s.commit()
             s.refresh(trial)
         runs = []
-        links = {"study_id": study_id, "trial_id": trial.id}
+        # several designs on a scheduler with job arrays: one job, each design an element
+        as_array = array and self.runner.uses_arrays(cluster, n + bool(include_baseline))
+        links = {"study_id": study_id, "trial_id": trial.id, "start": not as_array}
         if include_baseline:
             params, opts = resolve_design(self.db, owner, st.product, None, options, base)
             run = self.runner.create(owner, st.product, cluster, params, opts, ntasks,
@@ -447,6 +449,8 @@ class Studies:
             runs.append(self.runner.create(owner, st.product, cluster, params, opts, ntasks,
                                            f"{st.name} T{seq} D{i:02d} {_short(patch)}".strip(),
                                            **links))
+        if as_array:
+            self.runner.start_array([r.id for r in runs])
         self._touch(study_id)
         return trial, runs
 

@@ -31,6 +31,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
   const [kind, setKind] = useState<Kind>(parentId ? "refine" : "doe");
   const [cluster, setCluster] = useState("");
   const [ntasks, setNtasks] = useState(4);
+  const [asArray, setAsArray] = useState(true);
   const [n, setN] = useState(8);
   const [seed, setSeed] = useState(1);
   const [ranges, setRanges] = useState<Record<string, [number, number]>>({});
@@ -58,7 +59,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
       spec = { designs: parsed };
     }
     if (baseRun && kind !== "refine") spec.base_run_id = baseRun;
-    return { kind, spec, cluster: clusterName, ntasks, include_baseline: includeBaseline, note,
+    return { kind, spec, cluster: clusterName, ntasks, include_baseline: includeBaseline, note, array: asArray,
              parent_trial_id: kind === "refine" ? parent : null };
   }
 
@@ -187,6 +188,11 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
       <label className="row" style={{ gap: 6 }}>
         <input type="checkbox" checked={includeBaseline} onChange={(e) => setIncludeBaseline(e.target.checked)} />
         Also run the unchanged baseline
+      </label>
+      <label className="row" style={{ gap: 6 }}
+             title="One scheduler job for all the designs (Slurm --array, PBS -J): fewer submissions and status queries; the cluster may limit how many run at once">
+        <input type="checkbox" checked={asArray} onChange={(e) => setAsArray(e.target.checked)} />
+        Submit the designs as one job array
       </label>
       <label className="field">Note (why this trial)
         <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={4000} />

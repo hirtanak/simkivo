@@ -161,3 +161,64 @@ def test_rank_runs_keeps_the_baseline_off_the_pareto_front(make_client):
         assert row["vs_baseline"]["peak_force_kN"] == {"pct": 60.0, "verdict": "worse"}
         assert row["vs_baseline"]["absorbed_energy_J"]["verdict"] == "better"
         assert row["mass_kg"] > 0
+
+
+def test_a_trial_goes_as_one_job_array(make_client):
+    client, fake = make_client(FIXTURES / "crashbox")
+    with client:
+        st = _study(client)
+        body = {"kind": "doe", "spec": {"n": 3, "ranges": {"thickness": [1.4, 2.2]}, "seed": 2},
+                "cluster": "dev", "ntasks": 2}
+        runs = client.post(f"/api/studies/{st['id']}/trials", json=body).json()["runs"]
+        done = [wait_state(client, r["id"], {"COMPLETED", "FAILED", "ERROR"}) for r in runs]
+        assert [r["state"] for r in done] == ["COMPLETED"] * 3
+        assert len(fake.submitted) == 1  # one job for the trial
+        spec, cases = fake.submitted[0]
+        assert spec.array_size == 3 and cases == ["d0", "d1", "d2"]
+        assert spec.resources.ntasks_per_node == 2 and len(spec.commands) == 1
+        assert sorted(r["job_id"] for r in done) == ["77_0", "77_1", "77_2"]
+        assert sorted(r["workdir"] for r in done) == ["/w/trial/d0", "/w/trial/d1", "/w/trial/d2"]
+
+        fake.submitted.clear()  # one job per run when asked, and for a single design
+        runs = client.post(f"/api/studies/{st['id']}/trials", json={**body, "array": False}).json()["runs"]
+        for r in runs:
+            wait_state(client, r["id"], {"COMPLETED", "FAILED", "ERROR"})
+        assert len(fake.submitted) == 3 and all(s.array_size is None for s, _ in fake.submitted)
+
+
+def test_a_design_that_does_not_build_leaves_the_others_in_the_array(make_client):
+    client, fake = make_client(FIXTURES / "crashbox")
+    with client:
+        runner = client.app.state.runner
+        real = runner._build
+        calls = []
+
+        async def build(args):
+            calls.append(args)
+            if len(calls) == 2:
+                raise RuntimeError("gmsh failed")
+            return await real(args)
+        runner._build = build
+        st = _study(client)
+        body = {"kind": "doe", "spec": {"n": 3, "ranges": {"thickness": [1.4, 2.2]}, "seed": 2},
+                "cluster": "dev"}
+        runs = client.post(f"/api/studies/{st['id']}/trials", json=body).json()["runs"]
+        states = sorted(wait_state(client, r["id"], {"COMPLETED", "FAILED", "ERROR"})["state"] for r in runs)
+        assert states == ["COMPLETED", "COMPLETED", "ERROR"]
+        spec, cases = fake.submitted[0]
+        assert spec.array_size == 2 and cases == ["d0", "d1"]
+
+
+def test_a_run_cancelled_before_the_array_is_submitted_stays_out(make_client):
+    client, fake = make_client(FIXTURES / "crashbox")
+    with client:
+        st = _study(client)
+        body = {"kind": "doe", "spec": {"n": 3, "ranges": {"thickness": [1.4, 2.2]}, "seed": 2},
+                "cluster": "dev"}
+        runs = client.post(f"/api/studies/{st['id']}/trials", json=body).json()["runs"]
+        r = client.post(f"/api/runs/{runs[0]['id']}/cancel")  # still building
+        assert r.status_code == 200 and r.json()["state"] == "CANCELLED"
+        states = [wait_state(client, x["id"], {"COMPLETED", "FAILED", "ERROR", "CANCELLED"})["state"]
+                  for x in runs]
+        assert states == ["CANCELLED", "COMPLETED", "COMPLETED"]
+        assert fake.submitted[0][0].array_size == 2

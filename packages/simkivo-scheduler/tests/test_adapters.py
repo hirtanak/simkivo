@@ -195,3 +195,50 @@ async def test_head_node_of_a_running_job():
     t = FakeTransport([("scontrol show job", ok("JobId=7 JobState=RUNNING NodeList=htc-[1-2] ExitCode=0:0\n")),
                        ("scontrol show hostnames", ok("htc-1\nhtc-2\n"))])
     assert await make_cluster("slurm", t).adapter.head_node("7") == "htc-1"
+
+
+@pytest.mark.parametrize("kind", ["slurm", "pbs"])
+async def test_job_array_scripts(kind):
+    t = FakeTransport([("pwd", ok("/scratch/u/jobs/trial\n")),
+                       ("sbatch" if kind == "slurm" else "qsub",
+                        ok("123\n" if kind == "slurm" else "123[].pbs-dev\n"))])
+    c = make_cluster(kind, t)
+    spec = SPEC.model_copy(update={"workdir": "trial", "array_size": 3, "array_max_parallel": 2})
+    job = await c.submit(spec)
+    script = t.files["/scratch/u/jobs/trial/job.sh"]
+    if kind == "slurm":
+        assert "#SBATCH --array=0-2%2\n" in script
+        assert "#SBATCH --output=/scratch/u/jobs/trial/d%a/job-%A_%a.out" in script
+        assert """cd /scratch/u/jobs/trial/"d${SLURM_ARRAY_TASK_ID}"\n""" in script
+        assert c.adapter.array_element(job.job_id, 2) == "123_2"
+    else:
+        assert "#PBS -J 0-2\n" in script and "#PBS -W max_run_subjobs=2\n" in script
+        assert "#PBS -o /scratch/u/jobs/trial/d^array_index^/job.out" in script
+        assert """cd /scratch/u/jobs/trial/"d${PBS_ARRAY_INDEX}"\n""" in script
+        assert c.adapter.array_element(job.job_id, 2) == "123[2].pbs-dev"
+    # a single job is unchanged
+    t2 = FakeTransport([("pwd", ok("/w\n")), ("sbatch" if kind == "slurm" else "qsub", ok("9\n"))])
+    await make_cluster(kind, t2).submit(SPEC.model_copy(update={"workdir": "x"}))
+    assert "array" not in t2.files["/w/job.sh"].lower().replace("job_array", "")
+
+
+async def test_array_elements_share_one_status_query():
+    from simkivo_scheduler.adapters.slurm import expand_task_ids
+    assert expand_task_ids("3-5%2") == [3, 4, 5] and expand_task_ids("1,4-5") == [1, 4, 5]
+    lines = ("JobId=78 ArrayJobId=77 ArrayTaskId=0 JobState=COMPLETED ExitCode=0:0 NodeList=n1\n"
+             "JobId=79 ArrayJobId=77 ArrayTaskId=1 JobState=RUNNING ExitCode=0:0 NodeList=n2\n"
+             "JobId=77 ArrayJobId=77 ArrayTaskId=2-3%2 JobState=PENDING ExitCode=0:0 NodeList=(null)\n")
+    t = FakeTransport([("scontrol show job -o 77", ok(lines))])
+    a = make_cluster("slurm", t).adapter
+    states = [(await a.status(f"77_{i}")).state for i in range(4)]
+    assert states == [JobState.COMPLETED, JobState.RUNNING, JobState.PENDING, JobState.PENDING]
+    assert sum("scontrol" in c for c in t.commands) == 1
+
+    sub = {"Jobs": {"8[].pbs-dev": {"job_state": "B"},
+                    "8[0].pbs-dev": {"job_state": "F", "Exit_status": 0},
+                    "8[1].pbs-dev": {"job_state": "R"}}}
+    t = FakeTransport([("qstat -t -fx -F json", ok(json.dumps(sub)))])
+    a = make_cluster("pbs", t).adapter
+    assert (await a.status("8[0].pbs-dev")).state == JobState.COMPLETED
+    assert (await a.status("8[1].pbs-dev")).state == JobState.RUNNING
+    assert sum("qstat" in c for c in t.commands) == 1

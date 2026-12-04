@@ -19,6 +19,7 @@ class FakeAz:
         self.default_sub = "00000000-0000-0000-0000-000000000000"
         self.groups: set[str] = set()
         self.power = "running"
+        self.disks: list[dict] = []
 
     async def __call__(self, *args, parse=True, timeout=1800):
         self.calls.append(args)
@@ -31,6 +32,8 @@ class FakeAz:
             return [{"id": self.default_sub, "name": "Sub 0000", "isDefault": True, "state": "Enabled"},
                     {"id": "11111111-1111-1111-1111-111111111111", "name": "Sub 1111",
                      "isDefault": False, "state": "Enabled"}]
+        if a.startswith("disk list"):
+            return self.disks
         if a.startswith("vm get-instance-view"):
             return ["ProvisioningState/succeeded", f"PowerState/{self.power}"]
         if a.startswith("group exists"):
@@ -386,3 +389,39 @@ async def test_reused_ip_gets_its_new_host_key(prov, tmp_path):
     lines = kh.read_text().splitlines()
     assert "10.40.1.5 ssh-ed25519 OLDNODE" not in lines and "10.40.1.5 ssh-ed25519 AAAAC3Nza" in lines
     assert "198.51.100.7 ssh-ed25519 CCVM" in lines
+
+
+async def test_small_sched_and_shared_disks():
+    from simkivo_cloud.azure import AzureCycleCloud, ClusterSpec
+    srv = {"region": "japaneast", "compute_subnet_id": "/s"}
+    for sched in ("slurm", "pbs"):
+        params = AzureCycleCloud._cluster_params(None, srv, ClusterSpec(scheduler=sched, scheduler_vm_size="A",
+                                                                        compute_vm_size="B"), 4)
+        assert (params["SchedFilesystemSize"], params["FilesystemSize"]) == (64, 128)
+        assert params["UseBuiltinSched"] is True
+
+
+async def test_deleting_a_cluster_removes_the_disks_it_left(prov):
+    p, az = prov
+    tag = {"ClusterName": "lab-slurm"}
+    az.disks = [
+        {"name": "scheduler-X-sched", "tags": tag, "diskState": "Unattached", "diskSizeGB": 64},
+        {"name": "scheduler-X-shared", "tags": {"CycleCloudCluster": "/sites/s/clusters/lab-slurm"},
+         "diskState": "Unattached", "diskSizeGB": 128},
+        {"name": "other-cluster-sched", "tags": {"ClusterName": "lab-pbs"}, "diskState": "Unattached"},
+        {"name": "lab-cyclecloud_OsDisk", "tags": {"managed-by": "simkivo"}, "diskState": "Attached"},
+    ]
+    steps = []
+
+    async def prog(step, state, detail):
+        steps.append((step, state, detail))
+    await p.delete_cluster(SERVER, {"cluster_name": "lab-slurm"}, prog)
+    deleted = [c[c.index("-n") + 1] for c in az.calls if c[:2] == ("disk", "delete")]
+    assert deleted == ["scheduler-X-sched", "scheduler-X-shared"]  # only this cluster's disks
+    assert ("disks", "done", "deleted 2 disks (192 GB)") in steps
+
+    az.calls.clear()
+    az.disks[0]["diskState"] = "Attached"
+    with pytest.raises(CloudError, match="still attached: scheduler-X-sched"):
+        await p.delete_cluster(SERVER, {"cluster_name": "lab-slurm"}, prog)
+    assert not any(c[:2] == ("disk", "delete") for c in az.calls)

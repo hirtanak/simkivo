@@ -103,6 +103,9 @@ class ClusterSpec(BaseModel):
         None, title="Node OS (blank: Ubuntu 22.04 HPC for Slurm, AlmaLinux 8 HPC for OpenPBS)")
     image: str | None = Field(None, title="Image URN when OS is custom (publisher:offer:sku:version)")
     idle_stop_minutes: int | None = Field(60, ge=10, title="Stop the cluster after this many idle minutes")
+    # the templates' own defaults are large (up to 1 TB); kept small unless asked
+    sched_disk_gb: int = Field(64, ge=32, le=4096, title="Scheduler data disk (GB, /sched)")
+    shared_disk_gb: int = Field(128, ge=32, le=32768, title="Shared home disk (GB, /shared)")
 
 
 # Node OS choices: Azure HPC images (MPI stacks preinstalled as environment modules) and
@@ -424,6 +427,9 @@ class AzureCycleCloud(CloudProvisioner):
                      c.compute_vm_size + (" Spot" if c.spot else ""), c.max_compute_nodes, node,
                      note="started and stopped by the scheduler's autoscaling; "
                      + why[c.compute_vm_size]),
+            PlanItem("Scheduler disks: /sched and /shared (Premium SSD)",
+                     f"{c.sched_disk_gb} GB + {c.shared_disk_gb} GB", 1, None, "month",
+                     "kept while the cluster exists, deleted with it"),
         ], steps=[
             f"create the cluster from the {c.scheduler} template on the CycleCloud server",
             "start it and wait for the scheduler node",
@@ -723,7 +729,9 @@ class AzureCycleCloud(CloudProvisioner):
         common = {"Credentials": "azure", "Region": server["region"],
                   "SubnetId": server["compute_subnet_id"], "Autoscale": True,
                   "UseBuiltinShared": True, "NumberLoginNodes": 0,
-                  "SchedulerImageName": image}
+                  "SchedulerImageName": image,
+                  "UseBuiltinSched": True, "SchedFilesystemSize": c.sched_disk_gb,
+                  "FilesystemSize": c.shared_disk_gb}
         if c.scheduler == "slurm":
             part = "HTC" if c.spot else "HPC"
             other = "HPC" if c.spot else "HTC"
@@ -887,3 +895,23 @@ class AzureCycleCloud(CloudProvisioner):
             await progress("delete", "done", "")
         finally:
             await t.close()
+        await self._delete_leftover_disks(server, name, progress)
+
+    async def _delete_leftover_disks(self, server: dict[str, Any], name: str,
+                                     progress: Progress) -> None:
+        """CycleCloud keeps a cluster's persistent volumes (sched, shared) after the cluster is
+        deleted. Disks tagged with the cluster's name are removed once nothing uses them."""
+        await self._use(server.get("subscription_id"))
+        await progress("disks", "running", "disks the cluster left behind")
+        disks = await self._a("disk", "list", "-g", server["resource_group"])
+        mine = [d for d in disks if (d.get("tags") or {}).get("ClusterName") == name
+                or str((d.get("tags") or {}).get("CycleCloudCluster", "")).endswith(f"/clusters/{name}")]
+        attached = [d["name"] for d in mine if d.get("diskState") not in ("Unattached", None)]
+        if attached:
+            raise CloudError(f"disks of {name} are still attached: {', '.join(attached)}; "
+                             "delete them in the Azure portal once their VMs are gone")
+        for d in mine:
+            await self._a("disk", "delete", "-g", server["resource_group"], "-n", d["name"],
+                          "--yes", parse=False)
+        total = sum(int(d.get("diskSizeGB") or 0) for d in mine)
+        await progress("disks", "done", f"deleted {len(mine)} disks ({total} GB)" if mine else "none left")

@@ -83,6 +83,15 @@ The cluster only needs SSH access. Nothing on the cluster connects back to the s
 | OpenCourant | Installed by `simkivo deploy-solvers --opencourant`. The login node then needs outbound HTTPS to github.com, or copy the release in yourself |
 | Access | An SSH account with key authentication |
 
+### Azure (optional, clusters created from the dashboard)
+
+| Item | Requirement |
+|---|---|
+| Azure CLI | `az` on the Simkivo server, logged in (`az login`) as the user who will own the resources |
+| Permissions | Owner, or Contributor plus User Access Administrator, on the subscription: the CycleCloud VM's managed identity gets roles there |
+| Quota | vCPUs for the VM families in the plan (AMD `Das_v7` / `Fas_v7` first, Intel when AMD is short) and Spot vCPUs for compute nodes. The plan warns when the quota is too small |
+| Network | Outbound HTTPS from the Simkivo server to Azure, and SSH and HTTPS to the CycleCloud VM's public IP (open only to the address you give) |
+
 ### LLM host (optional)
 
 | Item | Requirement |
@@ -113,6 +122,8 @@ A chat stays bound to its provider: a Claude chat can still be read in `offline`
 | Server | Cluster login node | TCP 22 (SSH) | Copy cases, submit, poll, fetch results | Outbound from the server |
 | Server | LLM host | TCP 11434 (HTTP) | Chat | Ollama has **no authentication**: restrict it with a firewall to the server's address, or use an SSH tunnel |
 | Server | AWS / CycleCloud | TCP 443 | Cloud cluster start, stop and status | Outbound |
+| Server | Azure management, CycleCloud VM | TCP 443, 22 | Create and manage Azure servers and clusters; SSH to cluster nodes goes through the CycleCloud VM | Outbound. The VM's NSG admits only the address given when it was created |
+| Cluster nodes (Azure) | dl.openfoam.com, github.com | TCP 443 | OpenFOAM packages at first boot, OpenCourant download | Outbound from the cluster's subnet |
 | Login node | github.com | TCP 443 | OpenCourant download (one time) | Outbound, optional |
 | Server (local) | Dev clusters | TCP 2221, 2222 | SSH into the Docker clusters | Bound to 127.0.0.1 |
 
@@ -163,7 +174,8 @@ ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
 | Cluster access | SSH key authentication. `key_file` in `clusters.yaml`, or the ssh-agent when it is omitted. Optional `jump_host` | Your key files. `clusters.yaml` holds paths only, never keys |
 | Cluster host keys | `strict_host_key: true` (the default) checks `~/.ssh/known_hosts`. Connect once with `ssh` first, or add the key with `ssh-keyscan`. `false` is for the local Docker clusters only | `~/.ssh/known_hosts` |
 | AWS ParallelCluster | `pcluster` CLI with the normal AWS credential chain (`profile` in `clusters.yaml`, environment, SSO) | `~/.aws/` |
-| Azure CycleCloud | Status: REST with basic auth from the environment variable named by `credentials_env` (default `CYCLECLOUD_CREDENTIALS=user:password`). Start and stop: the `cyclecloud` CLI after `cyclecloud initialize` | Environment or `local.env` (mode 600), CycleCloud CLI config |
+| Azure (created from the dashboard) | The server's `az login`. Each CycleCloud server gets a new SSH key and admin password, never reused, removed with the server | `var/cloud/<server>/` (owner-only) |
+| Azure CycleCloud (existing) | Status: REST with basic auth from the environment variable named by `credentials_env` (default `CYCLECLOUD_CREDENTIALS=user:password`). Start and stop: the `cyclecloud` CLI after `cyclecloud initialize` | Environment or `local.env` (mode 600), CycleCloud CLI config |
 | Ollama | None (see section 4) | – |
 | Claude API (online and hybrid modes) | `ANTHROPIC_API_KEY`, or an `ant auth login` profile of the user running the API | Environment or `local.env` (mode 600); never in the repository |
 
@@ -202,7 +214,7 @@ uv run simkivo --config examples/clusters.yaml check dev-slurm
 
 1. Copy an entry from the commented examples in `examples/clusters.yaml` into your own registry file and point `SIMKIVO_CLUSTERS` at it. Set the host, user, key, `workdir_root`, `solvers_root`, `modules`, `env` (`OPENFOAM_ROOT`, `SIMKIVO_MPIRUN_FLAGS: ""`), queue and walltime. For cloud clusters, also fill in the `parallelcluster:` or `cyclecloud:` section and, optionally, `price_per_core_hour`.
 2. Connect once with `ssh` so that the host key is in `~/.ssh/known_hosts`.
-3. Copy the solver wrappers, and install OpenCourant if you need crash simulations:
+3. Copy the solver wrappers, and install OpenCourant if you need crash simulations (or use **Deploy solvers** on the cluster's card):
 
    ```bash
    uv run simkivo deploy-solvers CLUSTER --opencourant
@@ -216,6 +228,16 @@ uv run simkivo --config examples/clusters.yaml check dev-slurm
 
    Every line should be `[ok]`. The same check is on the dashboard's Clusters page.
 5. Submit one small run from the dashboard (for example the crash box with default parameters) before running long jobs.
+
+**Option C: an Azure CycleCloud cluster created from the dashboard**
+
+1. Install the Azure CLI on the Simkivo server and run `az login`.
+2. On the Clusters page, choose **New Azure CycleCloud server**: pick the subscription, name and region. Simkivo runs read-only checks (login, permissions, quota, free names), then shows a priced plan; nothing is created until you approve it.
+3. The server goes into its own resource group, `simkivo-<name>-rg`, with every resource tagged `managed-by=simkivo` and `simkivo-server=<name>`, so it is easy to find in the Azure portal. CycleCloud 8.11 is installed on an Ubuntu VM with a 128 GB OS disk (about 5 minutes).
+4. **Add cluster** on the server: Slurm or OpenPBS, node OS (Ubuntu HPC by default, AlmaLinux / Rocky for OpenPBS), sizes (`auto` picks AMD v7 sizes first), maximum compute nodes, Spot (default) and idle stop. Compute nodes start only while jobs run. Every node installs OpenFOAM v2606 at first boot (Ubuntu nodes); the solver wrappers and OpenCourant are deployed when the cluster is up.
+5. Stop the server (it stops its clusters first) when you do not need it; deleting a cluster also deletes the disks its scheduler left, and deleting the server deletes its resource group.
+
+**Deploy solvers** on a cluster card copies the solver wrappers again (after updating Simkivo, or for a cluster added by hand) and installs OpenCourant.
 
 ### 6.3 Start
 

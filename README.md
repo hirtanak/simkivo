@@ -21,7 +21,8 @@ Design studies keep the search for a better design together: trials of runs (a D
 | Products | Parametric models with JSON Schema forms: crash box, Ahmed body, motorBike windscreen, transient motorBike, water splash |
 | CAD and mesh | CadQuery, Gmsh, snappyHexMesh |
 | Solvers | OpenCourant (OpenRadioss community continuation), OpenFOAM v2606 |
-| Clusters | Slurm and PBS over SSH, readiness check, solver deployment, cloud start and stop, core-hour and cost display |
+| Clusters | Slurm and PBS over SSH, readiness check, solver deployment, cloud start and stop, idle stop, core-hour and cost display |
+| Cloud | Azure CycleCloud servers and Slurm / OpenPBS clusters created from the dashboard: read-only checks, a priced plan to approve, a dedicated resource group, AMD-first VM sizes, Spot compute nodes, start, stop and delete (with the disks left behind) |
 | Dashboard | Run list with live state, run detail with live progress, charts and 3D animations, comparison, retry and resume of failed runs, chat |
 | Studies | Studies with trial threads (DOE, hand-picked, refine around the best), Pareto front for objectives in either direction, per-study budget (cost and run count), chats per study |
 | LLM | Ollama (local models) or the Claude API, kept apart by an offline / online / hybrid mode (offline by default); tool calling with schema validation and approval gates |
@@ -41,6 +42,7 @@ Design studies keep the search for a better design together: trials of runs (a D
 | Directory | Contents |
 |---|---|
 | [`packages/simkivo-scheduler`](packages/simkivo-scheduler) | Slurm and PBS adapters, SSH transport, cloud providers, cluster check, CLI `simkivo` |
+| [`packages/simkivo-cloud`](packages/simkivo-cloud) | Cloud provisioners (Azure CycleCloud): create and delete servers and clusters, plans with prices |
 | [`packages/simkivo-llm`](packages/simkivo-llm) | LLM provider abstraction (Ollama), tool-calling loop |
 | [`packages/simkivo-model`](packages/simkivo-model) | Product parameters → CadQuery → Gmsh / snappyHexMesh → solver cases, KPIs |
 | [`services/api`](services/api) | FastAPI backend: run lifecycle, KPIs, 3D meshes, live events, chat agent |
@@ -65,7 +67,8 @@ See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant
 
 ## Status and known limitations (v0.1.1)
 
-- **Cloud providers are experimental.** The Azure CycleCloud and AWS ParallelCluster providers (start, stop and status of a cloud cluster) follow the published CLI and REST interfaces, but they have only been tested against mocked responses, not against real cloud clusters. State names or behaviour may need adjustment. Plain SSH access to cloud clusters works like any other cluster.
+- **Azure CycleCloud is new.** Creating a CycleCloud server and Slurm and OpenPBS clusters, running a crash box job on them, stopping, starting and deleting them have been tested in Azure (japaneast). Multi-node MPI runs and OpenFOAM on Azure nodes are still to be verified. Only Azure can be created from the dashboard.
+- **AWS ParallelCluster is experimental.** Its provider (start, stop and status of an existing cluster) has only been tested against mocked responses.
 - **Verified environment.** End-to-end runs have been verified on the bundled Docker development clusters (Slurm 21.08, OpenPBS 23.06, Ubuntu 22.04, OpenFOAM v2606, Open MPI 4.1.2) with the server on macOS (Apple silicon). Real on-premises clusters have not been tried yet.
 - **Claude API tested with mocked responses.** The Claude provider follows the Anthropic SDK and is covered by tests with a mocked client; a run against the real API is still to be done. It is used only in the `online` or `hybrid` LLM mode.
 - **Resume needs a restartable job script.** Only the transient motorBike (DDES) continues a stopped job from its last checkpoint; other products are retried from scratch.

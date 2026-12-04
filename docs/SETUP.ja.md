@@ -89,6 +89,15 @@ flowchart LR
 | OpenCourant | `simkivo deploy-solvers --opencourant` で導入する。この場合、ログインノードから github.com への HTTPS 接続が必要（または自分でリリースを配置する） |
 | アクセス | 鍵認証で入れる SSH アカウント |
 
+### Azure（任意。Dashboard からクラスタを作る場合）
+
+| 項目 | 要件 |
+|---|---|
+| Azure CLI | Simkivo サーバーに `az` を入れ、リソースの所有者になるユーザーで `az login` しておく |
+| 権限 | サブスクリプションの所有者、または共同作成者とユーザー アクセス管理者（CycleCloud VM のマネージド ID にロールを付与するため） |
+| クォータ | プランに出る VM ファミリの vCPU（AMD の `Das_v7` / `Fas_v7` を優先し、足りなければ Intel）と、計算ノード用の Spot vCPU。足りないときはプランに警告が出る |
+| ネットワーク | Simkivo サーバーから Azure への HTTPS と、CycleCloud VM のパブリック IP への SSH・HTTPS（作成時に指定したアドレスにだけ開く） |
+
 ### LLM ホスト（任意）
 
 | 項目 | 要件 |
@@ -119,6 +128,8 @@ LLM が無くても、Chat ページ以外はすべて使えます。
 | サーバー | クラスタのログインノード | TCP 22（SSH） | ケースの転送、投入、監視、結果の取得 | サーバーからの外向き |
 | サーバー | LLM ホスト | TCP 11434（HTTP） | Chat | Ollama には**認証が無い**。ファイアウォールでサーバーのアドレスだけに絞るか、SSH トンネルを使う |
 | サーバー | AWS / CycleCloud | TCP 443 | クラウドクラスタの起動・停止・状態取得 | 外向き |
+| サーバー | Azure の管理 API、CycleCloud VM | TCP 443、22 | Azure のサーバーとクラスタの作成・管理。クラスタのノードへの SSH は CycleCloud VM を経由する | 外向き。VM の NSG は作成時に指定したアドレスだけを許可 |
+| クラスタのノード（Azure） | dl.openfoam.com、github.com | TCP 443 | 初回起動時の OpenFOAM のパッケージ、OpenCourant のダウンロード | クラスタのサブネットから外向き |
 | ログインノード | github.com | TCP 443 | OpenCourant のダウンロード（1 回のみ） | 外向き、任意 |
 | サーバー（ローカル） | 開発用クラスタ | TCP 2221、2222 | Docker クラスタへの SSH | 127.0.0.1 にのみ公開 |
 
@@ -169,7 +180,8 @@ ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
 | クラスタへの接続 | SSH の鍵認証。`clusters.yaml` の `key_file`、省略時は ssh-agent。踏み台（`jump_host`）も指定可 | 鍵ファイル。`clusters.yaml` にはパスだけを書き、鍵そのものは書かない |
 | クラスタのホスト鍵 | `strict_host_key: true`（既定）で `~/.ssh/known_hosts` と照合する。事前に一度 `ssh` で接続するか、`ssh-keyscan` で登録する。`false` はローカルの Docker クラスタ専用 | `~/.ssh/known_hosts` |
 | AWS ParallelCluster | `pcluster` CLI と、AWS の通常の資格情報（`clusters.yaml` の `profile`、環境変数、SSO） | `~/.aws/` |
-| Azure CycleCloud | 状態の取得は REST の Basic 認証で、`credentials_env` で指定した環境変数から読む（既定 `CYCLECLOUD_CREDENTIALS=user:password`）。起動・停止は `cyclecloud initialize` 済みの `cyclecloud` CLI | 環境変数または `local.env`（権限 600）、CycleCloud CLI の設定 |
+| Azure（Dashboard から作成） | サーバーの `az login`。CycleCloud サーバーごとに新しい SSH 鍵と管理者パスワードを作り、再利用しない。サーバーの削除とともに消す | `var/cloud/<サーバー>/`（所有者のみ） |
+| Azure CycleCloud（既存） | 状態の取得は REST の Basic 認証で、`credentials_env` で指定した環境変数から読む（既定 `CYCLECLOUD_CREDENTIALS=user:password`）。起動・停止は `cyclecloud initialize` 済みの `cyclecloud` CLI | 環境変数または `local.env`（権限 600）、CycleCloud CLI の設定 |
 | Ollama | 認証なし（4 章を参照） | – |
 | Claude API（online / hybrid モード） | `ANTHROPIC_API_KEY`、または API を動かすユーザーの `ant auth login` のプロファイル | 環境変数または `local.env`（権限 600）。リポジトリには置かない |
 
@@ -213,7 +225,7 @@ uv run simkivo --config examples/clusters.yaml check dev-slurm
    - キュー、制限時間
    - クラウドの場合は `parallelcluster:` または `cyclecloud:` の欄と、必要なら `price_per_core_hour`
 2. 一度 `ssh` で接続して、ホスト鍵を `~/.ssh/known_hosts` に登録します。
-3. ソルバーのラッパーをコピーします。クラッシュ解析を使う場合は OpenCourant も導入します。
+3. ソルバーのラッパーをコピーします。クラッシュ解析を使う場合は OpenCourant も導入します（クラスタのカードの **Deploy solvers** でも同じことができます）。
 
    ```bash
    uv run simkivo deploy-solvers CLUSTER --opencourant
@@ -227,6 +239,16 @@ uv run simkivo --config examples/clusters.yaml check dev-slurm
 
    すべての行が `[ok]` になれば準備完了です。同じ診断は Dashboard の Clusters ページからも実行できます。
 5. 長い計算の前に、Dashboard から小さなランを 1 件流します（例：既定パラメータのクラッシュボックス）。
+
+**C：Dashboard から Azure CycleCloud のクラスタを作る**
+
+1. Simkivo サーバーに Azure CLI を入れ、`az login` します。
+2. Clusters 画面で **New Azure CycleCloud server** を選び、サブスクリプション、名前、リージョンを指定します。Simkivo は読み取りだけのチェック（ログイン、権限、クォータ、名前の重複）をしてから料金付きのプランを表示します。承認するまで何も作りません。
+3. サーバーは専用のリソースグループ `simkivo-<名前>-rg` に作られ、すべてのリソースに `managed-by=simkivo` と `simkivo-server=<名前>` のタグが付くので、Azure ポータルで見つけやすくなっています。CycleCloud 8.11 を Ubuntu の VM（OS ディスク 128 GB）に入れます（約 5 分）。
+4. サーバーの **Add cluster** で、Slurm か OpenPBS、ノードの OS（既定は Ubuntu HPC。OpenPBS は AlmaLinux / Rocky）、サイズ（`auto` は AMD の v7 を優先）、計算ノードの最大数、Spot（既定）、アイドル停止を選びます。計算ノードはジョブがある間だけ起動します。各ノードは初回起動時に OpenFOAM v2606 を入れ（Ubuntu のノード）、クラスタが起動するとソルバーのラッパーと OpenCourant を配置します。
+5. 使わないときはサーバーを停止します（先にそのクラスタを停止します）。クラスタを削除するとスケジューラが残したディスクも削除し、サーバーを削除するとリソースグループごと削除します。
+
+クラスタのカードの **Deploy solvers** は、ソルバーのラッパーを配置し直し（Simkivo の更新後や、手で追加したクラスタに）、OpenCourant を導入します。
 
 ### 6.3 起動
 

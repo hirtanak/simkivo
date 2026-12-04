@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0 — Azure CycleCloud from the dashboard (in development)
+
+**English**
+
+- **Azure CycleCloud servers** (Clusters page, new package `simkivo-cloud`): choose the subscription, name and region; Simkivo runs read-only checks (login, permissions, quota, free names) and shows a plan with hourly prices, and creates nothing until you approve it. Each server gets its own resource group (`simkivo-<name>-rg`, every resource tagged `managed-by=simkivo`), a new SSH key and admin password (never reused, deleted with the server), a VM (D2as_v7 by default) on Ubuntu with a 128 GB OS disk and CycleCloud 8.11, a managed identity, and an HTTPS / SSH address open only to your IP. Start, stop (its clusters are stopped first) and delete it from the dashboard; a stopped VM is reported clearly instead of a connection timeout.
+- **Clusters on a server**: Slurm or OpenPBS, node OS Ubuntu 22.04 / 24.04 HPC, AlmaLinux 8 / 9 HPC or Rocky 9 (OpenPBS needs a RHEL-compatible OS), VM sizes chosen automatically (AMD v7 / v8 first, Intel when AMD is short), Spot compute nodes by default, a 64 GB `/sched` and 128 GB `/shared` disk, idle stop (default 60 minutes). OpenFOAM v2606 is installed on every Ubuntu node by a cluster-init project; the solver wrappers and OpenCourant are deployed once the cluster is up. Deleting a cluster also deletes the disks its scheduler left behind. Jobs reach the nodes by SSH through the CycleCloud VM.
+- **Operations**: creating, starting, stopping, deleting and deploying run in the background with each step shown live, survive a page reload, and are marked interrupted if the API restarts.
+- **Clusters added from the dashboard** (SSH clusters as well as cloud ones) are stored in the database next to `clusters.yaml`; **Deploy solvers** on any cluster card copies the wrappers and installs OpenCourant.
+- **Fixed**: OpenCourant 20261011 names its converters with `_gf` (`anim_to_vtk_gf`, `th_to_csv_gf`); a failed chart or 3D conversion is a warning on the run instead of failing it.
+
+**日本語**
+
+- **Azure CycleCloud サーバー**（Clusters 画面、新しいパッケージ `simkivo-cloud`）：サブスクリプション、名前、リージョンを選ぶと、Simkivo が読み取りだけのチェック（ログイン、権限、クォータ、名前の重複）をして時間あたりの料金付きのプランを表示する。承認するまで何も作らない。サーバーごとに専用のリソースグループ（`simkivo-<名前>-rg`、全リソースに `managed-by=simkivo` のタグ）、新しい SSH 鍵と管理者パスワード（再利用せず、サーバーとともに削除）、Ubuntu（OS ディスク 128 GB）に CycleCloud 8.11 を入れた VM（既定 D2as_v7）、マネージド ID、自分の IP にだけ開いた HTTPS / SSH を作る。Dashboard から起動・停止（先にクラスタを停止）・削除でき、VM が停止しているときは接続のタイムアウトではなくその旨を表示する。
+- **サーバー上のクラスタ**：Slurm または OpenPBS。ノードの OS は Ubuntu 22.04 / 24.04 HPC、AlmaLinux 8 / 9 HPC、Rocky 9（OpenPBS は RHEL 互換が必要）。VM サイズは自動選択（AMD の v7 / v8 を優先し、足りなければ Intel）、計算ノードは既定で Spot、`/sched` 64 GB と `/shared` 128 GB のディスク、アイドル時の自動停止（既定 60 分）。Ubuntu のノードには cluster-init で OpenFOAM v2606 を入れ、クラスタの起動後にソルバーのラッパーと OpenCourant を配置する。クラスタを削除すると、スケジューラが残したディスクも削除する。ジョブは CycleCloud VM 経由の SSH でノードに届く。
+- **操作の記録**：作成・起動・停止・削除・配置はバックグラウンドで動き、各ステップをライブで表示する。ページを再読み込みしても続き、API が再起動したときは中断として記録する。
+- **Dashboard から追加したクラスタ**（SSH のクラスタもクラウドのクラスタも）は `clusters.yaml` と並べてデータベースに保存する。どのクラスタのカードにも **Deploy solvers** があり、ラッパーの配置と OpenCourant の導入ができる。
+- **修正**：OpenCourant 20261011 の変換ツール名の `_gf`（`anim_to_vtk_gf`、`th_to_csv_gf`）に対応。グラフや 3D の変換の失敗は、ランを失敗にせず警告として表示する。
+
 ## 0.1.1 — studies with trials, retry and resume, budgets, Claude API
 
 **English**

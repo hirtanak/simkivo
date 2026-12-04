@@ -21,7 +21,8 @@
 | 製品 | JSON Schema のフォームで扱うパラメトリックモデル：クラッシュボックス、Ahmed body、motorBike のウインドスクリーン、motorBike の非定常計算、水かけ |
 | CAD・メッシュ | CadQuery、Gmsh、snappyHexMesh |
 | ソルバー | OpenCourant（OpenRadioss のコミュニティ継続版）、OpenFOAM v2606 |
-| クラスタ | SSH 経由の Slurm / PBS、接続診断、ソルバーの配置、クラウドの起動・停止、コア時間と費用の表示 |
+| クラスタ | SSH 経由の Slurm / PBS、接続診断、ソルバーの配置、クラウドの起動・停止、アイドル時の自動停止、コア時間と費用の表示 |
+| クラウド | Azure CycleCloud のサーバーと Slurm / OpenPBS クラスタを Dashboard から作成：読み取りだけの事前チェック、承認する料金付きのプラン、専用のリソースグループ、AMD 優先の VM サイズ、Spot の計算ノード、起動・停止・削除（残ったディスクも削除） |
 | Dashboard | 状態が即時に反映されるラン一覧、進捗のライブ表示・グラフ・3D アニメーション付きの詳細、比較、失敗したランの再投入と再開、Chat |
 | スタディ | 試行スレッド（DOE、手で選んだ案、上位案の周りへの絞り込み）、向きの異なる目的にも対応したパレート図、スタディごとの予算（費用とラン数）、スタディごとの会話 |
 | LLM | Ollama（ローカルモデル）または Claude API。オフライン／オンライン／ハイブリッドのモードで分ける（既定はオフライン）。スキーマ検証と承認ゲート付きのツール呼び出し |
@@ -41,6 +42,7 @@
 | ディレクトリ | 内容 |
 |---|---|
 | [`packages/simkivo-scheduler`](packages/simkivo-scheduler) | Slurm / PBS アダプタ、SSH 接続、クラウドプロバイダ、クラスタ診断、CLI `simkivo` |
+| [`packages/simkivo-cloud`](packages/simkivo-cloud) | クラウドのプロビジョナ（Azure CycleCloud）：サーバーとクラスタの作成・削除、料金付きのプラン |
 | [`packages/simkivo-llm`](packages/simkivo-llm) | LLM プロバイダの抽象化（Ollama）、ツール呼び出しのループ |
 | [`packages/simkivo-model`](packages/simkivo-model) | 製品パラメータ → CadQuery → Gmsh / snappyHexMesh → ソルバーのケース、KPI |
 | [`services/api`](services/api) | FastAPI のバックエンド：ランのライフサイクル、KPI、3D メッシュ、イベント配信、Chat エージェント |
@@ -65,7 +67,8 @@ OpenCourant、TLS、実クラスタを含む完全な手順は [docs/SETUP.ja.md
 
 ## 現状と既知の制限（v0.1.1）
 
-- **クラウドプロバイダは実験的な機能です。** Azure CycleCloud と AWS ParallelCluster のプロバイダ（クラウドクラスタの起動・停止・状態の取得）は、公開されている CLI と REST の仕様に沿って作りましたが、テストは模擬応答に対してだけで、実際のクラウドクラスタでは確認していません。状態名や動作に調整が必要になる可能性があります。SSH での通常の接続は、他のクラスタと同じように使えます。
+- **Azure CycleCloud は新しい機能です。** CycleCloud サーバーと Slurm・OpenPBS クラスタの作成、クラッシュボックスの計算、停止・起動・削除を Azure（japaneast）で確認しました。複数ノードでの MPI 計算と Azure のノードでの OpenFOAM はまだ確認していません。Dashboard から作れるのは Azure だけです。
+- **AWS ParallelCluster は実験的な機能です。** プロバイダ（既存クラスタの起動・停止・状態の取得）は模擬応答に対してだけテストしています。
 - **動作を確認した環境。** 同梱の Docker 開発用クラスタ（Slurm 21.08、OpenPBS 23.06、Ubuntu 22.04、OpenFOAM v2606、Open MPI 4.1.2）と、macOS（Apple シリコン）上のサーバーで、投入から結果表示まで確認しました。実際の社内クラスタではまだ試していません。
 - **Claude API は模擬応答でのテストのみ。** Claude のプロバイダは Anthropic の SDK に沿って作り、模擬クライアントでテストしましたが、実際の API ではまだ確認していません。LLM のモードが `online` か `hybrid` のときだけ使います。
 - **再開には再実行できるジョブスクリプトが必要。** 止まったジョブを最後のチェックポイントから続けられるのは motorBike の非定常計算（DDES）だけです。他の製品は最初から再投入します。

@@ -124,6 +124,11 @@ class CloudCreate(CloudSpec):
 class CloudClusterCreate(BaseModel):
     name: str = Field(min_length=2, max_length=41)
     spec: dict = Field(default_factory=dict)
+    deploy_solvers: bool = True  # copy the solver wrappers and install OpenCourant once it is up
+
+
+class DeploySolvers(BaseModel):
+    opencourant: bool = True
 
 
 class ClusterIn(BaseModel):
@@ -360,11 +365,18 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     async def cloud_create_cluster(name: str, body: CloudClusterCreate, request: Request,
                                    user: UserDep) -> dict:
         return _registry_call(_cloud(request).create_cluster, user, name, body.name,
-                              body.spec).to_dict()
+                              body.spec, request.app.state.runner, body.deploy_solvers).to_dict()
 
     @app.delete("/api/cloud/clusters/{name}", status_code=202)
     async def cloud_delete_cluster(name: str, request: Request, user: UserDep) -> dict:
         return _registry_call(_cloud(request).delete_cluster, user, name).to_dict()
+
+    @app.post("/api/clusters/{name}/deploy-solvers", status_code=202)
+    async def cluster_deploy_solvers(name: str, request: Request, user: UserDep,
+                                     body: DeploySolvers | None = None) -> dict:
+        """Copy the solver wrappers to the cluster (and install OpenCourant) as an operation."""
+        return _registry_call(_cloud(request).deploy_solvers, user, name, request.app.state.runner,
+                              (body or DeploySolvers()).opencourant).to_dict()
 
     @app.post("/api/clusters/{name}/{action}", status_code=202)
     async def cluster_power(name: str, action: str, request: Request, user: UserDep) -> dict:

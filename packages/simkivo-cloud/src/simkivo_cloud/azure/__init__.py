@@ -104,6 +104,8 @@ class ClusterSpec(BaseModel):
     image: str | None = Field(None, title="Image URN when OS is custom (publisher:offer:sku:version)")
     idle_stop_minutes: int | None = Field(60, ge=10, title="Stop the cluster after this many idle minutes")
     # the templates' own defaults are large (up to 1 TB); kept small unless asked
+    install_openfoam: bool = Field(True, title="Install OpenFOAM v2606 and Open MPI on every node "
+                                   "(Ubuntu nodes; adds a few minutes to a node's first boot)")
     sched_disk_gb: int = Field(64, ge=32, le=4096, title="Scheduler data disk (GB, /sched)")
     shared_disk_gb: int = Field(128, ge=32, le=32768, title="Shared home disk (GB, /shared)")
 
@@ -136,6 +138,42 @@ def node_image(c: ClusterSpec) -> tuple[str, bool | None]:
             raise CloudError("a custom node OS needs an image URN publisher:offer:sku:version")
         return c.image, None
     return NODE_IMAGES[node_os(c)]
+
+
+# CycleCloud cluster-init project that prepares every node for Simkivo's solvers: OpenFOAM v2606
+# from openfoam.com (as on the dev clusters), which brings the OS Open MPI. RHEL-family nodes have
+# no package and are skipped (OpenCourant runs there with HPC-X).
+PROJECT_VERSION = "1.0.0"
+PROJECT_INI = f"""[project]
+name = simkivo
+version = {PROJECT_VERSION}
+type = application
+"""
+OPENFOAM_INIT = """#!/bin/bash
+# simkivo cluster-init: OpenFOAM v2606 + Open MPI on Ubuntu nodes
+set -euo pipefail
+. /etc/os-release
+if [ "$ID" != ubuntu ]; then
+  echo "simkivo: no OpenFOAM package for $ID; skipped"
+  exit 0
+fi
+if [ ! -d /usr/lib/openfoam/openfoam2606 ]; then
+  export DEBIAN_FRONTEND=noninteractive
+  install -d /etc/apt/keyrings
+  curl -fsSL https://dl.openfoam.com/pubkey.gpg | gpg --dearmor --yes -o /etc/apt/keyrings/openfoam.gpg
+  echo "deb [signed-by=/etc/apt/keyrings/openfoam.gpg] https://dl.openfoam.com/repos/deb $VERSION_CODENAME main" \\
+    > /etc/apt/sources.list.d/openfoam.list
+  apt-get update -q
+  apt-get install -y -q --no-install-recommends openfoam2606-default
+fi
+"""
+
+
+def cluster_init() -> dict[str, Any]:
+    """ClusterInitSpecs parameter value that runs the simkivo project on a node array."""
+    key = f"simkivo:default:{PROJECT_VERSION}"
+    return {key: {"Order": 10000, "Spec": "default", "Name": key, "Project": "simkivo",
+                  "Locker": "azure-storage", "Version": PROJECT_VERSION}}
 
 
 Az = Callable[..., Awaitable[Any]]
@@ -434,7 +472,10 @@ class AzureCycleCloud(CloudProvisioner):
             f"create the cluster from the {c.scheduler} template on the CycleCloud server",
             "start it and wait for the scheduler node",
             "register it in Simkivo (SSH through the CycleCloud VM)",
-        ], warnings=warnings + ([(f"The node image {node_image(c)[0]} has Azure Marketplace terms; "
+        ], warnings=warnings + ([("OpenFOAM is installed only on Ubuntu nodes: this cluster runs "
+                                  "OpenCourant only.")]
+                                if c.install_openfoam and not node_os(c).startswith("ubuntu")
+                                else []) + ([(f"The node image {node_image(c)[0]} has Azure Marketplace terms; "
                                  "creating the cluster accepts them for the subscription.")]
                                 if node_image(c)[1] else []) + ([] if c.idle_stop_minutes else [
             "Without idle stop, the scheduler node runs until you stop the cluster."]))
@@ -732,10 +773,13 @@ class AzureCycleCloud(CloudProvisioner):
                   "SchedulerImageName": image,
                   "UseBuiltinSched": True, "SchedFilesystemSize": c.sched_disk_gb,
                   "FilesystemSize": c.shared_disk_gb}
+        init = cluster_init() if c.install_openfoam else None
         if c.scheduler == "slurm":
             part = "HTC" if c.spot else "HPC"
             other = "HPC" if c.spot else "HTC"
             return {**common, "SchedulerMachineType": c.scheduler_vm_size,
+                    **({"SchedulerClusterInitSpecs": init, f"{part}ClusterInitSpecs": init}
+                       if init else {}),
                     "LoginImageName": image,
                     f"{part}MachineType": c.compute_vm_size, f"{part}ImageName": image,
                     f"Max{part}ExecuteNodeCount": c.max_compute_nodes,
@@ -743,6 +787,8 @@ class AzureCycleCloud(CloudProvisioner):
                     f"Max{other}ExecuteNodeCount": 0, "MaxGPUExecuteNodeCount": 0,
                     "EnableDynamicPartition": False}
         return {**common, "serverMachineType": c.scheduler_vm_size,
+                **({"serverClusterInitSpecs": init, "ExecuteClusterInitSpecs": init}
+                   if init else {}),
                 "ExecuteMachineType": c.compute_vm_size, "ImageName": image,
                 "MaxExecuteCoreCount": c.max_compute_nodes * max(vcpus, 1),
                 "UseLowPrio": c.spot}
@@ -768,6 +814,10 @@ class AzureCycleCloud(CloudProvisioner):
             template = await self._template(t, c.scheduler)
             await progress("template", "done", template)
 
+            if c.install_openfoam:
+                await progress("project", "running", "cluster-init: OpenFOAM v2606")
+                await self._upload_project(t)
+                await progress("project", "done", f"simkivo {PROJECT_VERSION} in the locker")
             await progress("create", "running", name)
             exists = await t.run("sudo /opt/cycle_server/cycle_server execute --format json "
                                  + shlex.quote(f'SELECT ClusterName FROM Cloud.Cluster WHERE '
@@ -844,6 +894,9 @@ class AzureCycleCloud(CloudProvisioner):
             "price_per_core_hour": round(price / vcpus, 6) if price and vcpus else None,
             "auto_stop_idle_minutes": c.idle_stop_minutes,
             "env": {"SIMKIVO_MPIRUN_FLAGS": ""},
+            # Ubuntu nodes get the OS Open MPI with OpenFOAM; otherwise the HPC image's module
+            **({} if c.install_openfoam and node_os(c).startswith("ubuntu")
+               else {"modules": ["mpi/openmpi"]}),
             "cyclecloud": {"cluster_name": name, "url": server["url"],
                            "ssh": {"type": "ssh", "host": server["public_ip"],
                                    "user": server["admin_user"], "key_file": str(d / "id_rsa"),
@@ -854,6 +907,19 @@ class AzureCycleCloud(CloudProvisioner):
         return {"config": config, "cloud": {"kind": self.kind, "server": server["name"],
                                             "cluster_name": name, "template": template,
                                             "spec": c.model_dump()}}
+
+    async def _upload_project(self, t: Any) -> None:
+        """Write the simkivo cluster-init project on the CycleCloud VM and upload it to the
+        storage locker (same version, same files: safe to repeat)."""
+        root = "simkivo-cluster-init"
+        scripts = f"{root}/specs/default/cluster-init/scripts"
+        await t.run(f"mkdir -p {scripts}")
+        await t.write_text(f"{root}/project.ini", PROJECT_INI)
+        await t.write_text(f"{scripts}/10-openfoam.sh", OPENFOAM_INIT, mode=0o755)
+        r = await t.run(f"cd {root} && cyclecloud project upload azure-storage", check=False)
+        if r.returncode:
+            raise CloudError("uploading the cluster-init project failed: "
+                             + (r.stderr or r.stdout)[-400:])
 
     async def _trust_node(self, server: dict[str, Any], host: str, known_hosts: Path) -> None:
         """Record a cluster node's host key, read through the CycleCloud VM."""

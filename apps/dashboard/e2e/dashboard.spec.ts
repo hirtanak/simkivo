@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { MockApi, run } from "./mock-api";
 
+const NOW_ISO = "2026-12-01T10:00:00+00:00";
+
 async function open(page: Page, api: MockApi, path: string) {
   // no console errors on any page
   const errors: string[] = [];
@@ -121,4 +123,25 @@ test("login: an expired session goes to the login page", async ({ page }) => {
   await page.goto("/");
   await expect(page).toHaveURL(/\/login\?next=%2F/);
   await expect(page.getByRole("button", { name: /log in|sign in/i })).toBeVisible();
+});
+
+test("clusters: a cloud server and cluster, deploying solvers starts an operation", async ({ page }) => {
+  const api = new MockApi();
+  api.servers.push({ name: "lab", kind: "azure-cyclecloud", state: "ready", created_at: NOW_ISO, spec: {},
+    record: { region: "japaneast", resource_group: "simkivo-lab-rg", subscription_name: "Test subscription",
+              public_ip: "198.51.100.7", url: "https://198.51.100.7/" } });
+  api.cloudClusters.push({ name: "lab-slurm", scheduler: "slurm", provider: "cyclecloud", source: "db",
+    description: "Azure CycleCloud slurm on lab (japaneast)", host: "10.40.1.5", defaults: { queue: "htc" },
+    price_per_core_hour: 0.01, max_tasks_per_node: 4, auto_stop_idle_minutes: 60,
+    cloud_status: { state: "READY", busy: false, stops_in_minutes: 42, auto_stop_idle_minutes: 60 } });
+  const errors = await open(page, api, "/clusters");
+  await expect(page.getByRole("cell", { name: "Test subscription / simkivo-lab-rg" })).toBeVisible();
+  await expect(page.getByText("Running in the cloud (billed per hour): lab-slurm.")).toBeVisible();
+
+  const card = page.locator(".card").filter({ hasText: "Azure CycleCloud slurm on lab" });
+  await card.getByRole("button", { name: "Deploy solvers" }).click();
+  await expect(page.getByText("Deploy solvers lab-slurm")).toBeVisible();
+  await expect(page.getByText(/solvers: in progress/)).toBeVisible();
+  expect(api.calls.find((c) => c.path === "/clusters/lab-slurm/deploy-solvers")?.body).toEqual({ opencourant: true });
+  expect(errors).toEqual([]);
 });

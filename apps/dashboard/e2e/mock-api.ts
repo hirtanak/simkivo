@@ -28,6 +28,9 @@ export class MockApi {
     { name: "ollama", online: false, available: true, default_model: "qwen3.5:35b", models: ["qwen3.5:35b"],
       pricing_usd_per_mtok: { input: 0, output: 0 } }] };
   maxRuns = 1000;
+  servers: Json[] = [];
+  cloudClusters: Json[] = [];
+  operations: Json[] = [];
   calls: { method: string; path: string; body: unknown }[] = [];
   private seq = 0;
 
@@ -70,7 +73,19 @@ export class MockApi {
     if (path === "/products") return ok(products);
     if (path === "/clusters") return ok([
       { name: "dev-slurm", scheduler: "slurm", provider: "onprem", description: "test", host: "127.0.0.1",
-        defaults: { queue: null, walltime: "00:30:00" }, price_per_core_hour: null, max_tasks_per_node: 8 }]);
+        defaults: { queue: null, walltime: "00:30:00" }, price_per_core_hour: null, max_tasks_per_node: 8 },
+      ...this.cloudClusters]);
+    if (path === "/cloud") return ok({ provisioners: [], servers: this.servers });
+    if ((g = m(/^\/cloud\/servers\/([\w-]+)\/power$/))) return ok({ power: "running" });
+    if (path === "/operations") return ok(this.operations);
+    if ((g = m(/^\/clusters\/([\w-]+)\/deploy-solvers$/)) && method === "POST") {
+      const op = { id: this.id("op"), action: "deploy_solvers", target: g[1], state: "running",
+        steps: [{ step: "solvers", state: "running", detail: "copy the solver wrappers and install OpenCourant" }],
+        error: null, created_at: NOW, updated_at: NOW };
+      this.operations.unshift(op);
+      return ok(op, 202);
+    }
+    if (m(/^\/clusters\/[\w-]+\/(state|check)$/)) return ok(path.endsWith("check") ? [] : { state: "READY" });
     if (path === "/runs" && method === "GET") {
       const sid = url.searchParams.get("study_id");
       return ok(this.runs.filter((r) => !sid || r.study_id === sid));

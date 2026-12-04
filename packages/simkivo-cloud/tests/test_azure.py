@@ -216,7 +216,15 @@ async def test_create_cluster_registers_ssh_through_the_cyclecloud_vm(prov, tmp_
     assert params["HTCMachineType"] == "Standard_F4as_v7" and params["MaxHTCExecuteNodeCount"] == 2
     assert params["MaxHPCExecuteNodeCount"] == 0 and "HPCUseLowPrio" not in params
     assert params["SchedulerMachineType"] == "Standard_D4as_v7"
-    assert out["config"]["defaults"] == {"queue": "htc"}
+    # OpenFOAM comes with the simkivo cluster-init project, uploaded to the locker first
+    init = params["HTCClusterInitSpecs"]["simkivo:default:1.0.0"]
+    assert init["Project"] == "simkivo" and init["Locker"] == "azure-storage"
+    assert params["SchedulerClusterInitSpecs"] == params["HTCClusterInitSpecs"]
+    upload = next(i for i, c in enumerate(cc.commands) if "project upload azure-storage" in c)
+    assert upload < next(i for i, c in enumerate(cc.commands) if "create_cluster" in c)
+    script = next(v for k, v in cc.files.items() if k.endswith("10-openfoam.sh"))
+    assert "openfoam2606-default" in script and "signed-by=" in script
+    assert out["config"]["defaults"] == {"queue": "htc"} and "modules" not in out["config"]
     cfg = out["config"]
     assert cfg["transport"]["host"] == "10.40.1.5"
     assert cfg["transport"]["jump_host"] == "cycleadmin@198.51.100.7:22"
@@ -425,3 +433,16 @@ async def test_deleting_a_cluster_removes_the_disks_it_left(prov):
     with pytest.raises(CloudError, match="still attached: scheduler-X-sched"):
         await p.delete_cluster(SERVER, {"cluster_name": "lab-slurm"}, prog)
     assert not any(c[:2] == ("disk", "delete") for c in az.calls)
+
+
+def test_openfoam_cluster_init_is_optional(prov):
+    from simkivo_cloud.azure import ClusterSpec
+    p, _ = prov
+    srv = {"region": "japaneast", "compute_subnet_id": "/s"}
+    off = p._cluster_params(srv, ClusterSpec(install_openfoam=False, scheduler_vm_size="A",
+                                             compute_vm_size="B"), 4)
+    assert not any(k.endswith("ClusterInitSpecs") for k in off)
+    pbs = p._cluster_params(srv, ClusterSpec(scheduler="pbs", scheduler_vm_size="A",
+                                             compute_vm_size="B"), 4)
+    assert set(pbs["ExecuteClusterInitSpecs"]) == {"simkivo:default:1.0.0"}
+    assert pbs["serverClusterInitSpecs"] == pbs["ExecuteClusterInitSpecs"]

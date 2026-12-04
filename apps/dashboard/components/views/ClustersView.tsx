@@ -25,7 +25,7 @@ const PROVIDER: Record<string, string> = {
 const ACTION: Record<string, string> = {
   create_server: "Create server", delete_server: "Delete server", create_cluster: "Create cluster",
   delete_cluster: "Delete cluster", start_cluster: "Start cluster", stop_cluster: "Stop cluster",
-  start_server: "Start server", stop_server: "Stop server",
+  start_server: "Start server", stop_server: "Stop server", deploy_solvers: "Deploy solvers",
 };
 
 /** The CycleCloud VM's power state, read from the cloud (a few seconds). */
@@ -84,7 +84,8 @@ export default function ClustersView() {
           <h1>Clusters</h1>
           <p className="secondary" style={{ margin: 0 }}>
             From <code>clusters.yaml</code>, added here, or created in a cloud. The check runs on the login node in the
-            job environment; run <code>simkivo deploy-solvers</code> before the first job.
+            job environment. Cloud clusters get the solvers when they are created; use <b>Deploy solvers</b> on
+            other clusters before their first job (or after updating Simkivo).
           </p>
         </div>
         <div className="row">
@@ -382,6 +383,9 @@ function ClusterCard({ c, onChanged, onOperation }: {
           {cloud && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/start`, { method: "POST" }))}>Start</button>}
           {cloud && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/stop`, { method: "POST" }))}>Stop</button>}
           <button onClick={check} disabled={busy}>{busy ? "Checking…" : "Run check"}</button>
+          <button title="Copy the solver wrappers to the cluster and install OpenCourant there"
+            onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/deploy-solvers`,
+              { method: "POST", body: JSON.stringify({ opencourant: true }) }))}>Deploy solvers</button>
           {c.source === "db" && <button className="ghost" onClick={remove}>Delete</button>}
         </div>
       </div>

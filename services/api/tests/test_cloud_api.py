@@ -1,6 +1,7 @@
 import time
 from typing import ClassVar
 
+import pytest
 from simkivo_cloud import Check, CloudProvisioner, Plan, PlanItem
 
 LOCAL = {"scheduler": "slurm", "provider": "onprem", "transport": {"type": "local"}}
@@ -46,6 +47,22 @@ class FakeProvisioner(CloudProvisioner):
         await progress("stop", "done", "deallocated")
 
 
+DEPLOYED: list = []
+FAIL_DEPLOY: list = []
+
+
+@pytest.fixture(autouse=True)
+def fake_deploy(monkeypatch):
+    """Solver deployment is the scheduler package's (tested there); here only that it is called."""
+    async def deploy(cluster, source, opencourant=False, log=print):
+        if FAIL_DEPLOY:
+            raise FileNotFoundError("solvers/openfoam not found")
+        DEPLOYED.append((source.name, opencourant))
+    DEPLOYED.clear()
+    FAIL_DEPLOY.clear()
+    monkeypatch.setattr("simkivo_api.cloud.deploy_solvers", deploy)
+
+
 def wait_op(client, op_id, timeout=10):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -84,7 +101,10 @@ def test_server_and_cluster_lifecycle(make_client, monkeypatch):
         assert dup.status_code == 422
 
         op = client.post("/api/cloud/servers/lab/clusters", json={"name": "lab-slurm", "spec": {}}).json()
-        assert wait_op(client, op["id"])["state"] == "succeeded"
+        op = wait_op(client, op["id"])
+        # the solvers are deployed as the last step, once the cluster is registered
+        assert op["state"] == "succeeded" and op["steps"][-1]["step"] == "solvers"
+        assert DEPLOYED == [("solvers", True)]
         cfg = client.get("/api/clusters/lab-slurm/config").json()
         assert cfg["source"] == "db" and cfg["cloud"]["server"] == "lab"
         # the server cannot go while it has clusters
@@ -145,3 +165,26 @@ def test_stopping_a_server_stops_its_clusters_first(make_client):
         assert op["state"] == "succeeded"
         assert [s["step"] for s in op["steps"]] == ["stop c1", "stop"]
         assert client.post("/api/cloud/servers/nope/stop").status_code == 404
+
+
+def test_deploy_solvers_operation(make_client):
+    client, _ = make_client(None, cloud_loader=loader)
+    with client:
+        op = client.post("/api/clusters/dev/deploy-solvers", json={"opencourant": False}).json()
+        op = wait_op(client, op["id"])
+        assert op["state"] == "succeeded" and op["action"] == "deploy_solvers"
+        assert [s["step"] for s in op["steps"]] == ["solvers"]  # on-premises: no start step
+        assert DEPLOYED == [("solvers", False)]
+        assert client.post("/api/clusters/nope/deploy-solvers").status_code == 404
+
+        # a failed automatic deployment leaves the new cluster usable and says how to retry
+        op = client.post("/api/cloud/servers", json={"kind": "fake", "name": "lab", "spec": {}}).json()
+        wait_op(client, op["id"])
+        FAIL_DEPLOY.append(True)
+        op = client.post("/api/cloud/servers/lab/clusters", json={"name": "broken", "spec": {}}).json()
+        op = wait_op(client, op["id"])
+        assert op["state"] == "succeeded" and op["steps"][-1]["state"] == "failed"
+        assert "Deploy solvers" in op["steps"][-1]["detail"]
+        assert "broken" in client.app.state.config.clusters
+        op = wait_op(client, client.post("/api/clusters/broken/deploy-solvers").json()["id"])
+        assert op["state"] == "failed" and "not found" in op["error"]

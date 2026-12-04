@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import traceback
 import uuid
 from datetime import UTC, datetime
@@ -18,6 +19,9 @@ from pathlib import Path
 from typing import Any
 
 from simkivo_cloud import CloudError, CloudProvisioner, available, load
+from simkivo_scheduler.check import deploy_solvers
+from simkivo_scheduler.providers import ProviderError
+from simkivo_scheduler.transport import TransportError
 from sqlalchemy import JSON, DateTime, String, Text, select
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -186,7 +190,8 @@ class CloudService:
             except Exception as e:  # noqa: BLE001 - shown to the user; details stay in the log
                 log.error("operation %s (%s %s) failed:\n%s", op_id, action, target,
                           "".join(traceback.format_exception(e)))
-                finish("failed", str(e) if isinstance(e, (CloudError, ValueError))
+                finish("failed", str(e) if isinstance(e, (CloudError, ValueError, TransportError,
+                                              ProviderError, FileNotFoundError))
                        else f"{type(e).__name__}: see the API log")
             else:
                 finish("succeeded", None)
@@ -237,7 +242,8 @@ class CloudService:
                 out.append((n, rec.cloud))
         return out
 
-    def create_cluster(self, owner: str, server_name: str, name: str, spec: dict) -> Operation:
+    def create_cluster(self, owner: str, server_name: str, name: str, spec: dict,
+                       runner: Any = None, deploy: bool = True) -> Operation:
         srv = self.server(server_name)
         if srv.state != "ready":
             raise ValueError(f"cloud server {server_name!r} is {srv.state}")
@@ -249,7 +255,41 @@ class CloudService:
             out = await prov.create_cluster({**srv.record, "name": server_name}, name, spec, progress)
             self.registry.add(name, out["config"], cloud=out["cloud"])
             self.broker.publish({"type": "cluster", "name": name, "owner": "*"})
+            if deploy and runner is not None:
+                try:
+                    await self._deploy(name, runner.cluster(name), progress, opencourant=True)
+                except Exception as e:  # the cluster is usable; deploy again later
+                    log.warning("deploying solvers to %s failed", name, exc_info=True)
+                    await progress("solvers", "failed", f"{str(e)[:300]} (use Deploy solvers "
+                                   "on the cluster to try again)")
         return self._start(owner, "create_cluster", name, work)
+
+    async def _deploy(self, name: str, cluster: Any, progress, opencourant: bool) -> None:
+        source = Path(os.environ.get("SIMKIVO_SOLVERS_SRC", "solvers"))
+        await progress("solvers", "running", "copy the solver wrappers"
+                       + (" and install OpenCourant" if opencourant else ""))
+        lines: list[str] = []
+        await deploy_solvers(cluster, source, opencourant=opencourant, log=lines.append)
+        await progress("solvers", "done", self.registry.config.clusters[name].solvers_root
+                       + (" (OpenCourant installed)" if opencourant else ""))
+
+    def deploy_solvers(self, owner: str, name: str, runner: Any, opencourant: bool = True) -> Operation:
+        """Copy the solver wrappers (and install OpenCourant) on any registered cluster; a
+        stopped cloud cluster is started first."""
+        cfg = self.registry.config.clusters.get(name)
+        if cfg is None:
+            raise KeyError(f"cluster {name!r} not found")
+
+        async def work(progress):
+            cluster = runner.cluster(name)
+            if cfg.provider != "onprem":
+                if self.autostop:
+                    self.autostop.touch(name)
+                await progress("start", "running", "make sure the cluster is up")
+                await cluster.provider.ensure_ready()
+                await progress("start", "done", "")
+            await self._deploy(name, cluster, progress, opencourant)
+        return self._start(owner, "deploy_solvers", name, work)
 
     def delete_cluster(self, owner: str, name: str) -> Operation:
         rec = self.registry.record(name)

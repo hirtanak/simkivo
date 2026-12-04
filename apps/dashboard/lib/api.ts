@@ -53,10 +53,40 @@ export interface Product {
   resumable: boolean;
 }
 
+export interface CloudStatus {
+  state: string; checked_at: string | null; busy: boolean; idle_minutes: number | null;
+  auto_stop_idle_minutes: number | null; stops_in_minutes: number | null;
+}
 export interface Cluster {
   name: string; scheduler: string; provider: string; description: string; host: string;
   defaults: { queue: string | null; walltime: string };
   price_per_core_hour: number | null; max_tasks_per_node: number | null;
+  /** yaml = clusters.yaml (read-only here); db = added on this page or by a cloud provisioner */
+  source: "yaml" | "db";
+  auto_stop_idle_minutes: number | null;
+  cloud_status: CloudStatus | null;
+}
+
+export interface CloudProvisionerInfo {
+  kind: string; title: string; server_schema: JsonSchema; cluster_schema: JsonSchema;
+}
+export interface CloudServer {
+  name: string; kind: string; state: "creating" | "ready" | "failed" | "deleting";
+  spec: Record<string, unknown>;
+  record: { region?: string; public_ip?: string; url?: string; resource_group?: string; allowed_ip?: string;
+            subscription_name?: string; admin_user?: string };
+  created_at: string;
+}
+export interface CloudCheck { name: string; ok: boolean; detail: string; fix: string }
+export interface CloudPlan {
+  what: "server" | "cluster"; summary: string; steps: string[]; warnings: string[]; hourly_usd: number | null;
+  items: { resource: string; sku: string; count: number; unit_price: number | null; unit: string;
+           hourly: number | null; note: string }[];
+}
+export interface OperationStep { step: string; state: string; detail: string; started_at?: string; finished_at?: string }
+export interface Operation {
+  id: string; action: string; target: string; state: "running" | "succeeded" | "failed" | "interrupted";
+  steps: OperationStep[]; error: string | null; created_at: string; updated_at: string;
 }
 export interface Usage { wall_s: number; core_hours: number; price_per_core_hour?: number; cost_usd?: number }
 

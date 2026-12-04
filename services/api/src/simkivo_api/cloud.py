@@ -285,6 +285,12 @@ class CloudService:
             self.broker.publish({"type": "cluster", "name": name, "owner": "*"})
         return self._start(owner, f"{action}_cluster", name, work)
 
+    def spawn(self, coro) -> None:
+        """Background work that must not outlive the API (e.g. warming a cache)."""
+        t = asyncio.get_running_loop().create_task(coro)
+        self._tasks[f"bg-{id(t)}"] = t
+        t.add_done_callback(lambda _t: self._tasks.pop(f"bg-{id(_t)}", None))
+
     async def close(self) -> None:
         for t in self._tasks.values():
             t.cancel()

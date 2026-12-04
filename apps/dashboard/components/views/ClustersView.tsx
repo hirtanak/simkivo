@@ -1,7 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { api, type Cluster } from "@/lib/api";
+import { useCallback, useEffect, useState } from "react";
+import SchemaForm from "@/components/SchemaForm";
+import {
+  api, type CloudCheck, type CloudPlan, type CloudProvisionerInfo, type CloudServer, type Cluster,
+  type JsonSchema, type Operation,
+} from "@/lib/api";
+import { subscribe } from "@/lib/events";
+import { ago, fmt } from "@/lib/format";
 
 interface CheckItem { name: string; status: "ok" | "warn" | "fail" | "skip"; detail: string }
 interface ProviderState { state: string; error?: string; [k: string]: unknown }
@@ -16,11 +22,48 @@ const CHECK: Record<CheckItem["status"], { label: string; color: string }> = {
 const PROVIDER: Record<string, string> = {
   onprem: "On-premises", cyclecloud: "Azure CycleCloud", parallelcluster: "AWS ParallelCluster",
 };
+const ACTION: Record<string, string> = {
+  create_server: "Create server", delete_server: "Delete server", create_cluster: "Create cluster",
+  delete_cluster: "Delete cluster", start_cluster: "Start cluster", stop_cluster: "Stop cluster",
+};
+
+function defaults(schema: JsonSchema): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(schema.properties ?? {})
+    .filter(([, s]) => s.default !== undefined && s.default !== null).map(([k, s]) => [k, s.default]));
+}
+const usd = (v: number | null | undefined) => (v == null ? "–" : `$${v.toFixed(3)}`);
 
 export default function ClustersView() {
   const [clusters, setClusters] = useState<Cluster[] | null>(null);
+  const [cloud, setCloud] = useState<{ provisioners: CloudProvisionerInfo[]; servers: CloudServer[] } | null>(null);
+  const [ops, setOps] = useState<Operation[]>([]);
   const [error, setError] = useState("");
-  useEffect(() => { api<Cluster[]>("/clusters").then(setClusters).catch((e) => setError(String(e))); }, []);
+  const [panel, setPanel] = useState<{ kind: "server" } | { kind: "cluster"; server: CloudServer } | { kind: "manual" } | null>(null);
+
+  const reload = useCallback(() => {
+    api<Cluster[]>("/clusters").then(setClusters).catch((e) => setError(String(e)));
+    api<{ provisioners: CloudProvisionerInfo[]; servers: CloudServer[] }>("/cloud").then(setCloud).catch(() => {});
+    api<Operation[]>("/operations").then(setOps).catch(() => {});
+  }, []);
+  useEffect(() => {
+    reload();
+    // operations report every step; clusters and servers change when one finishes
+    return subscribe((ev) => {
+      if (ev.type === "operation") {
+        const op = ev.operation as Operation;
+        setOps((prev) => [op, ...prev.filter((o) => o.id !== op.id)]);
+        if (op.state !== "running") reload();
+      } else if (ev.type === "cluster" || ev.type === "cloud_server") reload();
+    });
+  }, [reload]);
+
+  const prov = cloud?.provisioners[0];
+  const running = ops.filter((o) => o.state === "running");
+  const awake = (clusters ?? []).filter((c) => c.cloud_status?.state === "READY");
+
+  async function start(op: Promise<Operation>) {
+    try { const o = await op; setOps((p) => [o, ...p]); setPanel(null); } catch (e) { setError(String(e)); }
+  }
 
   return (
     <div className="stack">
@@ -28,24 +71,232 @@ export default function ClustersView() {
         <div>
           <h1>Clusters</h1>
           <p className="secondary" style={{ margin: 0 }}>
-            Configured in <code>clusters.yaml</code>. The check runs on the login node in the job environment
-            (modules, setup lines, solver path); add a cluster, run <code>simkivo deploy-solvers</code>, then check it here.
+            From <code>clusters.yaml</code>, added here, or created in a cloud. The check runs on the login node in the
+            job environment; run <code>simkivo deploy-solvers</code> before the first job.
           </p>
+        </div>
+        <div className="row">
+          <button onClick={() => setPanel({ kind: "manual" })}>Add SSH cluster</button>
+          {prov && <button className="primary" onClick={() => setPanel({ kind: "server" })}>New {prov.title} server</button>}
         </div>
       </div>
       {error && <p className="error">{error}</p>}
+      {awake.length > 0 && (
+        <p className="card" style={{ margin: 0, borderColor: "var(--status-warning)" }}>
+          Running in the cloud (billed per hour): {awake.map((c) => c.name).join(", ")}.
+          Idle clusters stop on their own after their idle limit; stop them sooner below.
+        </p>
+      )}
+
+      {panel?.kind === "server" && prov && (
+        <CloudWizard what="server" prov={prov} onCancel={() => setPanel(null)}
+                     onCreate={(name, spec) => start(api<Operation>("/cloud/servers", {
+                       method: "POST", body: JSON.stringify({ kind: prov.kind, name, spec }) }))} />
+      )}
+      {panel?.kind === "cluster" && prov && (
+        <CloudWizard what="cluster" prov={prov} server={panel.server} onCancel={() => setPanel(null)}
+                     onCreate={(name, spec) => start(api<Operation>(`/cloud/servers/${panel.server.name}/clusters`, {
+                       method: "POST", body: JSON.stringify({ name, spec }) }))} />
+      )}
+      {panel?.kind === "manual" && <ManualCluster onCancel={() => setPanel(null)} onDone={() => { setPanel(null); reload(); }} />}
+
+      {(running.length > 0 || ops.length > 0) && <Operations ops={ops.slice(0, 5)} />}
+
+      {cloud && cloud.servers.length > 0 && (
+        <div className="card table-wrap">
+          <h2>Cloud servers</h2>
+          <table className="data">
+            <thead><tr><th>Server</th><th>State</th><th>Region</th><th>Address</th><th>Created</th><th /></tr></thead>
+            <tbody>
+              {cloud.servers.map((s) => (
+                <tr key={s.name}>
+                  <td>{s.name}</td>
+                  <td>{s.state}</td>
+                  <td className="secondary">{s.record.region ?? "–"}</td>
+                  <td className="num">{s.record.url
+                    ? <a href={s.record.url} target="_blank" rel="noreferrer">{s.record.public_ip}</a> : "–"}
+                    {s.record.allowed_ip && <span className="muted"> (open to {s.record.allowed_ip})</span>}</td>
+                  <td className="secondary">{ago(s.created_at)}</td>
+                  <td className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
+                    <button disabled={s.state !== "ready"} onClick={() => setPanel({ kind: "cluster", server: s })}>Add cluster</button>
+                    <button className="ghost" disabled={s.state === "creating" || s.state === "deleting"} onClick={() => {
+                      if (confirm(`Delete server ${s.name} and its resource group ${s.record.resource_group ?? ""}? This removes the CycleCloud VM and everything created with it.`))
+                        start(api<Operation>(`/cloud/servers/${s.name}`, { method: "DELETE" }));
+                    }}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
       {!clusters && !error && <p className="muted">Loading…</p>}
-      {clusters?.map((c) => <ClusterCard key={c.name} c={c} />)}
+      {clusters?.map((c) => (
+        <ClusterCard key={c.name} c={c} onChanged={reload}
+                     onOperation={(o) => start(o)} />
+      ))}
     </div>
   );
 }
 
-function ClusterCard({ c }: { c: Cluster }) {
+function Operations({ ops }: { ops: Operation[] }) {
+  return (
+    <div className="card stack" style={{ gap: 8 }}>
+      <h2 style={{ margin: 0 }}>Operations</h2>
+      {ops.map((o) => (
+        <details key={o.id} open={o.state === "running" || o.state === "failed"}>
+          <summary>
+            <b>{ACTION[o.action] ?? o.action}</b> {o.target} ·{" "}
+            <span className={o.state === "failed" ? "error" : o.state === "running" ? undefined : "secondary"}>{o.state}</span>
+            <span className="muted"> · {ago(o.created_at)}</span>
+          </summary>
+          <ol style={{ margin: "6px 0", paddingLeft: 22, fontSize: 13 }}>
+            {o.steps.map((s) => (
+              <li key={s.step}>
+                <span className={s.state === "failed" ? "error" : s.state === "running" ? undefined : "secondary"}>
+                  {s.step}: {s.state === "running" ? "in progress…" : s.state}</span>
+                {s.detail && <span className="muted"> — {s.detail}</span>}
+              </li>
+            ))}
+          </ol>
+          {o.error && <pre className="error" style={{ margin: 0 }}>{o.error}</pre>}
+        </details>
+      ))}
+    </div>
+  );
+}
+
+/** Inputs -> read-only checks -> priced plan -> explicit approval -> create. */
+function CloudWizard({ what, prov, server, onCancel, onCreate }: {
+  what: "server" | "cluster"; prov: CloudProvisionerInfo; server?: CloudServer;
+  onCancel: () => void; onCreate: (name: string, spec: Record<string, unknown>) => void;
+}) {
+  const schema = what === "server" ? prov.server_schema : prov.cluster_schema;
+  const [name, setName] = useState(what === "server" ? "lab" : `${server?.name ?? "c"}-slurm`);
+  const [spec, setSpec] = useState<Record<string, unknown>>(() => defaults(schema));
+  const [checks, setChecks] = useState<CloudCheck[] | null>(null);
+  const [plan, setPlan] = useState<CloudPlan | null>(null);
+  const [approved, setApproved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { setPlan(null); setApproved(false); setChecks(null); }, [spec]);
+
+  async function review() {
+    setBusy(true); setError("");
+    try {
+      if (what === "server") {
+        setChecks(await api<CloudCheck[]>("/cloud/preflight", { method: "POST", body: JSON.stringify({ kind: prov.kind, spec }) }));
+      }
+      setPlan(await api<CloudPlan>("/cloud/plan", { method: "POST",
+        body: JSON.stringify({ kind: prov.kind, what, spec, server: server?.name }) }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+
+  const blocked = checks?.some((c) => !c.ok && !c.fix.startsWith("accepted during")) ?? false;
+  return (
+    <div className="card stack" style={{ gap: 12 }}>
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <h2 style={{ margin: 0 }}>{what === "server" ? `New ${prov.title} server` : `New cluster on ${server?.name}`}</h2>
+        <button className="ghost" onClick={onCancel}>Close</button>
+      </div>
+      <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} maxLength={21} /></label>
+      <SchemaForm schema={schema} value={spec} onChange={setSpec} />
+      <div className="row"><button disabled={busy || !name} onClick={review}>{busy ? "Checking…" : "Check and show the cost"}</button></div>
+      {error && <pre className="error">{error}</pre>}
+      {checks && (
+        <table className="data" style={{ width: "auto" }}>
+          <tbody>
+            {checks.map((c) => (
+              <tr key={c.name}><td>{c.ok ? "OK" : "Needs action"}</td><td>{c.name}</td>
+                <td className="secondary" style={{ whiteSpace: "normal" }}>{c.detail}{c.fix && ` — ${c.fix}`}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {plan && (
+        <div className="stack" style={{ gap: 6 }}>
+          <b>{plan.summary}</b>
+          <table className="data" style={{ width: "auto" }}>
+            <thead><tr><th>Resource</th><th>Size</th><th className="num">Count</th><th className="num">Price</th><th>Note</th></tr></thead>
+            <tbody>
+              {plan.items.map((i) => (
+                <tr key={i.resource}><td>{i.resource}</td><td className="num">{i.sku}</td><td className="num">{fmt(i.count)}</td>
+                  <td className="num">{i.unit === "hour" ? `${usd(i.unit_price)} / h` : "per month"}</td>
+                  <td className="secondary" style={{ whiteSpace: "normal" }}>{i.note}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          <span>At most <b className="num">{usd(plan.hourly_usd)} per hour</b> while everything runs (pay-as-you-go list prices).</span>
+          <ol className="secondary" style={{ margin: 0, paddingLeft: 22, fontSize: 13 }}>{plan.steps.map((s) => <li key={s}>{s}</li>)}</ol>
+          {plan.warnings.map((w) => <span key={w} className="error" style={{ fontSize: 13 }}>{w}</span>)}
+          <label className="row" style={{ gap: 6 }}>
+            <input type="checkbox" checked={approved} onChange={(e) => setApproved(e.target.checked)} />
+            I approve creating these resources in Azure and their cost.
+          </label>
+          <div className="row">
+            <button className="primary" disabled={!approved || blocked} onClick={() => onCreate(name, spec)}>
+              {what === "server" ? "Create server" : "Create cluster"}</button>
+            {blocked && <span className="error">Fix the checks above first.</span>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ManualCluster({ onCancel, onDone }: { onCancel: () => void; onDone: () => void }) {
+  const [f, setF] = useState({ name: "", scheduler: "slurm", host: "", user: "", port: "22", key_file: "~/.ssh/id_ed25519",
+                               jump_host: "", workdir_root: "~/simkivo-jobs", solvers_root: "/opt/solvers" });
+  const [error, setError] = useState("");
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  async function add() {
+    setError("");
+    try {
+      await api("/clusters", { method: "POST", body: JSON.stringify({ name: f.name, config: {
+        scheduler: f.scheduler, workdir_root: f.workdir_root, solvers_root: f.solvers_root,
+        transport: { type: "ssh", host: f.host, user: f.user, port: Number(f.port), key_file: f.key_file || null,
+                     jump_host: f.jump_host || null } } }) });
+      onDone();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <h2 style={{ margin: 0 }}>Add a cluster reached over SSH</h2>
+        <button className="ghost" onClick={onCancel}>Close</button>
+      </div>
+      <div className="row" style={{ gap: 12 }}>
+        <label className="field">Name<input value={f.name} onChange={set("name")} /></label>
+        <label className="field">Scheduler<select value={f.scheduler} onChange={set("scheduler")}>
+          <option value="slurm">Slurm</option><option value="pbs">PBS</option></select></label>
+        <label className="field">Login node<input value={f.host} onChange={set("host")} placeholder="hpc.example.com" /></label>
+        <label className="field">User<input value={f.user} onChange={set("user")} /></label>
+        <label className="field">Port<input value={f.port} onChange={set("port")} style={{ width: 70 }} /></label>
+      </div>
+      <div className="row" style={{ gap: 12 }}>
+        <label className="field">Key file (inside ~/.ssh)<input value={f.key_file} onChange={set("key_file")} /></label>
+        <label className="field">Jump host (optional)<input value={f.jump_host} onChange={set("jump_host")} placeholder="user@bastion:22" /></label>
+        <label className="field">Job directory<input value={f.workdir_root} onChange={set("workdir_root")} /></label>
+        <label className="field">Solvers directory<input value={f.solvers_root} onChange={set("solvers_root")} /></label>
+      </div>
+      <span className="muted" style={{ fontSize: 13 }}>The host key must already be in ~/.ssh/known_hosts (connect once with ssh).</span>
+      {error && <pre className="error">{error}</pre>}
+      <div className="row"><button className="primary" disabled={!f.name || !f.host || !f.user} onClick={add}>Add cluster</button></div>
+    </div>
+  );
+}
+
+function ClusterCard({ c, onChanged, onOperation }: {
+  c: Cluster; onChanged: () => void; onOperation: (o: Promise<Operation>) => void;
+}) {
   const [state, setState] = useState<ProviderState | null>(null);
   const [items, setItems] = useState<CheckItem[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const cloud = c.provider !== "onprem";
+  const cs = c.cloud_status;
 
   useEffect(() => {
     if (cloud) api<ProviderState>(`/clusters/${c.name}/state`).then(setState).catch(() => {});
@@ -56,6 +307,15 @@ function ClusterCard({ c }: { c: Cluster }) {
     try { setItems(await api<CheckItem[]>(`/clusters/${c.name}/check`)); }
     catch (e) { setError(String(e)); }
     finally { setBusy(false); }
+  }
+  async function remove() {
+    if (!confirm(cloud && c.source === "db" ? `Delete cluster ${c.name} in the cloud (its nodes and definition)?`
+                                            : `Remove cluster ${c.name} from Simkivo?`)) return;
+    if (cloud && c.source === "db") onOperation(api<Operation>(`/cloud/clusters/${c.name}`, { method: "DELETE" }));
+    else {
+      try { await api(`/clusters/${c.name}`, { method: "DELETE" }); onChanged(); }
+      catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    }
   }
 
   const fails = items?.filter((i) => i.status === "fail").length ?? 0;
@@ -71,17 +331,27 @@ function ClusterCard({ c }: { c: Cluster }) {
             {c.defaults.queue && <span>queue {c.defaults.queue}</span>}
             <span className="num">walltime {c.defaults.walltime}</span>
             {c.price_per_core_hour != null && <span className="num">${c.price_per_core_hour} / core-hour</span>}
+            <span className="muted">{c.source === "yaml" ? "clusters.yaml" : "added in Simkivo"}</span>
           </div>
           {c.description && <div className="muted" style={{ fontSize: 13 }}>{c.description}</div>}
         </div>
-        <button onClick={check} disabled={busy}>{busy ? "Checking…" : "Run check"}</button>
+        <div className="row">
+          {cloud && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/start`, { method: "POST" }))}>Start</button>}
+          {cloud && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/stop`, { method: "POST" }))}>Stop</button>}
+          <button onClick={check} disabled={busy}>{busy ? "Checking…" : "Run check"}</button>
+          {c.source === "db" && <button className="ghost" onClick={remove}>Delete</button>}
+        </div>
       </div>
       {cloud && (
         <div className="secondary" style={{ fontSize: 13 }}>
-          Cloud state: {state ? <b>{state.state}</b> : "…"}
+          Cloud state: {state ? <b>{state.state}</b> : cs ? <b>{cs.state}</b> : "…"}
           {state?.error && <span className="error"> — {state.error}</span>}
-          {state && Object.entries(state).filter(([k, v]) => !["state", "error"].includes(k) && v != null && typeof v !== "object")
-            .map(([k, v]) => <span key={k} className="num" style={{ marginLeft: 12 }}>{k.replaceAll("_", " ")}: {String(v)}</span>)}
+          {cs && (cs.busy ? <span> · runs in progress</span>
+            : cs.idle_minutes != null && <span> · idle {cs.idle_minutes} min</span>)}
+          {cs?.auto_stop_idle_minutes ? (cs.stops_in_minutes != null && !cs.busy && state?.state === "READY"
+            ? <span> · stops in {cs.stops_in_minutes} min if still idle</span>
+            : <span> · stops after {cs.auto_stop_idle_minutes} idle min</span>)
+            : <span className="error"> · no idle stop</span>}
         </div>
       )}
       {error && <pre className="error">{error}</pre>}

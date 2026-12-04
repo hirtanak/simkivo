@@ -29,9 +29,12 @@ class FakeAz:
                 "vmName": "lab-cyclecloud", "computeSubnetId": "/subnets/compute",
                 "storageName": "skvlababc123"}.items()}}}
         if a.startswith("vm list-skus"):
-            size = args[args.index("--size") + 1]
-            return [{"name": size, "family": "standardFSv2Family", "restrictions": [],
-                     "capabilities": [{"name": "vCPUs", "value": "4"}]}]
+            return [{"name": n, "family": "standardFSv2Family", "restrictions": [],
+                     "capabilities": [{"name": "vCPUs", "value": "4"}]}
+                    for n in ("Standard_F4s_v2", "Standard_D4s_v3")] + [
+                    {"name": "Standard_HB176rs_v4", "family": "standardHBv4Family",
+                     "restrictions": [{"reasonCode": "NotAvailableForSubscription"}],
+                     "capabilities": [{"name": "vCPUs", "value": "176"}]}]
         if a.startswith("vm list-usage"):
             return [{"name": {"value": "standardFSv2Family"}, "currentValue": 0, "limit": 10}]
         return {} if parse else ""
@@ -82,6 +85,20 @@ def http_client():
                 {"productName": "Virtual Machines FSv2 Series", "skuName": "F4s v2 Spot", "retailPrice": 0.04}]})
         return httpx.Response(404)
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+@pytest.fixture(autouse=True)
+def fresh_sku_cache(monkeypatch):
+    monkeypatch.setattr(azmod, "_SKUS", {})
+
+
+async def test_sku_list_is_fetched_once_and_cached(prov, tmp_path):
+    p, az = prov
+    fam = await p._families("japaneast", {"Standard_F4s_v2", "Standard_HB176rs_v4"})
+    assert fam == {"Standard_F4s_v2": ("standardFSv2Family", 4)}  # restricted sizes left out
+    await p._families("japaneast", {"Standard_D4s_v3"})
+    assert sum(1 for c in az.calls if c[:2] == ("vm", "list-skus")) == 1
+    assert (tmp_path / "_cache" / "skus-japaneast.json").exists()
 
 
 @pytest.fixture

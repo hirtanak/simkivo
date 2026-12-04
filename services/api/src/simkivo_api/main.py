@@ -278,12 +278,14 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         return request.app.state.cloud
 
     @app.get("/api/cloud")
-    def cloud_info(request: Request) -> dict:
+    async def cloud_info(request: Request) -> dict:  # async: it starts background work
         """Installed provisioners with their input schemas, and the servers."""
         out = []
         for kind in CloudService.kinds():
             try:
                 p = _cloud(request).provisioner(kind)
+                if hasattr(p, "warm"):  # slow cloud lookups start now, before the first check
+                    _cloud(request).spawn(p.warm("japaneast"))
                 out.append({"kind": kind, "title": p.title, "server_schema": p.schema("server"),
                             "cluster_schema": p.schema("cluster")})
             except Exception:

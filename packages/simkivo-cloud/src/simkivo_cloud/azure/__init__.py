@@ -22,6 +22,7 @@ import re
 import secrets
 import shlex
 import string
+import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -42,6 +43,9 @@ IMAGE_URN = "azurecyclecloud:azure-cyclecloud:cyclecloud8-gen2"
 ROLES = ("Contributor", "Storage Account Contributor", "Storage Blob Data Contributor")
 BICEP = Path(__file__).with_name("server.bicep")
 NAME = re.compile(r"^[a-z][a-z0-9-]{1,20}$")
+SKU_TTL_S = 24 * 3600
+_SKUS: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_SKU_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 class ServerSpec(BaseModel):
@@ -122,18 +126,41 @@ class AzureCycleCloud(CloudProvisioner):
             raise CloudError(f"unexpected public IP answer {ip!r}; enter it in the form")
         return ip
 
+    async def skus(self, region: str) -> list[dict[str, Any]]:
+        """The region's VM sizes. Azure takes about 45 s to list them, so the list is kept for a
+        day (memory and `workdir/_cache`); `warm()` fetches it ahead of the first check."""
+        f = self.workdir / "_cache" / f"skus-{region}.json"
+        mem = _SKUS.get(region)
+        if mem and time.time() - mem[0] < SKU_TTL_S:
+            return mem[1]
+        async with _SKU_LOCKS.setdefault(region, asyncio.Lock()):
+            mem = _SKUS.get(region)
+            if mem and time.time() - mem[0] < SKU_TTL_S:
+                return mem[1]
+            if f.exists() and time.time() - f.stat().st_mtime < SKU_TTL_S:
+                data = json.loads(f.read_text())
+            else:
+                raw = await self.az("vm", "list-skus", "-l", region, "--resource-type",
+                                    "virtualMachines", timeout=600)
+                data = [{"name": x["name"], "family": x.get("family", ""),
+                         "restricted": bool(x.get("restrictions")),
+                         "vcpus": int(next((c["value"] for c in x.get("capabilities") or []
+                                            if c["name"] == "vCPUs"), 0))} for x in raw]
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(json.dumps(data))
+            _SKUS[region] = (time.time(), data)
+            return data
+
+    async def warm(self, region: str) -> None:
+        try:
+            await self.skus(region)
+        except CloudError:
+            pass  # the check reports it when it runs
+
     async def _families(self, region: str, sizes: set[str]) -> dict[str, tuple[str, int]]:
-        """size -> (quota family, vCPUs)"""
-        out = {}
-        for size in sorted(sizes):  # --size matches substrings: keep the exact name
-            skus = await self.az("vm", "list-skus", "-l", region, "--resource-type",
-                                 "virtualMachines", "--size", size)
-            for s in skus:
-                if s["name"] != size or s.get("restrictions"):
-                    continue  # not offered to this subscription in this region
-                caps = {c["name"]: c["value"] for c in s.get("capabilities") or []}
-                out[s["name"]] = (s.get("family", ""), int(caps.get("vCPUs", 0)))
-        return out
+        """size -> (quota family, vCPUs), for sizes offered to this subscription in the region"""
+        return {x["name"]: (x["family"], x["vcpus"]) for x in await self.skus(region)
+                if x["name"] in sizes and not x["restricted"]}
 
     # -- interface ----------------------------------------------------------------------
 
@@ -149,34 +176,45 @@ class AzureCycleCloud(CloudProvisioner):
             return [Check("Azure CLI login", False, str(e), "run `az login` on the Simkivo server")]
         sub = acct["id"]
         checks.append(Check("Azure CLI login", True, f"subscription \"{acct['name']}\""))
-        me = await self.az("ad", "signed-in-user", "show", "--query", "id", "-o", "tsv", parse=False)
-        roles = await self.az("role", "assignment", "list", "--assignee", me.strip(),
-                              "--scope", f"/subscriptions/{sub}", "--include-inherited",
-                              "--query", "[].roleDefinitionName")
-        can_assign = bool({"Owner", "User Access Administrator"} & set(roles))
-        checks.append(Check("Permission to assign roles", can_assign,
-                            ", ".join(sorted(set(roles))) or "no roles",
-                            "" if can_assign else "needs Owner or User Access Administrator on the subscription"))
-        for ns in ("Microsoft.Compute", "Microsoft.Network", "Microsoft.Storage"):
+
+        async def roles() -> Check:
+            me = await self.az("ad", "signed-in-user", "show", "--query", "id", "-o", "tsv",
+                               parse=False)
+            names = await self.az("role", "assignment", "list", "--assignee", me.strip(),
+                                  "--scope", f"/subscriptions/{sub}", "--include-inherited",
+                                  "--query", "[].roleDefinitionName")
+            ok = bool({"Owner", "User Access Administrator"} & set(names))
+            return Check("Permission to assign roles", ok, ", ".join(sorted(set(names))) or "no roles",
+                         "" if ok else "needs Owner or User Access Administrator on the subscription")
+
+        async def provider(ns: str) -> Check:
             state = (await self.az("provider", "show", "-n", ns, "--query", "registrationState",
                                    "-o", "tsv", parse=False)).strip()
-            checks.append(Check(f"Resource provider {ns}", state == "Registered", state,
-                                "" if state == "Registered" else f"az provider register -n {ns}"))
-        terms = await self.az("vm", "image", "terms", "show", "--urn", f"{IMAGE_URN}:latest")
-        checks.append(Check("CycleCloud Marketplace terms", bool(terms.get("accepted")),
-                            "accepted" if terms.get("accepted") else "not accepted yet",
-                            "" if terms.get("accepted") else "accepted during creation"))
-        fam = await self._families(s.region, {s.vm_size})
-        if s.vm_size not in fam:
-            checks.append(Check("VM size", False, f"{s.vm_size} not offered in {s.region}"))
-        else:
+            return Check(f"Resource provider {ns}", state == "Registered", state,
+                         "" if state == "Registered" else f"az provider register -n {ns}")
+
+        async def terms() -> Check:
+            t = await self.az("vm", "image", "terms", "show", "--urn", f"{IMAGE_URN}:latest")
+            return Check("CycleCloud Marketplace terms", bool(t.get("accepted")),
+                         "accepted" if t.get("accepted") else "not accepted yet",
+                         "" if t.get("accepted") else "accepted during creation")
+
+        async def quota() -> Check:
+            fam, usage = await asyncio.gather(self._families(s.region, {s.vm_size}),
+                                              self.az("vm", "list-usage", "-l", s.region))
+            if s.vm_size not in fam:
+                return Check("VM size", False, f"{s.vm_size} not offered in {s.region}")
             family, vcpus = fam[s.vm_size]
-            usage = await self.az("vm", "list-usage", "-l", s.region)
-            quota = next((u for u in usage if u["name"]["value"].lower() == family.lower()), None)
-            free = int(quota["limit"]) - int(quota["currentValue"]) if quota else 0
-            checks.append(Check(f"Quota for {s.vm_size} ({family})", free >= vcpus,
-                                f"{free} of {quota['limit'] if quota else 0} vCPU free, needs {vcpus}",
-                                "" if free >= vcpus else "request more quota or pick another size"))
+            q = next((u for u in usage if u["name"]["value"].lower() == family.lower()), None)
+            free = int(q["limit"]) - int(q["currentValue"]) if q else 0
+            return Check(f"Quota for {s.vm_size} ({family})", free >= vcpus,
+                         f"{free} of {q['limit'] if q else 0} vCPU free, needs {vcpus}",
+                         "" if free >= vcpus else "request more quota or pick another size")
+
+        # independent az calls run side by side (each takes several seconds)
+        checks += await asyncio.gather(
+            roles(), *(provider(ns) for ns in ("Microsoft.Compute", "Microsoft.Network",
+                                               "Microsoft.Storage")), terms(), quota())
         return checks
 
     async def plan(self, what: Literal["server", "cluster"], spec: dict[str, Any],
@@ -207,9 +245,10 @@ class AzureCycleCloud(CloudProvisioner):
             ])
         c = ClusterSpec.model_validate(spec)
         region = (server or {}).get("region", "japaneast")
-        sched = await vm_hourly_usd(region, c.scheduler_vm_size, client=self.http)
-        node = await vm_hourly_usd(region, c.compute_vm_size, spot=c.spot, client=self.http)
-        warnings = await self._quota_warnings(region, c)
+        sched, node, warnings = await asyncio.gather(
+            vm_hourly_usd(region, c.scheduler_vm_size, client=self.http),
+            vm_hourly_usd(region, c.compute_vm_size, spot=c.spot, client=self.http),
+            self._quota_warnings(region, c))
         return Plan("cluster", f"{'Slurm' if c.scheduler == 'slurm' else 'OpenPBS'} cluster "
                     f"on {(server or {}).get('name', '?')}", items=[
             PlanItem("Scheduler node (also the shared NFS home)", c.scheduler_vm_size, 1, sched),
@@ -224,7 +263,9 @@ class AzureCycleCloud(CloudProvisioner):
             "Without idle stop, the scheduler node runs until you stop the cluster."]))
 
     async def _quota_warnings(self, region: str, c: ClusterSpec) -> list[str]:
-        fam = await self._families(region, {c.scheduler_vm_size, c.compute_vm_size})
+        fam, usage_list = await asyncio.gather(
+            self._families(region, {c.scheduler_vm_size, c.compute_vm_size}),
+            self.az("vm", "list-usage", "-l", region))
         missing = [x for x in (c.scheduler_vm_size, c.compute_vm_size) if x not in fam]
         if missing:
             return [f"{', '.join(missing)} is not offered to this subscription in {region}."]
@@ -235,7 +276,7 @@ class AzureCycleCloud(CloudProvisioner):
         else:
             f, v = fam[c.compute_vm_size]
             need[f] = need.get(f, 0) + v * c.max_compute_nodes
-        usage = {u["name"]["value"].lower(): u for u in await self.az("vm", "list-usage", "-l", region)}
+        usage = {u["name"]["value"].lower(): u for u in usage_list}
         out = []
         for family, vcpus in need.items():
             u = usage.get(family.lower())

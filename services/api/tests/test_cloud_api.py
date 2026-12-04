@@ -1,4 +1,5 @@
 import time
+from typing import ClassVar
 
 from simkivo_cloud import Check, CloudProvisioner, Plan, PlanItem
 
@@ -8,6 +9,10 @@ LOCAL = {"scheduler": "slurm", "provider": "onprem", "transport": {"type": "loca
 class FakeProvisioner(CloudProvisioner):
     kind, title = "fake", "Fake cloud"
     fail_cluster = False
+    warmed: ClassVar[list] = []
+
+    async def warm(self, region):
+        FakeProvisioner.warmed.append(region)
 
     def schema(self, what):
         return {"type": "object", "properties": {"size": {"type": "string"}}}
@@ -61,6 +66,7 @@ def test_server_and_cluster_lifecycle(make_client, monkeypatch):
     with client:
         info = client.get("/api/cloud").json()
         assert info["provisioners"][0]["kind"] == "fake" and info["servers"] == []
+        assert FakeProvisioner.warmed == ["japaneast"]  # slow lookups start when the page opens
         checks = client.post("/api/cloud/preflight", json={"kind": "fake", "spec": {"size": "huge"}}).json()
         assert [c["ok"] for c in checks] == [True, False]
         plan = client.post("/api/cloud/plan", json={"kind": "fake", "what": "server"}).json()

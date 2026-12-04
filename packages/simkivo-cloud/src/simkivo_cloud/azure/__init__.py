@@ -429,8 +429,11 @@ class AzureCycleCloud(CloudProvisioner):
             return Plan("server", f"Azure CycleCloud server in {s.region}, resource group {rg}, "
                         f"subscription \"{acct['name']}\" ({acct['id']})", items=[
                 PlanItem("CycleCloud server VM", s.vm_size, 1, price, note=why[s.vm_size]),
-                PlanItem("Disks (OS + CycleCloud data, Standard SSD)", "StandardSSD_LRS", 2, None,
-                         "month", "a few USD per month each"),
+                (PlanItem("Disks (OS + CycleCloud data, Standard SSD)", "StandardSSD_LRS", 2, None,
+                          "month", "128 GB OS and the image's 512 GB data disk")
+                 if s.image == "marketplace" else
+                 PlanItem(f"OS disk (Standard SSD, {s.os_disk_gb} GB)", "StandardSSD_LRS", 1, None,
+                          "month", "about 10 USD per month")),
                 PlanItem("Public IP (Standard, static)", "Standard", 1, None, "month",
                          "about 4 USD per month"),
                 PlanItem("Storage account (CycleCloud locker)", "Standard_LRS", 1, None, "month",

@@ -235,7 +235,8 @@ uv run simkivo --config examples/clusters.yaml check dev-slurm
 2. On the Clusters page, choose **New Azure CycleCloud server**: pick the subscription, name and region. Simkivo runs read-only checks (login, permissions, quota, free names), then shows a priced plan; nothing is created until you approve it.
 3. The server goes into its own resource group, `simkivo-<name>-rg`, with every resource tagged `managed-by=simkivo` and `simkivo-server=<name>`, so it is easy to find in the Azure portal. CycleCloud 8.11 is installed on an Ubuntu VM with a 128 GB OS disk (about 5 minutes).
 4. **Add cluster** on the server: Slurm or OpenPBS, node OS (Ubuntu 22.04 by default; the Azure HPC images for InfiniBand sizes; AlmaLinux / Rocky for OpenPBS), sizes (`auto` picks AMD v7 sizes first), maximum compute nodes, Spot (default) and idle stop. Compute nodes start only while jobs run. Every plain Ubuntu node installs OpenFOAM v2606 and Open MPI 4.1.2 at first boot (the HPC images keep their own MPI and get no OpenFOAM); MPI jobs span nodes over the compute subnet; the solver wrappers and OpenCourant are deployed when the cluster is up.
-5. Stop the server (it stops its clusters first) when you do not need it; deleting a cluster also deletes the disks its scheduler left, and deleting the server deletes its resource group.
+5. Optional: **Build node image** on the server bakes OpenFOAM and Open MPI into an Ubuntu 22.04 image (Azure Compute Gallery in the same resource group, about 30 minutes once). Clusters created afterwards boot it, so their nodes start several minutes sooner.
+6. Stop the server (it stops its clusters first) when you do not need it; deleting a cluster also deletes the disks its scheduler left, and deleting the server deletes its resource group.
 
 **Deploy solvers** on a cluster card copies the solver wrappers again (after updating Simkivo, or for a cluster added by hand) and installs OpenCourant.
 

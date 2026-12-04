@@ -24,6 +24,7 @@ import shlex
 import shutil
 from abc import ABC, abstractmethod
 from enum import StrEnum
+from pathlib import Path
 from typing import ClassVar
 
 from .config import ClusterConfig
@@ -207,7 +208,19 @@ class CycleCloudProvider(ClusterProvider):
             rows = json.loads(out or "[]")
             if not rows:
                 raise ProviderError(f"CycleCloud has no cluster {self.cc.cluster_name!r}")
-            return {"state": rows[0].get("State"), "targetState": rows[0].get("TargetState")}
+            d = {"state": rows[0].get("State"), "targetState": rows[0].get("TargetState")}
+            if str(d["state"]).lower() == "started":
+                # the cluster is "Started" minutes before its head node can take jobs (Slurm
+                # calls it scheduler, OpenPBS server)
+                q = ("SELECT Name, State FROM Cloud.Node WHERE ClusterName==\"" + self.cc.cluster_name
+                     + "\" && (Name==\"scheduler\" || Name==\"server\")")
+                out = await self._remote("sudo /opt/cycle_server/cycle_server execute --format json "
+                                         + shlex.quote(q))
+                head = (json.loads(out or "[]") or [{}])[0]
+                d["head_node"] = head.get("State")
+                if head and head.get("State") != "Started":
+                    d["state"] = "Starting"
+            return d
         import httpx
 
         cred = os.environ.get(self.cc.credentials_env, "")
@@ -248,6 +261,23 @@ class CycleCloudProvider(ClusterProvider):
         elif st == ClusterState.UNKNOWN:
             raise ProviderError(f"cluster {self.name}: unexpected CycleCloud state")
         await self._wait_ready(self.cc.start_timeout_s)
+        await self._refresh_host_key()
+
+    async def _refresh_host_key(self) -> None:
+        """A started cluster has a new head node VM: same private address, new host key. Read
+        it through the CycleCloud VM (as when the cluster was created) and replace the old one
+        in the cluster's known_hosts, or SSH to it would be refused."""
+        t = self.cfg.transport
+        if self.cc.ssh is None or getattr(t, "type", None) != "ssh" or not t.known_hosts:
+            return
+        keys = await self._remote(f"ssh-keyscan -T 10 -t ed25519,rsa {shlex.quote(t.host)} 2>/dev/null")
+        if not keys.strip():
+            raise ProviderError(f"could not read the host key of {t.host} after the start")
+        path = Path(t.known_hosts).expanduser()
+        kept = [ln for ln in (path.read_text().splitlines() if path.exists() else [])
+                if ln.split(" ", 1)[0] != t.host]
+        path.write_text("\n".join(kept + keys.strip().splitlines()) + "\n")
+        path.chmod(0o600)
 
     async def stop(self) -> None:
         await self._cli("terminate_cluster")

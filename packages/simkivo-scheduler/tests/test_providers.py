@@ -192,3 +192,37 @@ def test_diagnose_stops_after_ssh_failure_and_flags_missing_queue():
     items = {i.name: i for i in asyncio.run(
         diagnose(Cluster("x", cfg(defaults={"queue": "hpc"}), transport=t)))}
     assert items["queue"].status == "fail" and "'hpc' not in" in items["queue"].detail
+
+
+def test_cyclecloud_ssh_start_waits_for_the_head_node_and_renews_its_host_key(monkeypatch, tmp_path):
+    """Seen in Azure: the cluster is Started minutes before the scheduler node, and the started
+    scheduler is a new VM with the same address and a new host key."""
+    kh = tmp_path / "known_hosts"
+    kh.write_text("198.51.100.7 ssh-ed25519 CCVM\n10.40.1.4 ssh-ed25519 OLDKEY\n")
+    c = ClusterConfig.model_validate({
+        "scheduler": "slurm", "provider": "cyclecloud",
+        "transport": {"type": "ssh", "host": "10.40.1.4", "user": "cycleadmin", "known_hosts": str(kh),
+                      "jump_host": "cycleadmin@198.51.100.7:22"},
+        "cyclecloud": {"cluster_name": "lab-slurm",
+                       "ssh": {"type": "ssh", "host": "198.51.100.7", "user": "cycleadmin"}}})
+    p = prov.CycleCloudProvider("lab-slurm", c)
+    p.poll_s = 0
+    cluster = iter(["Terminated", "Started", "Started", "Started"])
+    head = iter(["Booting", "Started"])
+    sent = []
+
+    async def remote(cmd):
+        sent.append(cmd)
+        if "FROM Cloud.Cluster" in cmd:
+            return json.dumps([{"State": next(cluster), "TargetState": "Started"}])
+        if "FROM Cloud.Node" in cmd:
+            return json.dumps([{"Name": "scheduler", "State": next(head)}])
+        if "ssh-keyscan" in cmd:
+            return "10.40.1.4 ssh-ed25519 NEWKEY\n"
+        return ""
+    monkeypatch.setattr(p, "_remote", remote)
+    asyncio.run(p.ensure_ready())
+    assert any("start_cluster lab-slurm" in s for s in sent)
+    assert sum("FROM Cloud.Node" in s for s in sent) == 2  # waited for the scheduler node
+    assert kh.read_text() == "198.51.100.7 ssh-ed25519 CCVM\n10.40.1.4 ssh-ed25519 NEWKEY\n"
+    assert oct(kh.stat().st_mode & 0o777) == "0o600"

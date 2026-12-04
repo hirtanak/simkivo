@@ -44,13 +44,23 @@ ROLES = ("Contributor", "Storage Account Contributor", "Storage Blob Data Contri
 BICEP = Path(__file__).with_name("server.bicep")
 NAME = re.compile(r"^[a-z][a-z0-9-]{1,20}$")
 SKU_TTL_S = 24 * 3600
+# "auto" sizes, most preferred first: AMD before Intel, newest generation first (v5 at least
+# where offered); the first one offered to the subscription with enough quota is used
+CANDIDATES = {
+    "server": ["Standard_D2as_v7", "Standard_D2as_v6", "Standard_D2as_v5",
+               "Standard_D2s_v6", "Standard_D2s_v5", "Standard_D2s_v3"],
+    "scheduler": ["Standard_D4as_v7", "Standard_D4as_v6", "Standard_D4as_v5",
+                  "Standard_D4s_v6", "Standard_D4s_v5", "Standard_D4s_v3"],
+    "compute": ["Standard_F4as_v7", "Standard_F4as_v6", "Standard_D4as_v7", "Standard_D4as_v6",
+                "Standard_D4as_v5", "Standard_D4s_v6", "Standard_D4s_v5", "Standard_F4s_v2"],
+}
 _SKUS: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _SKU_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 class ServerSpec(BaseModel):
     region: str = Field("japaneast", title="Azure region")
-    vm_size: str = Field("Standard_D4s_v3", title="CycleCloud VM size")
+    vm_size: str = Field("auto", title="CycleCloud VM size (auto: AMD newest first)")
     admin_user: str = Field("cycleadmin", pattern=r"^[a-z][a-z0-9_]{2,30}$",
                             title="Admin user (CycleCloud and SSH)")
     allowed_ip: str | None = Field(None, title="Your public IP or CIDR (blank: detect)",
@@ -63,10 +73,10 @@ class ServerSpec(BaseModel):
 
 class ClusterSpec(BaseModel):
     scheduler: Literal["slurm", "pbs"] = Field("slurm", title="Scheduler")
-    scheduler_vm_size: str = Field("Standard_D4s_v3", title="Scheduler VM size")
-    compute_vm_size: str = Field("Standard_F4s_v2", title="Compute VM size")
+    scheduler_vm_size: str = Field("auto", title="Scheduler VM size (auto: AMD newest first)")
+    compute_vm_size: str = Field("auto", title="Compute VM size (auto: AMD newest first)")
     max_compute_nodes: int = Field(2, ge=1, le=100, title="Maximum compute nodes")
-    spot: bool = Field(False, title="Spot compute nodes (cheaper, can be evicted)")
+    spot: bool = Field(True, title="Spot compute nodes (much cheaper, can be evicted)")
     image: str = Field("microsoft-dsvm:ubuntu-hpc:2204:latest", title="Node image")
     idle_stop_minutes: int | None = Field(60, ge=10, title="Stop the cluster after this many idle minutes")
 
@@ -129,7 +139,7 @@ class AzureCycleCloud(CloudProvisioner):
     async def skus(self, region: str) -> list[dict[str, Any]]:
         """The region's VM sizes. Azure takes about 45 s to list them, so the list is kept for a
         day (memory and `workdir/_cache`); `warm()` fetches it ahead of the first check."""
-        f = self.workdir / "_cache" / f"skus-{region}.json"
+        f = self.workdir / "_cache" / f"skus-v2-{region}.json"
         mem = _SKUS.get(region)
         if mem and time.time() - mem[0] < SKU_TTL_S:
             return mem[1]
@@ -142,10 +152,14 @@ class AzureCycleCloud(CloudProvisioner):
             else:
                 raw = await self.az("vm", "list-skus", "-l", region, "--resource-type",
                                     "virtualMachines", timeout=600)
+                def cap(x: dict, name: str, default: str = "") -> str:
+                    return next((c["value"] for c in x.get("capabilities") or []
+                                 if c["name"] == name), default)
                 data = [{"name": x["name"], "family": x.get("family", ""),
                          "restricted": bool(x.get("restrictions")),
-                         "vcpus": int(next((c["value"] for c in x.get("capabilities") or []
-                                            if c["name"] == "vCPUs"), 0))} for x in raw]
+                         "vcpus": int(cap(x, "vCPUs", "0")),
+                         # "NVMe" alone: the VM must be created with the NVMe disk controller
+                         "controllers": cap(x, "DiskControllerTypes", "SCSI")} for x in raw]
                 f.parent.mkdir(parents=True, exist_ok=True)
                 f.write_text(json.dumps(data))
             _SKUS[region] = (time.time(), data)
@@ -162,6 +176,53 @@ class AzureCycleCloud(CloudProvisioner):
         return {x["name"]: (x["family"], x["vcpus"]) for x in await self.skus(region)
                 if x["name"] in sizes and not x["restricted"]}
 
+    async def pick_size(self, region: str, role: str, wanted: str, count: int = 1,
+                        spot: bool = False) -> tuple[str, str]:
+        """(size, why). `wanted` other than "auto" is used as given."""
+        if wanted != "auto":
+            return wanted, "as entered"
+        skus = {x["name"]: x for x in await self.skus(region) if not x["restricted"]}
+        usage = {u["name"]["value"].lower(): u for u in await self.az("vm", "list-usage", "-l", region)}
+
+        def free(family: str) -> int:
+            u = usage.get(family.lower())
+            return int(u["limit"]) - int(u["currentValue"]) if u else 0
+        tried = []
+        for i, size in enumerate(CANDIDATES[role]):
+            sku = skus.get(size)
+            if sku is None:
+                tried.append(f"{size}: not offered")
+                continue
+            need = sku["vcpus"] * count
+            pool = "lowPriorityCores" if spot else sku["family"]
+            if free(pool) < need:
+                tried.append(f"{size}: {pool} quota {free(pool)} < {need}")
+                continue
+            if spot and await vm_hourly_usd(region, size, spot=True, client=self.http) is None:
+                tried.append(f"{size}: no Spot price")
+                continue
+            amd = "AMD" if re.search(r"\d+a", size) else "Intel"
+            why = f"{amd}, first choice" if i == 0 else f"{amd}; skipped " + "; ".join(tried)
+            return size, why
+        raise CloudError(f"no {role} VM size fits in {region}: " + "; ".join(tried))
+
+    async def _server_spec(self, spec: dict[str, Any]) -> tuple[ServerSpec, dict[str, str]]:
+        s = ServerSpec.model_validate(spec)
+        size, why = await self.pick_size(s.region, "server", s.vm_size)
+        return s.model_copy(update={"vm_size": size}), {size: why}
+
+    async def _cluster_spec(self, region: str, spec: dict[str, Any]) -> tuple[ClusterSpec, dict[str, str]]:
+        c = ClusterSpec.model_validate(spec)
+        (sched, w1), (node, w2) = await asyncio.gather(
+            self.pick_size(region, "scheduler", c.scheduler_vm_size),
+            self.pick_size(region, "compute", c.compute_vm_size, c.max_compute_nodes, c.spot))
+        return (c.model_copy(update={"scheduler_vm_size": sched, "compute_vm_size": node}),
+                {sched: w1, node: w2})
+
+    async def controller(self, region: str, size: str) -> str:
+        sku = next((x for x in await self.skus(region) if x["name"] == size), None)
+        return "NVMe" if sku and sku["controllers"].replace(" ", "") == "NVMe" else "SCSI"
+
     # -- interface ----------------------------------------------------------------------
 
     def schema(self, what: Literal["server", "cluster"]) -> dict[str, Any]:
@@ -170,6 +231,11 @@ class AzureCycleCloud(CloudProvisioner):
     async def preflight(self, spec: dict[str, Any]) -> list[Check]:
         s = ServerSpec.model_validate(spec)
         checks: list[Check] = []
+        try:
+            s, why = await self._server_spec(spec)
+            checks.append(Check(f"VM size {s.vm_size}", True, why[s.vm_size]))
+        except CloudError as e:
+            checks.append(Check("VM size", False, str(e), "pick another size or request quota"))
         try:
             acct = await self.az("account", "show")
         except CloudError as e:
@@ -220,10 +286,10 @@ class AzureCycleCloud(CloudProvisioner):
     async def plan(self, what: Literal["server", "cluster"], spec: dict[str, Any],
                    server: dict[str, Any] | None = None) -> Plan:
         if what == "server":
-            s = ServerSpec.model_validate(spec)
+            s, why = await self._server_spec(spec)
             price = await vm_hourly_usd(s.region, s.vm_size, client=self.http)
             return Plan("server", f"Azure CycleCloud server in {s.region}", items=[
-                PlanItem("CycleCloud server VM", s.vm_size, 1, price),
+                PlanItem("CycleCloud server VM", s.vm_size, 1, price, note=why[s.vm_size]),
                 PlanItem("Disks (OS + CycleCloud data, Standard SSD)", "StandardSSD_LRS", 2, None,
                          "month", "a few USD per month each"),
                 PlanItem("Public IP (Standard, static)", "Standard", 1, None, "month",
@@ -243,18 +309,20 @@ class AzureCycleCloud(CloudProvisioner):
                 f"HTTPS and SSH of the CycleCloud VM are open only to {s.allowed_ip or 'your current public IP'}.",
                 "The VM runs (and costs) until you stop or delete the server.",
             ])
-        c = ClusterSpec.model_validate(spec)
         region = (server or {}).get("region", "japaneast")
+        c, why = await self._cluster_spec(region, spec)
         sched, node, warnings = await asyncio.gather(
             vm_hourly_usd(region, c.scheduler_vm_size, client=self.http),
             vm_hourly_usd(region, c.compute_vm_size, spot=c.spot, client=self.http),
             self._quota_warnings(region, c))
         return Plan("cluster", f"{'Slurm' if c.scheduler == 'slurm' else 'OpenPBS'} cluster "
                     f"on {(server or {}).get('name', '?')}", items=[
-            PlanItem("Scheduler node (also the shared NFS home)", c.scheduler_vm_size, 1, sched),
+            PlanItem("Scheduler node (also the shared NFS home)", c.scheduler_vm_size, 1, sched,
+                     note=why[c.scheduler_vm_size]),
             PlanItem(f"Compute nodes, only while jobs run (up to {c.max_compute_nodes})",
                      c.compute_vm_size + (" Spot" if c.spot else ""), c.max_compute_nodes, node,
-                     note="started and stopped by the scheduler's autoscaling"),
+                     note="started and stopped by the scheduler's autoscaling; "
+                     + why[c.compute_vm_size]),
         ], steps=[
             f"create the cluster from the {c.scheduler} template on the CycleCloud server",
             "start it and wait for the scheduler node",
@@ -291,7 +359,7 @@ class AzureCycleCloud(CloudProvisioner):
     async def create_server(self, name: str, spec: dict[str, Any], progress: Progress) -> dict[str, Any]:
         if not NAME.match(name):
             raise CloudError("server names: lower-case letters, digits and '-', 2-21 characters")
-        s = ServerSpec.model_validate(spec)
+        s, _ = await self._server_spec(spec)
         d = self.server_dir(name)
         rg = f"simkivo-{name}"
 
@@ -333,7 +401,8 @@ class AzureCycleCloud(CloudProvisioner):
             f"name={name}", f"vmSize={s.vm_size}", f"adminUser={s.admin_user}",
             f"sshPublicKey={pubkey}", f"allowedSourceIp={allowed}", f"imageVersion={s.image_version}",
             f"vnetCidr={s.vnet_cidr}", f"cyclecloudSubnetCidr={s.cyclecloud_subnet_cidr}",
-            f"computeSubnetCidr={s.compute_subnet_cidr}", f"storageName={storage}")
+            f"computeSubnetCidr={s.compute_subnet_cidr}", f"storageName={storage}",
+            f"diskControllerType={await self.controller(s.region, s.vm_size)}")
         out = {k: v["value"] for k, v in dep["properties"]["outputs"].items()}
         record = {"name": name, "kind": self.kind, "region": s.region, "resource_group": rg,
                   "subscription_name": acct["name"], "admin_user": s.admin_user,
@@ -496,7 +565,7 @@ class AzureCycleCloud(CloudProvisioner):
                              progress: Progress) -> dict[str, Any]:
         if not NAME.match(name):
             raise CloudError("cluster names: lower-case letters, digits and '-', 2-21 characters")
-        c = ClusterSpec.model_validate(spec)
+        c, _ = await self._cluster_spec(server["region"], spec)
         d = self.server_dir(server["name"])
         t = self._cc(server)
         try:

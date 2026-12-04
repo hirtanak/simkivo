@@ -17,6 +17,9 @@ param imageVersion string = 'latest'
 param vnetCidr string = '10.40.0.0/16'
 param cyclecloudSubnetCidr string = '10.40.0.0/24'
 param computeSubnetCidr string = '10.40.1.0/24'
+@description('NVMe for sizes that only have NVMe (AMD/Intel v6 and newer), else SCSI')
+@allowed(['SCSI', 'NVMe'])
+param diskControllerType string = 'SCSI'
 @minLength(3)
 @maxLength(24)
 param storageName string
@@ -126,6 +129,7 @@ resource vm 'Microsoft.Compute/virtualMachines@2024-07-01' = {
   properties: {
     hardwareProfile: { vmSize: vmSize }
     storageProfile: {
+      diskControllerType: diskControllerType
       imageReference: { publisher: 'azurecyclecloud', offer: 'azure-cyclecloud', sku: 'cyclecloud8-gen2', version: imageVersion }
       osDisk: { createOption: 'FromImage', managedDisk: { storageAccountType: 'StandardSSD_LRS' } }
       // the image carries a data disk (CycleCloud's data) at LUN 0

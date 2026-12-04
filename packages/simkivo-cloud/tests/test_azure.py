@@ -15,6 +15,7 @@ INSTALLER = b"print('cyclecloud install')\n"
 class FakeAz:
     def __init__(self):
         self.calls = []
+        self.used: dict[str, int] = {}  # family -> vCPUs already in use
 
     async def __call__(self, *args, parse=True, timeout=1800):
         self.calls.append(args)
@@ -29,14 +30,22 @@ class FakeAz:
                 "vmName": "lab-cyclecloud", "computeSubnetId": "/subnets/compute",
                 "storageName": "skvlababc123"}.items()}}}
         if a.startswith("vm list-skus"):
-            return [{"name": n, "family": "standardFSv2Family", "restrictions": [],
-                     "capabilities": [{"name": "vCPUs", "value": "4"}]}
-                    for n in ("Standard_F4s_v2", "Standard_D4s_v3")] + [
-                    {"name": "Standard_HB176rs_v4", "family": "standardHBv4Family",
-                     "restrictions": [{"reasonCode": "NotAvailableForSubscription"}],
-                     "capabilities": [{"name": "vCPUs", "value": "176"}]}]
+            def sku(name, family, vcpus, ctrl, restricted=False):
+                return {"name": name, "family": family,
+                        "restrictions": [{"reasonCode": "NotAvailableForSubscription"}] if restricted else [],
+                        "capabilities": [{"name": "vCPUs", "value": str(vcpus)},
+                                         {"name": "DiskControllerTypes", "value": ctrl}]}
+            return [sku("Standard_D2as_v7", "StandardDasv7Family", 2, "NVMe"),
+                    sku("Standard_D4as_v7", "StandardDasv7Family", 4, "NVMe"),
+                    sku("Standard_F4as_v7", "StandardFasv7Family", 4, "NVMe"),
+                    sku("Standard_F4s_v2", "standardFSv2Family", 4, "SCSI"),
+                    sku("Standard_D4s_v3", "standardDSv3Family", 4, "SCSI, NVMe"),
+                    sku("Standard_D2s_v3", "standardDSv3Family", 2, "SCSI, NVMe"),
+                    sku("Standard_HB176rs_v4", "standardHBv4Family", 176, "SCSI", restricted=True)]
         if a.startswith("vm list-usage"):
-            return [{"name": {"value": "standardFSv2Family"}, "currentValue": 0, "limit": 10}]
+            return [{"name": {"value": f}, "currentValue": self.used.get(f, 0), "limit": n} for f, n in (
+                ("StandardDasv7Family", 10), ("StandardFasv7Family", 10),
+                ("standardFSv2Family", 10), ("standardDSv3Family", 10), ("lowPriorityCores", 128))]
         return {} if parse else ""
 
 
@@ -98,7 +107,7 @@ async def test_sku_list_is_fetched_once_and_cached(prov, tmp_path):
     assert fam == {"Standard_F4s_v2": ("standardFSv2Family", 4)}  # restricted sizes left out
     await p._families("japaneast", {"Standard_D4s_v3"})
     assert sum(1 for c in az.calls if c[:2] == ("vm", "list-skus")) == 1
-    assert (tmp_path / "_cache" / "skus-japaneast.json").exists()
+    assert (tmp_path / "_cache" / "skus-v2-japaneast.json").exists()
 
 
 @pytest.fixture
@@ -133,6 +142,8 @@ async def test_create_server_keeps_the_password_off_command_lines(prov, tmp_path
     assert any(c.startswith("vm image terms accept") for c in joined)
     dep = next(c for c in joined if c.startswith("deployment group create"))
     assert "allowedSourceIp=203.0.113.9" in dep and "sshPublicKey=ssh-rsa " in dep
+    # auto size: the newest AMD D2, which only has NVMe disks
+    assert "vmSize=Standard_D2as_v7" in dep and "diskControllerType=NVMe" in dep
     roles = [c for c in joined if c.startswith("role assignment create")]
     assert len(roles) == 3 and all("/subscriptions/00000000" in r for r in roles)
     # the password only travels on stdin
@@ -161,13 +172,15 @@ async def test_create_cluster_registers_ssh_through_the_cyclecloud_vm(prov, tmp_
               "url": "https://198.51.100.7/"}
     (tmp_path / "lab").mkdir()
     (tmp_path / "lab" / "known_hosts").write_text("198.51.100.7 ssh-ed25519 AAAA\n")
-    out = await p.create_cluster(server, "lab-slurm", {"scheduler": "slurm", "spot": True},
+    out = await p.create_cluster(server, "lab-slurm", {"scheduler": "slurm"},  # Spot by default
                                  lambda *a: collect([], *a))
     cc = FakeSSH.sessions[0]
     create = next(c for c in cc.commands if "create_cluster" in c)
     assert "slurm_template_3.0.12" in create and "lab-slurm" in create
     params = json.loads(next(v for k, v in cc.files.items() if k.endswith("_params.json")))
     assert params["SubnetId"] == "/subnets/compute" and params["HPCUseLowPrio"] is True
+    assert params["HPCMachineType"] == "Standard_F4as_v7"
+    assert params["SchedulerMachineType"] == "Standard_D4as_v7"
     cfg = out["config"]
     assert cfg["transport"]["host"] == "10.40.1.5"
     assert cfg["transport"]["jump_host"] == "cycleadmin@198.51.100.7:22"
@@ -187,6 +200,26 @@ async def test_pbs_template_and_plans(prov):
     class T(FakeSSH):
         pass
     assert await p._template(T(), "pbs") == "openpbs_template_2.1.0"
-    plan = await p.plan("cluster", {"max_compute_nodes": 3}, {"name": "lab", "region": "japaneast"})
-    assert any("Quota" in w for w in plan.warnings)  # 3 x 4 vCPU > 10 free
+    srv = {"name": "lab", "region": "japaneast"}
+    plan = await p.plan("cluster", {"spot": False}, srv)
+    assert plan.items[1].sku == "Standard_F4as_v7" and "AMD, first choice" in plan.items[1].note
     assert plan.items[1].unit_price == 0.2  # Linux pay-as-you-go, not Windows or Spot
+    spot = await p.plan("cluster", {}, srv)
+    assert spot.items[1].sku == "Standard_F4as_v7 Spot" and spot.items[1].unit_price == 0.04
+    # an entered size is used as is, and the quota check still warns
+    big = await p.plan("cluster", {"spot": False, "compute_vm_size": "Standard_F4s_v2",
+                                   "max_compute_nodes": 3}, srv)
+    assert big.items[1].note.endswith("as entered") and any("Quota" in w for w in big.warnings)
+    # nothing fits: 3 x 4 vCPU exceeds every 10-vCPU family
+    with pytest.raises(CloudError, match="no compute VM size fits"):
+        await p.plan("cluster", {"spot": False, "max_compute_nodes": 3}, srv)
+
+
+async def test_falls_back_to_intel_when_amd_quota_is_used_up(prov):
+    p, az = prov
+    az.used["StandardDasv7Family"] = 9  # 1 vCPU left: no D2as_v7
+    size, why = await p.pick_size("japaneast", "server", "auto")
+    assert size == "Standard_D2s_v3" and why.startswith("Intel; skipped Standard_D2as_v7: "
+                                                        "StandardDasv7Family quota 1 < 2")
+    assert await p.controller("japaneast", size) == "SCSI"  # SCSI and NVMe: default controller
+    assert await p.controller("japaneast", "Standard_D2as_v7") == "NVMe"

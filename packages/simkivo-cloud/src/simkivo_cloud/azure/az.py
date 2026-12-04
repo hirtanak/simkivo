@@ -49,11 +49,18 @@ async def vm_hourly_usd(region: str, sku: str, spot: bool = False,
     own = client is None
     client = client or httpx.AsyncClient(timeout=20)
     try:
-        r = await client.get(RETAIL_PRICES, params={"$filter": flt})
-        r.raise_for_status()
+        for attempt in range(4):  # the API rate-limits bursts (429)
+            r = await client.get(RETAIL_PRICES, params={"$filter": flt})
+            if r.status_code == 429 or r.status_code >= 500:
+                await asyncio.sleep(float(r.headers.get("retry-after", 2 ** attempt)))
+                continue
+            r.raise_for_status()
+            break
+        else:
+            return None  # not cached: the next plan asks again
         items = r.json().get("Items", [])
     except httpx.HTTPError:
-        return None  # unknown price: the plan says so instead of failing
+        return None  # unknown price: the plan says so instead of failing (not cached)
     finally:
         if own:
             await client.aclose()

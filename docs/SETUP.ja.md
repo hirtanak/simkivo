@@ -129,7 +129,7 @@ LLM が無くても、Chat ページ以外はすべて使えます。
 | サーバー | LLM ホスト | TCP 11434（HTTP） | Chat | Ollama には**認証が無い**。ファイアウォールでサーバーのアドレスだけに絞るか、SSH トンネルを使う |
 | サーバー | AWS / CycleCloud | TCP 443 | クラウドクラスタの起動・停止・状態取得 | 外向き |
 | サーバー | Azure の管理 API、CycleCloud VM | TCP 443、22 | Azure のサーバーとクラスタの作成・管理。クラスタのノードへの SSH は CycleCloud VM を経由する | 外向き。VM の NSG は作成時に指定したアドレスだけを許可 |
-| クラスタのノード（Azure） | dl.openfoam.com、github.com | TCP 443 | 初回起動時の OpenFOAM のパッケージ、OpenCourant のダウンロード | クラスタのサブネットから外向き |
+| クラスタのノード（Azure） | dl.openfoam.com、Ubuntu のアーカイブ、bootstrap.pypa.io、github.com | TCP 443 / 80 | 初回起動時の OpenFOAM と Open MPI のパッケージ、CycleCloud の Slurm インストーラが使う pip、OpenCourant のダウンロード | クラスタのサブネットから外向き（Azure の既定の外向き通信） |
 | ログインノード | github.com | TCP 443 | OpenCourant のダウンロード（1 回のみ） | 外向き、任意 |
 | サーバー（ローカル） | 開発用クラスタ | TCP 2221、2222 | Docker クラスタへの SSH | 127.0.0.1 にのみ公開 |
 

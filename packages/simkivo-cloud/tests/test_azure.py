@@ -459,3 +459,37 @@ def test_openfoam_stays_off_the_hpc_images():
     # on the HPC images the OS Open MPI would replace the InfiniBand stack
     # (CycleCloud's health agent creates /opt/azurehpc on plain images too: HPC-X tells them apart)
     assert "/opt/hpcx-*" in OPENFOAM_INIT and OPENFOAM_INIT.index("hpcx") < OPENFOAM_INIT.index("apt-get")
+
+
+async def test_a_node_setup_failing_over_and_over_is_reported(prov, tmp_path, monkeypatch):
+    """CycleCloud keeps saying "Awaiting software installation" while jetpack retries a failed
+    cluster-init: the node's own log names the failure, and it ends the wait after 10 minutes."""
+    p, _ = prov
+
+    async def no_wait(_s):
+        pass
+    monkeypatch.setattr(azmod.asyncio, "sleep", no_wait)
+
+    class Stuck(FakeSSH):
+        async def run(self, cmd, check=True, input=None):
+            if "show_nodes" in cmd:
+                self.commands.append(cmd)
+                return CommandResult(0, json.dumps([{"Name": "scheduler", "State": "Installation",
+                                                     "Instance": {"PrivateIp": "10.40.1.4"}}]), "")
+            if "jetpack.log" in cmd:
+                self.commands.append(cmd)
+                return CommandResult(0, "2026-12-04 06:41:50 ERROR    cluster-init stage 'configure' for "
+                                        "project 'slurm' failed with exit code 1 (2.2 sec)\n"
+                                        "2026-12-04 06:41:50 ERROR    Converge failed: Summary: x\n", "")
+            return await super().run(cmd, check, input)
+    p._connect = Stuck
+    (tmp_path / "lab").mkdir(exist_ok=True)
+    details = []
+
+    async def progress(step, state, detail):
+        details.append(detail)
+    with pytest.raises(CloudError, match="keeps failing: cluster-init stage 'configure' for project 'slurm'"):
+        await p.create_cluster(SERVER, "lab-slurm", {}, progress)
+    assert any(d.startswith("node setup retrying: cluster-init stage") for d in details)
+    node = [s for s in FakeSSH.sessions if s.kw.get("host") == "10.40.1.4"]
+    assert node and node[0].kw["jump_host"] == "cycleadmin@" + SERVER["public_ip"] + ":22"

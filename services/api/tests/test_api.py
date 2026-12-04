@@ -137,3 +137,17 @@ def test_engine_log_late_over_nfs_is_fetched_again(make_client, tmp_path):
         run = wait_state(client, r.json()["id"], {"COMPLETED", "FAILED", "ERROR"})
         assert run["state"] == "COMPLETED", run["error"]
         assert len(calls) == 2 and run["kpis"]["normal_termination"] is True
+
+
+def test_ranks_must_split_evenly_over_the_nodes(make_client):
+    client, fake = make_client(FIXTURES / "crashbox")
+    with client:
+        client.app.state.config.clusters["dev"].max_tasks_per_node = 4
+        body = {"product": "crashbox", "cluster": "dev", "params": {"thickness": 1.8}}
+        r = client.post("/api/runs", json={**body, "ntasks": 7})
+        assert r.status_code == 422 and "use for example 4 or 8" in r.json()["detail"]
+        r = client.post("/api/runs", json={**body, "ntasks": 8})
+        assert r.status_code == 201
+        wait_state(client, r.json()["id"], {"COMPLETED", "FAILED", "ERROR"})
+        res = fake.submitted[0][0].resources
+        assert (res.nodes, res.ntasks_per_node) == (2, 4)

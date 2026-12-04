@@ -67,7 +67,7 @@ OpenCourant、TLS、実クラスタを含む完全な手順は [docs/SETUP.ja.md
 
 ## 現状と既知の制限（v0.1.1）
 
-- **Azure CycleCloud は新しい機能です。** CycleCloud サーバーと Slurm・OpenPBS クラスタの作成、クラッシュボックスの計算、停止・起動・削除を Azure（japaneast）で確認しました。複数ノードでの MPI 計算と Azure のノードでの OpenFOAM はまだ確認していません。Dashboard から作れるのは Azure だけです。
+- **Azure CycleCloud は新しい機能です。** CycleCloud サーバーと Slurm・OpenPBS クラスタの作成、停止・起動・削除を Azure（japaneast）で確認しました。Ubuntu 22.04 のノードの Slurm で、クラッシュボックス（8 ランク・2 ノード）と Ahmed body（OpenFOAM）も確認済みです。OpenPBS での複数ノード計算と InfiniBand のサイズはまだ確認していません。Dashboard から作れるのは Azure だけです。
 - **AWS ParallelCluster は実験的な機能です。** プロバイダ（既存クラスタの起動・停止・状態の取得）は模擬応答に対してだけテストしています。
 - **動作を確認した環境。** 同梱の Docker 開発用クラスタ（Slurm 21.08、OpenPBS 23.06、Ubuntu 22.04、OpenFOAM v2606、Open MPI 4.1.2）と、macOS（Apple シリコン）上のサーバーで、投入から結果表示まで確認しました。実際の社内クラスタではまだ試していません。
 - **Claude API は模擬応答でのテストのみ。** Claude のプロバイダは Anthropic の SDK に沿って作り、模擬クライアントでテストしましたが、実際の API ではまだ確認していません。LLM のモードが `online` か `hybrid` のときだけ使います。

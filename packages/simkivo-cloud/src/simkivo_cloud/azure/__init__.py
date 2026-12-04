@@ -874,7 +874,8 @@ class AzureCycleCloud(CloudProvisioner):
             await progress("start", "running", "scheduler node (5-15 minutes)")
             await t.run(f"cyclecloud start_cluster {shlex.quote(name)}")
             sched_ip = None
-            for _ in range(90):
+            failing_since = None  # first poll that found the node's setup failing
+            for i in range(90):
                 r = await t.run(f"cyclecloud show_nodes --cluster={shlex.quote(name)} --format=json",
                                 check=False)
                 try:
@@ -902,6 +903,20 @@ class AzureCycleCloud(CloudProvisioner):
                         raise CloudError(f"the {sched['Name']} node failed to install its software: "
                                          f"{str(rec.get('StatusMessage') or '')[:300]} (see "
                                          "/opt/cycle/jetpack/logs/jetpack.log on the node)")
+                    # while jetpack retries a failing setup, CycleCloud only says "Awaiting
+                    # software installation": after 8 minutes, read the node's own log
+                    ip = (sched.get("Instance") or {}).get("PrivateIp")
+                    if ip and i >= 24 and i % 3 == 0:
+                        err = await self._setup_error(server, ip, d / "known_hosts")
+                        if not err:
+                            failing_since = None
+                        else:
+                            failing_since = i if failing_since is None else failing_since
+                            await progress("start", "running", f"node setup retrying: {err}")
+                            if i - failing_since >= 30:  # 10 minutes of the same failure
+                                raise CloudError(
+                                    f"the {sched['Name']} node's software setup keeps failing: "
+                                    f"{err} (details in /opt/cycle/jetpack/logs/ on {ip})")
                 if sched and sched.get("State") == "Started":
                     sched_ip = (sched.get("Instance") or {}).get("PrivateIp")
                     if sched_ip:
@@ -960,6 +975,30 @@ class AzureCycleCloud(CloudProvisioner):
         if r.returncode:
             raise CloudError("uploading the cluster-init project failed: "
                              + (r.stderr or r.stdout)[-400:])
+
+    async def _setup_error(self, server: dict[str, Any], host: str, known_hosts: Path) -> str | None:
+        """The last cluster-init failure in a node's jetpack log if its latest converge failed,
+        else None (read over SSH through the CycleCloud VM; None when it cannot be read)."""
+        log = "/opt/cycle/jetpack/logs/jetpack.log"
+        try:
+            await self._trust_node(server, host, known_hosts)
+            t = self._connect(host=host, user=server["admin_user"],
+                              key_file=str(self.server_dir(server["name"]) / "id_rsa"),
+                              known_hosts=str(known_hosts),
+                              jump_host=f"{server['admin_user']}@{server['public_ip']}:22")
+            try:
+                r = await t.run(f"sudo grep -E 'Converge (failed|complete)|ERROR +cluster-init stage' "
+                                f"{log} | tail -2", check=False)
+            finally:
+                await t.close()
+        except Exception:  # noqa: BLE001 - the node may not accept SSH yet
+            return None
+        lines = r.stdout.strip().splitlines()
+        if not lines or "Converge failed" not in lines[-1]:
+            return None
+        stage = next((ln for ln in lines if "cluster-init stage" in ln), "")
+        m = re.search(r"cluster-init stage .*", stage)
+        return (m.group(0) if m else "cluster-init failed")[:300]
 
     async def _trust_node(self, server: dict[str, Any], host: str, known_hosts: Path) -> None:
         """Record a cluster node's host key, read through the CycleCloud VM."""

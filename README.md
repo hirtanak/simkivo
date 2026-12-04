@@ -67,7 +67,7 @@ See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant
 
 ## Status and known limitations (v0.1.1)
 
-- **Azure CycleCloud is new.** Creating a CycleCloud server and Slurm and OpenPBS clusters, running a crash box job on them, stopping, starting and deleting them have been tested in Azure (japaneast). Multi-node MPI runs and OpenFOAM on Azure nodes are still to be verified. Only Azure can be created from the dashboard.
+- **Azure CycleCloud is new.** Creating a CycleCloud server and Slurm and OpenPBS clusters, stopping, starting and deleting them have been tested in Azure (japaneast), with the crash box on 8 ranks over 2 nodes and the Ahmed body (OpenFOAM) on Slurm with Ubuntu 22.04 nodes. Multi-node runs on OpenPBS and InfiniBand sizes are not verified yet. Only Azure can be created from the dashboard.
 - **AWS ParallelCluster is experimental.** Its provider (start, stop and status of an existing cluster) has only been tested against mocked responses.
 - **Verified environment.** End-to-end runs have been verified on the bundled Docker development clusters (Slurm 21.08, OpenPBS 23.06, Ubuntu 22.04, OpenFOAM v2606, Open MPI 4.1.2) with the server on macOS (Apple silicon). Real on-premises clusters have not been tried yet.
 - **Claude API tested with mocked responses.** The Claude provider follows the Anthropic SDK and is covered by tests with a mocked client; a run against the real API is still to be done. It is used only in the `online` or `hybrid` LLM mode.

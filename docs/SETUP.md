@@ -123,7 +123,7 @@ A chat stays bound to its provider: a Claude chat can still be read in `offline`
 | Server | LLM host | TCP 11434 (HTTP) | Chat | Ollama has **no authentication**: restrict it with a firewall to the server's address, or use an SSH tunnel |
 | Server | AWS / CycleCloud | TCP 443 | Cloud cluster start, stop and status | Outbound |
 | Server | Azure management, CycleCloud VM | TCP 443, 22 | Create and manage Azure servers and clusters; SSH to cluster nodes goes through the CycleCloud VM | Outbound. The VM's NSG admits only the address given when it was created |
-| Cluster nodes (Azure) | dl.openfoam.com, github.com | TCP 443 | OpenFOAM packages at first boot, OpenCourant download | Outbound from the cluster's subnet |
+| Cluster nodes (Azure) | dl.openfoam.com, Ubuntu archive, bootstrap.pypa.io, github.com | TCP 443 / 80 | OpenFOAM and Open MPI packages and pip for CycleCloud's Slurm installer at first boot, OpenCourant download | Outbound from the cluster's subnet (Azure's default outbound access) |
 | Login node | github.com | TCP 443 | OpenCourant download (one time) | Outbound, optional |
 | Server (local) | Dev clusters | TCP 2221, 2222 | SSH into the Docker clusters | Bound to 127.0.0.1 |
 

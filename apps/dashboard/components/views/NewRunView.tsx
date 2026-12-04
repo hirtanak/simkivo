@@ -87,9 +87,12 @@ export default function NewRunView() {
                 </select>
               </label>
               <label className="field">MPI ranks
-                <input type="number" min={1} max={selected?.max_tasks_per_node ?? undefined} value={ntasks}
+                <input type="number" min={1} max={4096} value={ntasks}
                        onChange={(e) => setNtasks(Number(e.target.value))} />
               </label>
+              {nodesHint(ntasks, selected?.max_tasks_per_node) && (
+                <span className="secondary" style={{ fontSize: 13, alignSelf: "end" }}>{nodesHint(ntasks, selected?.max_tasks_per_node)}</span>
+              )}
               <label className="field">Wall-clock limit
                 <input value={walltime} placeholder={products.find((p) => p.name === productName)?.walltime ?? "HH:MM:SS"}
                        pattern="(\d+-)?\d{1,4}:[0-5]\d:[0-5]\d" title="HH:MM:SS (or D-HH:MM:SS)"
@@ -117,4 +120,14 @@ export default function NewRunView() {
       </div>
     </>
   );
+}
+
+/** How the ranks land on the cluster's nodes (same count on each, as the API spreads them). */
+function nodesHint(n: number, perNode: number | null | undefined): string | null {
+  if (!perNode || n <= perNode) return null;
+  let nodes = Math.ceil(n / perNode);
+  while (n % nodes) nodes++;
+  if (nodes > Math.ceil(n / perNode))
+    return `does not split evenly over ${perNode}-core nodes: use ${Math.floor(n / perNode) * perNode} or ${Math.ceil(n / perNode) * perNode}`;
+  return `${nodes} nodes × ${n / nodes} ranks`;
 }

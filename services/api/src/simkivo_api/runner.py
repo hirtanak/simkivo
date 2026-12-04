@@ -84,6 +84,12 @@ class Runner:
             raise ValueError(f"unknown cluster {cluster!r} (known: {', '.join(self.config.clusters)})")
         if not 1 <= ntasks <= 4096:
             raise ValueError("ntasks must be between 1 and 4096")
+        per = self.config.clusters[cluster].max_tasks_per_node
+        if per and ntasks > per and Resources.spread(ntasks, per).nodes > -(-ntasks // per):
+            # every node runs the same number of ranks: 7 on 4-core nodes would take 7 nodes
+            lo, hi = ntasks // per * per, -(-ntasks // per) * per
+            raise ValueError(f"{ntasks} ranks do not split evenly over the {per}-core nodes of "
+                             f"{cluster}: use for example {lo} or {hi}")
         if walltime and not WALLTIME.match(walltime):
             raise ValueError(f"walltime {walltime!r}: use HH:MM:SS (or D-HH:MM:SS)")
         run = self.db.add(Run(

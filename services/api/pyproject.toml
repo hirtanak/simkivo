@@ -1,6 +1,6 @@
 [project]
 name = "simkivo-api"
-version = "0.2.0"
+version = "0.2.1"
 description = "Dashboard backend: runs (build -> submit -> monitor -> results), KPIs, 3D result meshes, SSE events"
 requires-python = ">=3.12"
 license = "GPL-3.0-only"

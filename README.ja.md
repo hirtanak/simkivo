@@ -8,7 +8,7 @@
 
 ▶ **[紹介動画（60 秒、MP4）](docs/assets/simkivo-overview.mp4?raw=true)**：Dashboard の各ページ、統合しているソルバー、ログインから結果確認までの流れ。
 
-**Simkivo** は HPC シミュレーションの統合プラットフォームです。バージョンは **0.1.1** です。次のことができます。
+**Simkivo** は HPC シミュレーションの統合プラットフォームです。バージョンは **0.2.0** です。次のことができます。
 
 - 製品のパラメータから、CAD・メッシュ・ソルバーのケースを作る（クラッシュは OpenCourant、CFD は OpenFOAM）
 - SSH 経由で Slurm / PBS クラスタに投入して計算する（社内、Azure CycleCloud、AWS ParallelCluster）
@@ -65,7 +65,7 @@ scripts/services.sh start                      # https://localhost:8443
 
 OpenCourant、TLS、実クラスタを含む完全な手順は [docs/SETUP.ja.md](docs/SETUP.ja.md) を参照してください。
 
-## 現状と既知の制限（v0.1.1）
+## 現状と既知の制限（v0.2.0）
 
 - **Azure CycleCloud は新しい機能です。** CycleCloud サーバーと Slurm・OpenPBS クラスタの作成、停止・起動・削除を Azure（japaneast）で確認しました。クラッシュボックスの 8 ランク・2 ノード計算を Slurm（Ubuntu 22.04、Open MPI 4.1.2）と OpenPBS（AlmaLinux 8、HPC-X）で、Ahmed body（OpenFOAM）を Slurm で、ノードイメージからのノード起動も確認済みです。InfiniBand のサイズはまだ確認していません。Dashboard から作れるのは Azure だけです。
 - **AWS ParallelCluster は実験的な機能です。** プロバイダ（既存クラスタの起動・停止・状態の取得）は模擬応答に対してだけテストしています。

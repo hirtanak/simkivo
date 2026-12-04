@@ -4,7 +4,7 @@
 
 Please **do not open a public issue** for security problems. Use GitHub's private vulnerability reporting instead: the repository's **Security** tab → **Report a vulnerability**. Include the affected version, how to reproduce it and the impact you expect. You will get a reply as soon as possible. This is a personal project, so there is no guaranteed response time.
 
-Only the latest release (currently 0.1.x) receives fixes.
+Only the latest release (currently 0.2.x) receives fixes.
 
 ## Security model
 
@@ -18,6 +18,7 @@ Simkivo is designed for a **trusted internal network**, for example a lab or com
 | CSRF | State-changing requests need the `X-SIMKIVO-CSRF` header | – |
 | Data separation | Users see only their own runs, chats and events | – |
 | Clusters | SSH key authentication; host-key checking on by default; no secrets in `clusters.yaml` | Use dedicated keys; keep `strict_host_key: true` for real clusters |
+| Azure (cloud servers) | Nothing is created before a priced plan is approved. Each server gets its own resource group, a new SSH key and admin password (owner-only files in `var/cloud/<server>/`, never reused, never returned by the API; the password reaches the VM only over SSH stdin). The CycleCloud VM's HTTPS and SSH are open only to the address you give; cluster nodes have no public IP and are reached through it. Node host keys are recorded on first contact, read through the CycleCloud VM | The CycleCloud VM's managed identity gets Contributor, Storage Account Contributor and Storage Blob Data Contributor on the **whole subscription** (as Microsoft's CycleCloud Workspace for Slurm does): use a dedicated subscription if that is too broad. Any logged-in user can create billed resources with the server's `az login`; give logins only to people who may. Stop or delete servers you do not use |
 | LLM | Job submission and cancellation always stop for user approval; tool arguments are validated against JSON Schema | Do not expose Ollama (no authentication) beyond the server |
 | Local data | `var/` (database, session key, TLS keys, results) and `local.env` are excluded from Git | Back them up; do not share them |
 
@@ -29,7 +30,7 @@ Known limitations: there are no per-user cluster permissions (every user can use
 
 セキュリティの問題は、**公開の Issue には書かないでください**。GitHub の非公開の脆弱性報告を使ってください（リポジトリの **Security** タブ → **Report a vulnerability**）。影響するバージョン、再現手順、想定される影響を書いてください。できるだけ早く返信しますが、個人のプロジェクトなので、返信までの期間は保証できません。
 
-修正の対象は最新のリリース（現在は 0.1.x）だけです。
+修正の対象は最新のリリース（現在は 0.2.x）だけです。
 
 ## セキュリティの考え方
 
@@ -43,6 +44,7 @@ Simkivo は**信頼できる社内ネットワーク**（研究室や会社の L
 | CSRF | 状態を変えるリクエストには `X-SIMKIVO-CSRF` ヘッダが必須 | – |
 | データの分離 | 各ユーザーには自分のラン・会話・イベントだけが見える | – |
 | クラスタ | SSH の鍵認証。ホスト鍵の確認は既定で有効。`clusters.yaml` に秘密情報は書かない | 専用の鍵を使う。実クラスタでは `strict_host_key: true` のままにする |
+| Azure（クラウドサーバー） | 料金付きのプランを承認するまで何も作らない。サーバーごとに専用のリソースグループ、新しい SSH 鍵と管理者パスワードを作る（`var/cloud/<サーバー>/` に所有者だけが読める形で保存。再利用せず、API からは返さない。パスワードは SSH の stdin でだけ VM に渡す）。CycleCloud VM の HTTPS と SSH は指定したアドレスにだけ開く。クラスタのノードにはパブリック IP がなく、CycleCloud VM 経由で接続する。ノードのホスト鍵は初回接続時に CycleCloud VM 経由で読んで記録する | CycleCloud VM のマネージド ID には**サブスクリプション全体**の共同作成者・ストレージ アカウント共同作成者・ストレージ BLOB データ共同作成者を付ける（Microsoft の CycleCloud Workspace for Slurm と同じ）。広すぎる場合は専用のサブスクリプションを使う。ログインしたユーザーは誰でも、サーバーの `az login` で課金されるリソースを作れるので、ログインはそれを任せられる人にだけ渡す。使わないサーバーは停止か削除する |
 | LLM | ジョブの投入とキャンセルは必ずユーザーの承認で止まる。ツールの引数は JSON Schema で検証する | Ollama（認証なし）をサーバー以外に公開しない |
 | ローカルのデータ | `var/`（DB、セッション鍵、TLS の鍵、結果）と `local.env` は Git の対象外 | バックアップし、他人と共有しない |
 

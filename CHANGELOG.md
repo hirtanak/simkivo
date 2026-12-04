@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 — Azure CycleCloud from the dashboard (in development)
+## 0.2.0 — Azure CycleCloud from the dashboard
 
 **English**
 
@@ -11,6 +11,7 @@
 - **Operations**: creating, starting, stopping, deleting and deploying run in the background with each step shown live, survive a page reload, and are marked interrupted if the API restarts.
 - **Clusters added from the dashboard** (SSH clusters as well as cloud ones) are stored in the database next to `clusters.yaml`; **Deploy solvers** on any cluster card copies the wrappers and installs OpenCourant.
 - **Fixed**: OpenCourant 20261011 names its converters with `_gf` (`anim_to_vtk_gf`, `th_to_csv_gf`); a failed chart or 3D conversion is a warning on the run instead of failing it.
+- **Upgrading from 0.1.1**: the API upgrades the database when it starts (clusters, cloud servers, operations, run notices; the old file is kept as `simkivo.db.bak-0004`). `clusters.yaml` keeps working; clusters added on the Clusters page are stored next to it. `max_tasks_per_node` now means the cores of one node: runs with more ranks are spread over several nodes instead of being capped. Deploy the solver wrappers again (**Deploy solvers** or `simkivo deploy-solvers`), since OpenCourant's `run.sh` changed. Creating Azure resources needs the Azure CLI logged in on the Simkivo server (docs/SETUP.md).
 
 **日本語**
 
@@ -21,6 +22,7 @@
 - **操作の記録**：作成・起動・停止・削除・配置はバックグラウンドで動き、各ステップをライブで表示する。ページを再読み込みしても続き、API が再起動したときは中断として記録する。
 - **Dashboard から追加したクラスタ**（SSH のクラスタもクラウドのクラスタも）は `clusters.yaml` と並べてデータベースに保存する。どのクラスタのカードにも **Deploy solvers** があり、ラッパーの配置と OpenCourant の導入ができる。
 - **修正**：OpenCourant 20261011 の変換ツール名の `_gf`（`anim_to_vtk_gf`、`th_to_csv_gf`）に対応。グラフや 3D の変換の失敗は、ランを失敗にせず警告として表示する。
+- **0.1.1 からの更新**：API は起動時にデータベースを更新する（クラスタ、クラウドサーバー、操作の記録、ランの通知。元のファイルは `simkivo.db.bak-0004` として残す）。`clusters.yaml` はそのまま使え、Clusters 画面で追加したクラスタはその隣に保存される。`max_tasks_per_node` は 1 ノードのコア数の意味になり、それより多いランクのランは上限で止めずに複数ノードに分ける。OpenCourant の `run.sh` が変わったので、ソルバーのラッパーを配置し直す（**Deploy solvers** または `simkivo deploy-solvers`）。Azure のリソースを作るには、Simkivo サーバーで Azure CLI にログインしておく（docs/SETUP.ja.md）。
 
 ## 0.1.1 — studies with trials, retry and resume, budgets, Claude API
 

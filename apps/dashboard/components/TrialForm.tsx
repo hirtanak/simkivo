@@ -174,7 +174,10 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
         )}
         <label className="field">Cluster
           <select value={clusterName} onChange={(e) => setCluster(e.target.value)}>
-            {(clusters.data ?? []).map((c) => <option key={c.name}>{c.name}</option>)}
+            {(clusters.data ?? []).map((c) => {
+              const missing = !!c.solvers && !c.solvers.includes(product.solver);
+              return <option key={c.name} value={c.name} disabled={missing}>{c.name}{missing ? ` — no ${product.solver}` : ""}</option>;
+            })}
           </select>
         </label>
         <label className="field">MPI ranks

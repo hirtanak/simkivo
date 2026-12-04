@@ -151,3 +151,15 @@ def test_ranks_must_split_evenly_over_the_nodes(make_client):
         wait_state(client, r.json()["id"], {"COMPLETED", "FAILED", "ERROR"})
         res = fake.submitted[0][0].resources
         assert (res.nodes, res.ntasks_per_node) == (2, 4)
+
+
+def test_a_product_needs_its_solver_on_the_cluster(make_client):
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        client.app.state.config.clusters["dev"].solvers = ["opencourant"]
+        r = client.post("/api/runs", json={"product": "ahmed", "cluster": "dev"})
+        assert r.status_code == 422 and "has no openfoam (installed: opencourant)" in r.json()["detail"]
+        assert client.get("/api/clusters").json()[0]["solvers"] == ["opencourant"]
+        r = client.post("/api/runs", json={"product": "crashbox", "cluster": "dev",
+                                           "params": {"thickness": 1.8}})
+        assert r.status_code == 201

@@ -83,7 +83,11 @@ export default function NewRunView() {
             <div className="row" style={{ gap: 16 }}>
               <label className="field">Cluster
                 <select value={cluster} onChange={(e) => setCluster(e.target.value)}>
-                  {clusters.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.scheduler})</option>)}
+                  {clusters.map((c) => {
+                    const missing = !!product && !!c.solvers && !c.solvers.includes(product.solver);
+                    return <option key={c.name} value={c.name} disabled={missing}>
+                      {c.name} ({c.scheduler}){missing ? ` — no ${product!.solver}` : ""}</option>;
+                  })}
                 </select>
               </label>
               <label className="field">MPI ranks

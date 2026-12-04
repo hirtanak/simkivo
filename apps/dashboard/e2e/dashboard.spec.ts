@@ -145,3 +145,25 @@ test("clusters: a cloud server and cluster, deploying solvers starts an operatio
   expect(api.calls.find((c) => c.path === "/clusters/lab-slurm/deploy-solvers")?.body).toEqual({ opencourant: true });
   expect(errors).toEqual([]);
 });
+
+test("run detail: a waiting cloud run says which nodes fail to set up", async ({ page }) => {
+  const api = new MockApi();
+  api.runs.push(run("r1", "Cloud box", { state: "CONFIGURING", cluster: "lab-u22", kpis: {}, finished_at: null,
+    notice: "Cluster nodes are not coming up: lab-u22-htc-1: cluster-init stage 'configure' for project 'simkivo' failed" }));
+  const errors = await open(page, api, "/runs/r1");
+  await expect(page.getByText(/not coming up: lab-u22-htc-1/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("new run: clusters without the product's solver cannot be chosen", async ({ page }) => {
+  const api = new MockApi();
+  api.cloudClusters.push({ name: "lab-pbs", scheduler: "pbs", provider: "cyclecloud", source: "db",
+    description: "Azure", host: "10.40.1.5", defaults: {}, price_per_core_hour: 0.01, max_tasks_per_node: 4,
+    solvers: ["opencourant"], cloud_status: null });
+  const errors = await open(page, api, "/runs/new");
+  await page.getByRole("button", { name: /Ahmed/ }).click();
+  await expect(page.locator("option", { hasText: "lab-pbs (pbs) — no openfoam" })).toBeDisabled();
+  await page.getByLabel("MPI ranks").fill("8");
+  await page.getByLabel("Cluster").selectOption("dev-slurm");
+  expect(errors).toEqual([]);
+});

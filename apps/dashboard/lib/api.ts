@@ -32,6 +32,8 @@ export interface Run {
   failure: string | null;
   restart_of: string | null;
   restart_mode: "retry" | "resume" | null;
+  /** while waiting: e.g. cloud nodes that fail to set up */
+  notice?: string | null;
 }
 
 /** "none" = diagnostic (e.g. cell count): shown, never ranked or optimised */
@@ -61,6 +63,8 @@ export interface Cluster {
   name: string; scheduler: string; provider: string; description: string; host: string;
   defaults: { queue: string | null; walltime: string };
   price_per_core_hour: number | null; max_tasks_per_node: number | null;
+  /** solvers installed there; null = not declared (any product) */
+  solvers?: string[] | null;
   /** yaml = clusters.yaml (read-only here); db = added on this page or by a cloud provisioner */
   source: "yaml" | "db";
   auto_stop_idle_minutes: number | null;
@@ -74,7 +78,7 @@ export interface CloudServer {
   name: string; kind: string; state: "creating" | "ready" | "failed" | "deleting";
   spec: Record<string, unknown>;
   record: { region?: string; public_ip?: string; url?: string; resource_group?: string; allowed_ip?: string;
-            subscription_name?: string; admin_user?: string };
+            subscription_name?: string; admin_user?: string; node_image?: string; node_image_version?: string };
   created_at: string;
 }
 export interface CloudCheck { name: string; ok: boolean; detail: string; fix: string }

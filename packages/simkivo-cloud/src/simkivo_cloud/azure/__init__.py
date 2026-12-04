@@ -108,6 +108,8 @@ class ClusterSpec(BaseModel):
     # the templates' own defaults are large (up to 1 TB); kept small unless asked
     install_openfoam: bool = Field(True, title="Install OpenFOAM v2606 and Open MPI on every node "
                                    "(plain Ubuntu nodes; adds a few minutes to a node's first boot)")
+    prebuilt_image: bool = Field(True, title="Use the server's node image (OpenFOAM preinstalled: "
+                                 "nodes start minutes sooner) when one has been built")
     sched_disk_gb: int = Field(64, ge=32, le=4096, title="Scheduler data disk (GB, /sched)")
     shared_disk_gb: int = Field(128, ge=32, le=32768, title="Shared home disk (GB, /shared)")
 
@@ -135,6 +137,15 @@ def node_os(c: ClusterSpec) -> str:
     return os_
 
 
+def cluster_image(server: dict[str, Any] | None, c: ClusterSpec) -> str:
+    """The image the cluster's nodes boot: the server's prebuilt node image (Ubuntu 22.04 with
+    OpenFOAM, built by `build_image`) when there is one and the cluster uses plain Ubuntu 22.04."""
+    built = (server or {}).get("node_image")
+    if built and c.prebuilt_image and node_os(c) == "ubuntu22":
+        return built
+    return node_image(c)[0]
+
+
 def node_image(c: ClusterSpec) -> tuple[str, bool | None]:
     """(image URN, has terms; None = unknown for a custom image)."""
     if node_os(c) == "custom":
@@ -150,6 +161,7 @@ def node_image(c: ClusterSpec) -> tuple[str, bool | None]:
 # OS Open MPI's libraries (libucx0) replace the DOCA OFED stack, which breaks InfiniBand and can
 # kill the node's setup.
 PROJECT_VERSION = "1.0.3"
+IMAGE_DEFINITION = "ubuntu22-simkivo"  # gallery image with the cluster-init software baked in
 PROJECT_INI = f"""[project]
 name = simkivo
 version = {PROJECT_VERSION}
@@ -503,6 +515,9 @@ class AzureCycleCloud(CloudProvisioner):
                      f"{c.sched_disk_gb} GB + {c.shared_disk_gb} GB", 1, None, "month",
                      "kept while the cluster exists, deleted with it"),
         ], steps=[
+            *([(f"nodes boot the server's node image ({(server or {}).get('node_image_version')}, "
+                "OpenFOAM preinstalled)")] if cluster_image(server, c) == (server or {}).get("node_image")
+              else []),
             f"create the cluster from the {c.scheduler} template on the CycleCloud server",
             "start it and wait for the scheduler node",
             "register it in Simkivo (SSH through the CycleCloud VM)",
@@ -801,7 +816,7 @@ class AzureCycleCloud(CloudProvisioner):
     def _cluster_params(self, server: dict[str, Any], c: ClusterSpec, vcpus: int) -> dict[str, Any]:
         """Parameters of the templates shipped with CycleCloud 8.11 (slurm_template_4.x,
         pbspro_template_2.x), as listed by Cloud.ClusterParameter on the server."""
-        image = node_image(c)[0]
+        image = cluster_image(server, c)
         common = {"Credentials": "azure", "Region": server["region"],
                   "SubnetId": server["compute_subnet_id"], "Autoscale": True,
                   "UseBuiltinShared": True, "NumberLoginNodes": 0,
@@ -941,6 +956,8 @@ class AzureCycleCloud(CloudProvisioner):
             "workdir_root": "~/simkivo-jobs", "solvers_root": "~/simkivo-solvers",
             **({"defaults": {"queue": self.partition(c)}} if self.partition(c) else {}),
             "max_tasks_per_node": vcpus,
+            "solvers": ["opencourant", *(["openfoam"] if c.install_openfoam and node_os(c) == "ubuntu22"
+                                         else [])],
             "price_per_core_hour": round(price / vcpus, 6) if price and vcpus else None,
             "auto_stop_idle_minutes": c.idle_stop_minutes,
             # MPI over the compute subnet only: every node also has docker0 (172.17.0.1), and Open
@@ -982,10 +999,7 @@ class AzureCycleCloud(CloudProvisioner):
         log = "/opt/cycle/jetpack/logs/jetpack.log"
         try:
             await self._trust_node(server, host, known_hosts)
-            t = self._connect(host=host, user=server["admin_user"],
-                              key_file=str(self.server_dir(server["name"]) / "id_rsa"),
-                              known_hosts=str(known_hosts),
-                              jump_host=f"{server['admin_user']}@{server['public_ip']}:22")
+            t = self._node(server, host)
             try:
                 r = await t.run(f"sudo grep -E 'Converge (failed|complete)|ERROR +cluster-init stage' "
                                 f"{log} | tail -2", check=False)
@@ -1014,6 +1028,106 @@ class AzureCycleCloud(CloudProvisioner):
                 if ln.split(" ", 1)[0] != host]
         known_hosts.write_text("\n".join(kept + r.stdout.strip().splitlines()) + "\n")
         known_hosts.chmod(0o600)
+
+    # node image ---------------------------------------------------------------------------
+
+    def gallery(self, server: dict[str, Any]) -> str:
+        return "simkivo_" + server["name"].replace("-", "_")
+
+    async def build_image(self, server: dict[str, Any], progress: Progress) -> dict[str, Any]:
+        """Bake the cluster-init software (pip for Python 3.11, OpenFOAM v2606, Open MPI) into an
+        Ubuntu 22.04 image in an Azure Compute Gallery in the server's resource group, so new
+        nodes skip the minutes of package installs at every boot. Returns {"node_image": id}."""
+        await self._use(server.get("subscription_id"))
+        await self.ensure_running(server)
+        rg, region, gal = server["resource_group"], server["region"], self.gallery(server)
+        d = self.server_dir(server["name"])
+        tags = ["managed-by=simkivo", f"simkivo-server={server['name']}"]
+        vm = f"{server['name']}-imgbuild"
+        version = time.strftime("1.%Y%m%d.%H%M%S", time.gmtime())
+        await progress("gallery", "running", gal)
+        await self._a("sig", "create", "-g", rg, "--gallery-name", gal, "-l", region, "--tags", *tags)
+        await self._a("sig", "image-definition", "create", "-g", rg, "--gallery-name", gal,
+                      "--gallery-image-definition", IMAGE_DEFINITION, "--publisher", "simkivo",
+                      "--offer", IMAGE_DEFINITION, "--sku", "1", "--os-type", "Linux",
+                      "--os-state", "Generalized", "--hyper-v-generation", "V2",
+                      "--features", "DiskControllerTypes=SCSI,NVMe", "--tags", *tags)
+        await progress("gallery", "done", f"{gal}/{IMAGE_DEFINITION}")
+        size, _ = await self.pick_size(region, "server", "auto")
+        try:
+            await progress("vm", "running", f"build VM {vm} ({size}, no public IP)")
+            out = await self._a(
+                "vm", "create", "-g", rg, "-n", vm, "-l", region, "--image", NODE_IMAGES["ubuntu22"][0],
+                "--size", size, "--subnet", server["compute_subnet_id"], "--public-ip-address", "",
+                "--nsg", "", "--admin-username", server["admin_user"],
+                "--ssh-key-values", (d / "id_rsa.pub").read_text().strip(),
+                "--disk-controller-type", await self.controller(region, size),
+                "--os-disk-delete-option", "Delete", "--nic-delete-option", "Delete", "--tags", *tags)
+            ip = out["privateIpAddress"]
+            await progress("vm", "done", ip)
+
+            await progress("install", "running", "pip, OpenFOAM v2606, Open MPI (about 5 minutes)")
+            await self._trust_node(server, ip, d / "known_hosts")
+            t = self._node(server, ip)
+            try:
+                for script in (PYTHON_INIT, OPENFOAM_INIT):
+                    await t.run("sudo bash -s", input=script)
+                await t.run("test -d /usr/lib/openfoam/openfoam2606 && python3.11 -m pip --version")
+                # generalize: the admin user and host keys go; the SSH session ends with it
+                await t.run("sudo waagent -deprovision+user -force", check=False)
+            finally:
+                await t.close()
+            await progress("install", "done", "")
+
+            await progress("capture", "running", "generalize and store the image (10-20 minutes)")
+            await self._a("vm", "deallocate", "-g", rg, "-n", vm)
+            await self._a("vm", "generalize", "-g", rg, "-n", vm, parse=False)
+            vm_id = (await self._a("vm", "show", "-g", rg, "-n", vm))["id"]
+            ver = await self._a("sig", "image-version", "create", "-g", rg, "--gallery-name", gal,
+                                "--gallery-image-definition", IMAGE_DEFINITION,
+                                "--gallery-image-version", version, "--virtual-machine", vm_id,
+                                "--target-regions", region, "--replica-count", "1", "--tags", *tags,
+                                timeout=3600)
+            await progress("capture", "done", f"{IMAGE_DEFINITION} {version}")
+        finally:
+            await progress("cleanup", "running", vm)
+            try:
+                await self._a("vm", "delete", "-g", rg, "-n", vm, "--yes", parse=False)
+                await progress("cleanup", "done", "build VM, its disk and NIC deleted")
+            except CloudError as e:
+                await progress("cleanup", "failed", str(e)[:200])
+        return {"node_image": ver["id"], "node_image_version": version}
+
+    def _node(self, server: dict[str, Any], host: str) -> Any:
+        """SSH session on a VM of the compute subnet, through the CycleCloud VM."""
+        d = self.server_dir(server["name"])
+        return self._connect(host=host, user=server["admin_user"], key_file=str(d / "id_rsa"),
+                             known_hosts=str(d / "known_hosts"),
+                             jump_host=f"{server['admin_user']}@{server['public_ip']}:22")
+
+    async def node_problems(self, server: dict[str, Any], cloud: dict[str, Any]) -> list[str]:
+        """Nodes of a cluster whose software setup failed or keeps failing (one line each)."""
+        await self._use(server.get("subscription_id"))
+        t = self._cc(server)
+        try:
+            r = await t.run(f"cyclecloud show_nodes --cluster={shlex.quote(cloud['cluster_name'])} "
+                            "--format=json", check=False)
+        finally:
+            await t.close()
+        try:
+            nodes = json.loads(r.stdout or "[]")
+        except json.JSONDecodeError:
+            return []
+        out = []
+        for n in nodes:
+            ip = (n.get("Instance") or {}).get("PrivateIp")
+            if n.get("State") == "Failed":
+                out.append(f"{n.get('Name')}: {str(n.get('StatusMessage') or 'failed')[:200]}")
+            elif n.get("State") == "Installation" and ip:
+                err = await self._setup_error(server, ip, self.server_dir(server["name"]) / "known_hosts")
+                if err:
+                    out.append(f"{n.get('Name')}: {err}")
+        return out
 
     async def delete_cluster(self, server: dict[str, Any], cloud: dict[str, Any],
                              progress: Progress) -> None:

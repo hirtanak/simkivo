@@ -11,7 +11,7 @@ import shutil
 import sys
 import tarfile
 import traceback
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -41,6 +41,10 @@ class Runner:
         self.db, self.config, self.data_dir, self.broker = db, config, data_dir, broker
         self.poll_seconds = poll_seconds
         self.refetch_delay = min(15.0, poll_seconds * 3)  # tests poll fast, so they wait little
+        # cloud clusters: async (cluster name) -> problems of nodes that do not come up (set by
+        # the app); checked while a run waits longer than node_watch_after seconds
+        self.node_check: Callable[[str], Awaitable[list[str]]] | None = None
+        self.node_watch_after, self.node_watch_every = 600.0, 120.0
         self._clusters: dict[str, Cluster] = {}
         self._factory = cluster_factory or (lambda name: Cluster.from_config(config, name))
         self._tasks: dict[str, asyncio.Task] = {}
@@ -84,6 +88,10 @@ class Runner:
             raise ValueError(f"unknown cluster {cluster!r} (known: {', '.join(self.config.clusters)})")
         if not 1 <= ntasks <= 4096:
             raise ValueError("ntasks must be between 1 and 4096")
+        have = self.config.clusters[cluster].solvers
+        if have is not None and PRODUCTS[product].solver not in have:
+            raise ValueError(f"cluster {cluster!r} has no {PRODUCTS[product].solver} "
+                             f"(installed: {', '.join(have) or 'none'})")
         per = self.config.clusters[cluster].max_tasks_per_node
         if per and ntasks > per and Resources.spread(ntasks, per).nodes > -(-ntasks // per):
             # every node runs the same number of ranks: 7 on 4-core nodes would take 7 nodes
@@ -219,19 +227,24 @@ class Runner:
 
         def on_change(st) -> None:
             if not st.state.is_terminal:
-                self._set(run_id, state=st.state.value)
+                self._set(run_id, state=st.state.value,
+                          **({"notice": None} if st.state == JobState.RUNNING else {}))
 
         product = PRODUCTS[run.product]
         poller = (asyncio.create_task(self._poll_progress(run_id))
                   if product.progress_cmd and product.progress else None)
+        watcher = (asyncio.create_task(self._watch_nodes(run_id))
+                   if self.node_check and self.config.clusters[run.cluster].provider != "onprem"
+                   else None)
         try:
             try:
                 st = await cluster.wait(run.job_id, poll=self.poll_seconds, on_change=on_change)
             finally:
-                if poller:
-                    poller.cancel()
+                for t in (poller, watcher):
+                    if t:
+                        t.cancel()
             if st.state == JobState.CANCELLED:
-                self._set(run_id, state="CANCELLED")
+                self._set(run_id, state="CANCELLED", notice=None)
                 return
             self._set(run_id, state="fetching")
             res_dir = await self._fetch(run, cluster)
@@ -270,7 +283,7 @@ class Runner:
                     if st.reason == "walltime":
                         error += (". Continue it with a longer walltime (resume)." if product.resumable
                                   else ". Retry it with a longer walltime.")
-            self._set(run_id, state=final, kpis=kpis, error=error,
+            self._set(run_id, state=final, kpis=kpis, error=error, notice=None,
                       failure=st.reason if final != "COMPLETED" else None)
         except Exception as e:
             log.exception("monitor %s failed", run_id)
@@ -310,6 +323,26 @@ class Runner:
         (res_dir / "views.json").write_text(json.dumps(names))
         if names:  # keep /mesh (no view) working for the default view
             (res_dir / "mesh.json").write_text((res_dir / names[0]["file"]).read_text())
+
+    async def _watch_nodes(self, run_id: str) -> None:
+        """While a cloud run waits for its nodes, say which ones fail to set up (CycleCloud
+        retries such a node for ever and the job just stays pending)."""
+        await asyncio.sleep(self.node_watch_after)
+        while True:
+            run = self.db.get(run_id)
+            if run.state not in ("PENDING", "CONFIGURING"):
+                if run.notice:
+                    self._set(run_id, notice=None)
+                return
+            try:
+                problems = await self.node_check(run.cluster)
+            except Exception:  # a hint only; the run goes on
+                log.warning("run %s: node check failed", run_id, exc_info=True)
+                problems = []
+            notice = ("Cluster nodes are not coming up: " + "; ".join(problems))[:500] if problems else None
+            if notice != run.notice:
+                self._set(run_id, notice=notice)
+            await asyncio.sleep(self.node_watch_every)
 
     async def _poll_progress(self, run_id: str, every: float = 30.0) -> None:
         """While the job runs, read the product's progress from the cluster: fraction done,

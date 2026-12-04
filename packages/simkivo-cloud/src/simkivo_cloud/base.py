@@ -126,6 +126,15 @@ class CloudProvisioner(ABC):
     async def stop_server(self, server: dict[str, Any], progress: Progress) -> None:
         raise CloudError(f"{self.title} servers cannot be stopped from Simkivo")
 
+    async def build_image(self, server: dict[str, Any], progress: Progress) -> dict[str, Any]:
+        """Build a node image with the solvers' software preinstalled; returns fields to merge
+        into the server record (e.g. {"node_image": ...})."""
+        raise CloudError(f"{self.title} cannot build node images")
+
+    async def node_problems(self, server: dict[str, Any], cloud: dict[str, Any]) -> list[str]:
+        """Nodes of a cluster whose software setup failed or keeps failing, one line each."""
+        return []
+
     @abstractmethod
     async def delete_server(self, server: dict[str, Any], progress: Progress) -> None:
         """Remove the server and everything created with it."""

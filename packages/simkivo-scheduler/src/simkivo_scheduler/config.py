@@ -64,8 +64,10 @@ class ClusterConfig(BaseModel):
     modules: list[str] = Field(default_factory=list)
     setup: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
-    # largest ntasks per node the UI offers (None = no limit)
+    # cores per node: runs with more ranks are spread over several nodes (None = no limit)
     max_tasks_per_node: int | None = None
+    # solvers installed on the cluster (None = not declared: any product may be submitted)
+    solvers: list[str] | None = None
     cyclecloud: CycleCloudConfig | None = None
     parallelcluster: ParallelClusterConfig | None = None
     # Optional per-core-hour price (USD) for cost display on cloud clusters.

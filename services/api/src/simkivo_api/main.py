@@ -178,6 +178,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                                        **({"loader": cloud_loader} if cloud_loader else {}))
         app.state.autostop = AutoStop(db, config, runner, broker)
         app.state.cloud.autostop = app.state.autostop
+        runner.node_check = app.state.cloud.node_problems
         app.state.autostop.start()
         app.state.auth = Auth(db, load_secret(data_dir))
         runner.resume_all()
@@ -251,7 +252,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                  "description": c.description, "defaults": c.defaults.model_dump(),
                  "host": getattr(c.transport, "host", "local"),
                  "price_per_core_hour": c.price_per_core_hour,
-                 "max_tasks_per_node": c.max_tasks_per_node,
+                 "max_tasks_per_node": c.max_tasks_per_node, "solvers": c.solvers,
                  "source": request.app.state.clusters.source(n),
                  "auto_stop_idle_minutes": c.auto_stop_idle_minutes,
                  # cloud clusters: last seen state and idle time (None on-premises)
@@ -356,6 +357,11 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         """Stops the server's clusters first, then deallocates its VM."""
         return _registry_call(_cloud(request).server_power_op, user, name, "stop",
                               request.app.state.runner).to_dict()
+
+    @app.post("/api/cloud/servers/{name}/node-image", status_code=202)
+    async def cloud_build_image(name: str, request: Request, user: UserDep) -> dict:
+        """Build the server's node image (OpenFOAM preinstalled) for clusters created later."""
+        return _registry_call(_cloud(request).build_image, user, name).to_dict()
 
     @app.delete("/api/cloud/servers/{name}", status_code=202)
     async def cloud_delete_server(name: str, request: Request, user: UserDep) -> dict:

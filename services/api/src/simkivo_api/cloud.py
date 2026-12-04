@@ -333,6 +333,27 @@ class CloudService:
             self.broker.publish({"type": "cloud_server", "name": name, "owner": "*"})
         return self._start(owner, f"{action}_server", name, work)
 
+    def build_image(self, owner: str, name: str) -> Operation:
+        """Bake the node software into an image on the server's gallery; new clusters use it."""
+        srv = self.server(name)
+        if srv.state != "ready":
+            raise ValueError(f"cloud server {name!r} is {srv.state}")
+        prov = self.provisioner(srv.kind)
+
+        async def work(progress):
+            out = await prov.build_image({**srv.record, "name": name}, progress)
+            self._set_server(name, record={**self.server(name).record, **out})
+        return self._start(owner, "build_image", name, work)
+
+    async def node_problems(self, cluster: str) -> list[str]:
+        """Nodes of a cloud cluster that fail to set up ([] for other clusters)."""
+        rec = self.registry.record(cluster)
+        if rec is None or not rec.cloud:
+            return []
+        srv = self.server(rec.cloud["server"])
+        return await self.provisioner(srv.kind).node_problems({**srv.record, "name": srv.name},
+                                                              rec.cloud)
+
     async def server_power(self, name: str) -> str:
         srv = self.server(name)
         return await self.provisioner(srv.kind).server_power({**srv.record, "name": name})

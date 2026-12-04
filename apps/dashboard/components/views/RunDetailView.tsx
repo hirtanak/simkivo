@@ -107,6 +107,7 @@ export default function RunDetailView() {
                      onCancel={() => setRestarting(null)}
                      onDone={(r) => { setRestarting(null); router.push(`/runs/${r.id}`); }} />
       )}
+      {run.notice && <p className="card" style={{ margin: 0, borderColor: "var(--status-warning)" }}>{run.notice}</p>}
       {run.error && run.state !== "COMPLETED" && <pre className="card error">{run.error}</pre>}
 
       {!done && progress && <ProgressCard p={progress} />}

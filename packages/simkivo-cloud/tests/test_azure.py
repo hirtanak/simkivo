@@ -62,6 +62,13 @@ class FakeAz:
             return [{"name": {"value": f}, "currentValue": self.used.get(f, 0), "limit": n} for f, n in (
                 ("StandardDasv7Family", 10), ("StandardFasv7Family", 10),
                 ("standardFSv2Family", 10), ("standardDSv3Family", 10), ("lowPriorityCores", 128))]
+        if a.startswith("vm create"):
+            return {"privateIpAddress": "10.40.1.9", "id": "/vm/imgbuild"}
+        if a.startswith("vm show"):
+            return {"id": "/subscriptions/x/resourceGroups/simkivo-lab-rg/providers/Microsoft.Compute/virtualMachines/lab-imgbuild"}
+        if a.startswith("sig image-version create"):
+            v = args[args.index("--gallery-image-version") + 1]
+            return {"id": f"/galleries/simkivo_lab/images/ubuntu22-simkivo/versions/{v}"}
         return {} if parse else ""
 
 
@@ -493,3 +500,50 @@ async def test_a_node_setup_failing_over_and_over_is_reported(prov, tmp_path, mo
     assert any(d.startswith("node setup retrying: cluster-init stage") for d in details)
     node = [s for s in FakeSSH.sessions if s.kw.get("host") == "10.40.1.4"]
     assert node and node[0].kw["jump_host"] == "cycleadmin@" + SERVER["public_ip"] + ":22"
+
+
+async def test_node_image_is_built_in_a_gallery_and_used_by_new_clusters(prov, tmp_path):
+    p, az = prov
+    (tmp_path / "lab").mkdir(exist_ok=True)
+    (tmp_path / "lab" / "id_rsa.pub").write_text("ssh-rsa AAAA simkivo-lab\n")
+    srv = {**SERVER, "compute_subnet_id": "/subnets/compute"}
+    out = await p.build_image(srv, lambda *a: collect([], *a))
+    assert out["node_image"].startswith("/galleries/simkivo_lab/images/ubuntu22-simkivo/versions/1.")
+    calls = [" ".join(c) for c in az.calls]
+    create = next(c for c in calls if c.startswith("vm create"))
+    assert "--public-ip-address  " in create and "Canonical:0001-com-ubuntu-server-jammy" in create
+    assert "--subnet /subnets/compute" in create and "--os-disk-delete-option Delete" in create
+    order = [next(i for i, c in enumerate(calls) if c.startswith(k)) for k in (
+        "vm create", "vm deallocate", "vm generalize", "sig image-version create", "vm delete")]
+    assert order == sorted(order)  # built, captured, then the build VM goes
+    node = next(s for s in FakeSSH.sessions if s.kw.get("host") == "10.40.1.9")
+    assert node.inputs[:2] == [azmod.PYTHON_INIT, azmod.OPENFOAM_INIT]
+    assert any("waagent -deprovision+user" in c for c in node.commands)
+
+    from simkivo_cloud.azure import ClusterSpec, cluster_image
+    srv = {**srv, **out}
+    assert cluster_image(srv, ClusterSpec()) == out["node_image"]
+    assert cluster_image(srv, ClusterSpec(prebuilt_image=False)).startswith("Canonical:")
+    assert cluster_image(srv, ClusterSpec(scheduler="pbs")).startswith("almalinux:")
+    plan = await p.plan("cluster", {}, server=srv)
+    assert any("node image" in s for s in plan.steps)
+
+
+async def test_node_problems_name_the_failing_node(prov, monkeypatch):
+    p, _ = prov
+
+    class Nodes(FakeSSH):
+        async def run(self, cmd, check=True, input=None):
+            if "show_nodes" in cmd:
+                return CommandResult(0, json.dumps([
+                    {"Name": "scheduler", "State": "Started", "Instance": {"PrivateIp": "10.40.1.4"}},
+                    {"Name": "lab-htc-1", "State": "Installation", "Instance": {"PrivateIp": "10.40.1.6"}},
+                    {"Name": "lab-htc-2", "State": "Failed", "StatusMessage": "Spot capacity"}]), "")
+            if "jetpack.log" in cmd:
+                return CommandResult(0, "ERROR    cluster-init stage 'configure' for project 'simkivo' "
+                                        "failed with exit code 100\nERROR    Converge failed: x\n", "")
+            return await super().run(cmd, check, input)
+    p._connect = Nodes
+    out = await p.node_problems(SERVER, {"cluster_name": "lab"})
+    assert out == ["lab-htc-1: cluster-init stage 'configure' for project 'simkivo' failed with exit code 100",
+                   "lab-htc-2: Spot capacity"]

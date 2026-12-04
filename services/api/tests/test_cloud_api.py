@@ -188,3 +188,60 @@ def test_deploy_solvers_operation(make_client):
         assert "broken" in client.app.state.config.clusters
         op = wait_op(client, client.post("/api/clusters/broken/deploy-solvers").json()["id"])
         assert op["state"] == "failed" and "not found" in op["error"]
+
+
+def test_node_image_operation_updates_the_server(make_client):
+    async def build_image(self, server, progress):
+        await progress("capture", "done", "ubuntu22-simkivo 1.1")
+        return {"node_image": "/galleries/g/images/ubuntu22-simkivo/versions/1.1"}
+    FakeProvisioner.build_image = build_image
+    try:
+        client, _ = make_client(None, cloud_loader=loader)
+        with client:
+            wait_op(client, client.post("/api/cloud/servers", json={"kind": "fake", "name": "lab",
+                                                                    "spec": {}}).json()["id"])
+            op = wait_op(client, client.post("/api/cloud/servers/lab/node-image").json()["id"])
+            assert op["state"] == "succeeded" and op["action"] == "build_image"
+            rec = client.get("/api/cloud").json()["servers"][0]["record"]
+            assert rec["node_image"].endswith("/versions/1.1") and rec["resource_group"] == "rg-lab"
+    finally:
+        del FakeProvisioner.build_image
+
+
+def test_a_waiting_cloud_run_says_which_nodes_fail(make_client, monkeypatch):
+    from conftest import FIXTURES, wait_state
+    from simkivo_scheduler import JobState, JobStatus
+
+    async def node_problems(self, server, cloud):
+        return ["lab-htc-1: cluster-init stage 'configure' for project 'simkivo' failed"]
+    FakeProvisioner.node_problems = node_problems
+    try:
+        client, fake = make_client(FIXTURES / "crashbox", cloud_loader=loader)
+        with client:
+            runner = client.app.state.runner
+            runner.node_watch_after, runner.node_watch_every = 0.0, 0.05
+            seen, notices = [], []
+
+            async def slow_wait(job_id, poll=5.0, timeout=None, on_change=None):
+                on_change(JobStatus(job_id=job_id, state=JobState.PENDING))
+                for _ in range(100):  # stays pending until the notice shows
+                    await __import__("asyncio").sleep(0.05)
+                    run = runner.db.get(seen[0]) if seen else None
+                    if run and run.notice:
+                        notices.append(run.notice)
+                        break
+                return JobStatus(job_id=job_id, state=JobState.COMPLETED, raw_state="COMPLETED")
+            fake.wait = slow_wait
+            wait_op(client, client.post("/api/cloud/servers", json={"kind": "fake", "name": "lab",
+                                                                    "spec": {}}).json()["id"])
+            wait_op(client, client.post("/api/cloud/servers/lab/clusters",
+                                        json={"name": "c1", "spec": {}}).json()["id"])
+            client.app.state.config.clusters["c1"].provider = "cyclecloud"
+            r = client.post("/api/runs", json={"product": "crashbox", "cluster": "c1",
+                                               "params": {"thickness": 1.8}})
+            seen.append(r.json()["id"])
+            run = wait_state(client, seen[0], {"COMPLETED", "FAILED", "ERROR"})
+            assert notices and notices[0].startswith("Cluster nodes are not coming up: lab-htc-1")
+            assert run["state"] == "COMPLETED" and run["notice"] is None  # gone once it ran
+    finally:
+        del FakeProvisioner.node_problems

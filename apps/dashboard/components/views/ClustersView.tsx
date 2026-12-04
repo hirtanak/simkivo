@@ -26,6 +26,7 @@ const ACTION: Record<string, string> = {
   create_server: "Create server", delete_server: "Delete server", create_cluster: "Create cluster",
   delete_cluster: "Delete cluster", start_cluster: "Start cluster", stop_cluster: "Stop cluster",
   start_server: "Start server", stop_server: "Stop server", deploy_solvers: "Deploy solvers",
+  build_image: "Build node image",
 };
 
 /** The CycleCloud VM's power state, read from the cloud (a few seconds). */
@@ -119,7 +120,7 @@ export default function ClustersView() {
         <div className="card table-wrap">
           <h2>Cloud servers</h2>
           <table className="data">
-            <thead><tr><th>Server</th><th>State</th><th>VM</th><th>Subscription / resource group</th><th>Region</th><th>Address</th><th>Created</th><th /></tr></thead>
+            <thead><tr><th>Server</th><th>State</th><th>VM</th><th>Subscription / resource group</th><th>Region</th><th>Address</th><th>Node image</th><th>Created</th><th /></tr></thead>
             <tbody>
               {cloud.servers.map((s) => (
                 <tr key={s.name}>
@@ -131,10 +132,14 @@ export default function ClustersView() {
                   <td className="num">{s.record.url
                     ? <a href={s.record.url} target="_blank" rel="noreferrer">{s.record.public_ip}</a> : "–"}
                     {s.record.allowed_ip && <span className="muted"> (open to {s.record.allowed_ip})</span>}</td>
+                  <td className="secondary">{s.record.node_image_version ?? "–"}</td>
                   <td className="secondary">{ago(s.created_at)}</td>
                   <td className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
                     <button disabled={s.state !== "ready"} onClick={() => setPanel({ kind: "cluster", server: s })}>Add cluster</button>
                     <button disabled={s.state !== "ready"} onClick={() => start(api<Operation>(`/cloud/servers/${s.name}/start`, { method: "POST" }))}>Start</button>
+                    <button disabled={s.state !== "ready"} title="Ubuntu 22.04 with OpenFOAM and Open MPI preinstalled, for clusters created afterwards: their nodes start minutes sooner"
+                            onClick={() => { if (confirm(`Build a node image on ${s.name}? A small VM runs for about 30 minutes (a few cents) and the image is stored in ${s.record.resource_group ?? "its resource group"} (about 1-2 USD per month).`))
+                              start(api<Operation>(`/cloud/servers/${s.name}/node-image`, { method: "POST" })); }}>Build node image</button>
                     <button disabled={s.state !== "ready"} title="Stops its clusters, then deallocates the CycleCloud VM (only disks are billed)"
                             onClick={() => { if (confirm(`Stop server ${s.name}? Its clusters are stopped first.`))
                               start(api<Operation>(`/cloud/servers/${s.name}/stop`, { method: "POST" })); }}>Stop</button>

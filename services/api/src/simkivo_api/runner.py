@@ -40,6 +40,7 @@ class Runner:
                  poll_seconds: float = 5.0) -> None:
         self.db, self.config, self.data_dir, self.broker = db, config, data_dir, broker
         self.poll_seconds = poll_seconds
+        self.refetch_delay = min(15.0, poll_seconds * 3)  # tests poll fast, so they wait little
         self._clusters: dict[str, Cluster] = {}
         self._factory = cluster_factory or (lambda name: Cluster.from_config(config, name))
         self._tasks: dict[str, asyncio.Task] = {}
@@ -230,6 +231,12 @@ class Runner:
             res_dir = await self._fetch(run, cluster)
             product = PRODUCTS[run.product]
             kpis = product.kpis(res_dir, run.options, run.params)
+            if st.state == JobState.COMPLETED and kpis.get("normal_termination") is False:
+                # files written by compute nodes over NFS can reach the scheduler after the job
+                # is reported done (seen on CycleCloud): look once more before calling it failed
+                await asyncio.sleep(self.refetch_delay)
+                res_dir = await self._fetch(run, cluster)
+                kpis = product.kpis(res_dir, run.options, run.params)
             if usage := job_usage(res_dir, run.ntasks,
                                   self.config.clusters[run.cluster].price_per_core_hour, run.job_id):
                 kpis["_usage"] = usage

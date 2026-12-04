@@ -111,3 +111,29 @@ def test_cluster_state_error_hides_provider_details(make_client):
     assert body["state"] == "UNKNOWN"
     assert "internal.example" not in body["error"] and "123456789012" not in body["error"]
     assert "simkivo cluster-status dev" in body["error"]
+
+
+def test_engine_log_late_over_nfs_is_fetched_again(make_client, tmp_path):
+    """The scheduler reports the job done before a compute node's last file is visible to it."""
+    import shutil
+    late = tmp_path / "late"
+    shutil.copytree(FIXTURES / "crashbox", late)
+    engine = next(late.glob("*_0001.out"))
+    full = engine.read_text()
+    engine.unlink()
+    client, fake = make_client(late)
+    orig = fake.transport.get
+    calls = []
+
+    async def get(remote, local):
+        calls.append(remote)
+        if len(calls) == 2:  # it has arrived by the second look
+            engine.write_text(full)
+        await orig(remote, local)
+    fake.transport.get = get
+    with client:
+        r = client.post("/api/runs", json={"product": "crashbox", "cluster": "dev",
+                                           "params": {"thickness": 1.8}})
+        run = wait_state(client, r.json()["id"], {"COMPLETED", "FAILED", "ERROR"})
+        assert run["state"] == "COMPLETED", run["error"]
+        assert len(calls) == 2 and run["kpis"]["normal_termination"] is True

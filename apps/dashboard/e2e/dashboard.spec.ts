@@ -226,7 +226,7 @@ test("terminal: no buttons unless the terminal is enabled for the login", async 
 test("clusters: New OpenPBS cluster without a server creates one with the cluster, priced together", async ({ page }) => {
   const api = new MockApi();
   const errors = await open(page, api, "/clusters");
-  await page.getByRole("button", { name: "New OpenPBS cluster" }).click();
+  await page.getByRole("button", { name: "New Azure CycleCloud OpenPBS cluster" }).click();
   await page.getByRole("button", { name: "Create a server with an OpenPBS cluster" }).click();
   await expect(page.getByRole("checkbox", { name: /OpenPBS cluster/ })).toBeChecked();
   await page.getByRole("button", { name: "Check and show the cost" }).click();
@@ -251,8 +251,11 @@ test("clusters: New Slurm cluster on a ready server; a cloud cluster shows the d
                { name: "server-ABC-shared", size_gb: 128, state: "Unattached", sku: "StandardSSD_LRS" }];
   const errors = await open(page, api, "/clusters");
   await expect(page.getByText("Disks: sched 64 GB, shared 128 GB · kept while stopped, reused when started")).toBeVisible();
-  await page.getByRole("button", { name: "New Slurm cluster" }).click();
-  await expect(page.getByRole("heading", { name: "New Slurm cluster on lab" })).toBeVisible();
+  const group = page.getByRole("group", { name: "Create with Azure CycleCloud" });
+  await expect(group).toContainText("Azure CycleCloud");
+  await expect(group.getByRole("button")).toHaveText(["New server", "Slurm cluster", "OpenPBS cluster"]);
+  await page.getByRole("button", { name: "New Azure CycleCloud Slurm cluster" }).click();
+  await expect(page.getByRole("heading", { name: "New Azure CycleCloud Slurm cluster on lab" })).toBeVisible();
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("lab-slurm");
   await page.getByRole("button", { name: "Check and show the cost" }).click();
   await page.getByRole("checkbox", { name: /I approve/ }).check();

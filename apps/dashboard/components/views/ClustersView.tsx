@@ -93,9 +93,18 @@ export default function ClustersView() {
         </div>
         <div className="row">
           <button onClick={() => setPanel({ kind: "manual" })}>Add SSH cluster</button>
-          {prov && <button onClick={() => setPanel({ kind: "cluster", scheduler: "slurm" })}>New Slurm cluster</button>}
-          {prov && <button onClick={() => setPanel({ kind: "cluster", scheduler: "pbs" })}>New OpenPBS cluster</button>}
-          {prov && <button className="primary" onClick={() => setPanel({ kind: "server" })}>New {prov.title} server</button>}
+          {prov && (
+            // everything created in the cloud through CycleCloud, apart from clusters reached over SSH
+            <div className="cloud-actions" role="group" aria-label={`Create with ${prov.title}`}>
+              <span className="cloud-actions-label">{prov.title}</span>
+              <button className="primary" aria-label={`New ${prov.title} server`}
+                      onClick={() => setPanel({ kind: "server" })}>New server</button>
+              <button aria-label={`New ${prov.title} Slurm cluster`}
+                      onClick={() => setPanel({ kind: "cluster", scheduler: "slurm" })}>Slurm cluster</button>
+              <button aria-label={`New ${prov.title} OpenPBS cluster`}
+                      onClick={() => setPanel({ kind: "cluster", scheduler: "pbs" })}>OpenPBS cluster</button>
+            </div>
+          )}
         </div>
       </div>
       {error && <p className="error">{error}</p>}
@@ -302,7 +311,7 @@ function CloudWizard({ what, prov, server, servers = [], scheduler, also, onCanc
     return (
       <div className="card stack" style={{ gap: 10 }}>
         <div className="row" style={{ justifyContent: "space-between" }}>
-          <h2 style={{ margin: 0 }}>New {SCHED[scheduler ?? "slurm"]} cluster</h2>
+          <h2 style={{ margin: 0 }}>New {prov.title} {SCHED[scheduler ?? "slurm"]} cluster</h2>
           <button className="ghost" onClick={onCancel}>Close</button>
         </div>
         <p style={{ margin: 0 }}>A cluster runs on an {prov.title} server, and none is ready
@@ -316,7 +325,7 @@ function CloudWizard({ what, prov, server, servers = [], scheduler, also, onCanc
     <div className="card stack" style={{ gap: 12 }}>
       <div className="row" style={{ justifyContent: "space-between" }}>
         <h2 style={{ margin: 0 }}>{what === "server" ? `New ${prov.title} server`
-          : `New ${scheduler ? SCHED[scheduler] + " " : ""}cluster on ${host?.name}`}</h2>
+          : `New ${prov.title} ${scheduler ? SCHED[scheduler] + " " : ""}cluster on ${host?.name}`}</h2>
         <button className="ghost" onClick={onCancel}>Close</button>
       </div>
       <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} maxLength={21} /></label>

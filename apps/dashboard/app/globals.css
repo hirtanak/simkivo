@@ -225,3 +225,9 @@ table.data tr.selected td { background: var(--surface-2); }
 .terminal-page { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: var(--surface-1); }
 .terminal-bar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; font-size: 13px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .terminal-box { flex: 1; min-height: 0; padding: 4px 6px; }
+
+/* Clusters page: the buttons that create through a cloud provider, grouped and tinted */
+.cloud-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 6px 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.cloud-actions-label { font-size: 12px; font-weight: 600; color: var(--accent); margin-right: 4px; white-space: nowrap; }

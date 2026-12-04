@@ -51,7 +51,8 @@ export default function ClustersView() {
   const [cloud, setCloud] = useState<{ provisioners: CloudProvisionerInfo[]; servers: CloudServer[] } | null>(null);
   const [ops, setOps] = useState<Operation[]>([]);
   const [error, setError] = useState("");
-  const [panel, setPanel] = useState<{ kind: "server" } | { kind: "cluster"; server: CloudServer } | { kind: "manual" } | null>(null);
+  const [panel, setPanel] = useState<{ kind: "server"; also?: Sched[] } | { kind: "cluster"; server?: CloudServer; scheduler?: Sched }
+    | { kind: "manual" } | null>(null);
 
   const reload = useCallback(() => {
     api<Cluster[]>("/clusters").then(setClusters).catch((e) => setError(String(e)));
@@ -92,6 +93,8 @@ export default function ClustersView() {
         </div>
         <div className="row">
           <button onClick={() => setPanel({ kind: "manual" })}>Add SSH cluster</button>
+          {prov && <button onClick={() => setPanel({ kind: "cluster", scheduler: "slurm" })}>New Slurm cluster</button>}
+          {prov && <button onClick={() => setPanel({ kind: "cluster", scheduler: "pbs" })}>New OpenPBS cluster</button>}
           {prov && <button className="primary" onClick={() => setPanel({ kind: "server" })}>New {prov.title} server</button>}
         </div>
       </div>
@@ -105,13 +108,16 @@ export default function ClustersView() {
       )}
 
       {panel?.kind === "server" && prov && (
-        <CloudWizard what="server" prov={prov} onCancel={() => setPanel(null)}
-                     onCreate={(name, spec) => start(api<Operation>("/cloud/servers", {
-                       method: "POST", body: JSON.stringify({ kind: prov.kind, name, spec }) }))} />
+        <CloudWizard what="server" prov={prov} also={panel.also} onCancel={() => setPanel(null)}
+                     onCreate={(name, spec, extra) => start(api<Operation>("/cloud/servers", {
+                       method: "POST", body: JSON.stringify({ kind: prov.kind, name, spec, clusters: extra.clusters ?? [] }) }))} />
       )}
       {panel?.kind === "cluster" && prov && (
-        <CloudWizard what="cluster" prov={prov} server={panel.server} onCancel={() => setPanel(null)}
-                     onCreate={(name, spec) => start(api<Operation>(`/cloud/servers/${panel.server.name}/clusters`, {
+        <CloudWizard key={panel.scheduler ?? "any"} what="cluster" prov={prov} server={panel.server} scheduler={panel.scheduler}
+                     servers={(cloud?.servers ?? []).filter((s) => s.kind === prov.kind)}
+                     onNeedServer={(sched) => setPanel({ kind: "server", also: [sched] })}
+                     onCancel={() => setPanel(null)}
+                     onCreate={(name, spec, extra) => start(api<Operation>(`/cloud/servers/${extra.server}/clusters`, {
                        method: "POST", body: JSON.stringify({ name, spec }) }))} />
       )}
       {panel?.kind === "manual" && <ManualCluster onCancel={() => setPanel(null)} onDone={() => { setPanel(null); reload(); }} />}
@@ -226,16 +232,33 @@ function Operations({ ops }: { ops: Operation[] }) {
 }
 
 /** Inputs -> read-only checks -> priced plan -> explicit approval -> create. */
-function CloudWizard({ what, prov, server, onCancel, onCreate }: {
-  what: "server" | "cluster"; prov: CloudProvisionerInfo; server?: CloudServer;
-  onCancel: () => void; onCreate: (name: string, spec: Record<string, unknown>) => void;
+type ClusterDisk = { name: string; size_gb: number | null; state: string | null; sku: string | null };
+/** "sched 64 GB": CycleCloud names a node's disks <node>-<id>-<volume> */
+const diskLabel = (d: ClusterDisk) => `${d.name.split("-").pop()} ${d.size_gb ?? "?"} GB`;
+
+type Sched = "slurm" | "pbs";
+const SCHED: Record<Sched, string> = { slurm: "Slurm", pbs: "OpenPBS" };
+type Extra = { server?: string; clusters?: { name: string; spec: Record<string, unknown> }[] };
+
+function CloudWizard({ what, prov, server, servers = [], scheduler, also, onCancel, onCreate, onNeedServer }: {
+  what: "server" | "cluster"; prov: CloudProvisionerInfo; server?: CloudServer; servers?: CloudServer[];
+  scheduler?: Sched; also?: Sched[];
+  onCancel: () => void; onCreate: (name: string, spec: Record<string, unknown>, extra: Extra) => void;
+  onNeedServer?: (scheduler: Sched) => void;
 }) {
+  // a cluster goes on a ready server: the one given, the only one, or the one picked here
+  const ready = servers.filter((s) => s.state === "ready");
+  const [serverName, setServerName] = useState(server?.name ?? ready[0]?.name ?? "");
+  const host = server ?? ready.find((s) => s.name === serverName);
+  // a server can come with clusters, created on it once it is ready
+  const [with_, setWith] = useState<Record<Sched, boolean>>({ slurm: !!also?.includes("slurm"), pbs: !!also?.includes("pbs") });
+  const [extraPlans, setExtraPlans] = useState<{ sched: Sched; plan: CloudPlan }[]>([]);
   // the subscription has its own picker; the rest of the inputs come from the schema
   const full = what === "server" ? prov.server_schema : prov.cluster_schema;
   const schema: JsonSchema = { ...full, properties: Object.fromEntries(
     Object.entries(full.properties ?? {}).filter(([k]) => k !== "subscription_id")) };
-  const [name, setName] = useState(what === "server" ? "lab" : `${server?.name ?? "c"}-slurm`);
-  const [spec, setSpec] = useState<Record<string, unknown>>(() => defaults(schema));
+  const [name, setName] = useState(what === "server" ? "lab" : `${host?.name ?? "c"}-${scheduler ?? "slurm"}`);
+  const [spec, setSpec] = useState<Record<string, unknown>>(() => ({ ...defaults(schema), ...(scheduler ? { scheduler } : {}) }));
   const [accounts, setAccounts] = useState<{ id: string; name: string; default: boolean; state: string }[] | null>(null);
   const [subscription, setSubscription] = useState("");
   useEffect(() => {
@@ -250,7 +273,8 @@ function CloudWizard({ what, prov, server, onCancel, onCreate }: {
   const [approved, setApproved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => { setPlan(null); setApproved(false); setChecks(null); }, [spec, subscription, name]);
+  useEffect(() => { setPlan(null); setApproved(false); setChecks(null); setExtraPlans([]); }, [spec, subscription, name, serverName, with_]);
+  const extras = (Object.keys(with_) as Sched[]).filter((k) => with_[k]);
 
   async function review() {
     setBusy(true); setError("");
@@ -260,19 +284,60 @@ function CloudWizard({ what, prov, server, onCancel, onCreate }: {
           body: JSON.stringify({ kind: prov.kind, spec: fullSpec, name }) }));
       }
       setPlan(await api<CloudPlan>("/cloud/plan", { method: "POST",
-        body: JSON.stringify({ kind: prov.kind, what, spec: fullSpec, server: server?.name, name }) }));
+        body: JSON.stringify({ kind: prov.kind, what, spec: fullSpec, server: host?.name, name }) }));
+      if (what === "server") {
+        // the clusters that come with it, priced before the server exists (its region and subscription)
+        setExtraPlans(await Promise.all(extras.map(async (sched) => ({ sched, plan: await api<CloudPlan>("/cloud/plan", {
+          method: "POST", body: JSON.stringify({ kind: prov.kind, what: "cluster", spec: { scheduler: sched },
+            server_spec: { name, region: spec.region, subscription_id: subscription || null } }) }) }))));
+      }
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
 
   const blocked = checks?.some((c) => !c.ok && !c.fix.startsWith("accepted during")) ?? false;
+  const total = plan?.hourly_usd == null || extraPlans.some((x) => x.plan.hourly_usd == null) ? null
+    : plan.hourly_usd + extraPlans.reduce((a, x) => a + (x.plan.hourly_usd ?? 0), 0);
+  if (what === "cluster" && !host) {
+    return (
+      <div className="card stack" style={{ gap: 10 }}>
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <h2 style={{ margin: 0 }}>New {SCHED[scheduler ?? "slurm"]} cluster</h2>
+          <button className="ghost" onClick={onCancel}>Close</button>
+        </div>
+        <p style={{ margin: 0 }}>A cluster runs on an {prov.title} server, and none is ready
+          {servers.length ? ` (${servers.map((s) => `${s.name}: ${s.state}`).join(", ")}; start a stopped one in the table below)` : ""}.</p>
+        <div className="row"><button className="primary" onClick={() => onNeedServer?.(scheduler ?? "slurm")}>
+          Create a server with {scheduler === "pbs" ? "an" : "a"} {SCHED[scheduler ?? "slurm"]} cluster</button></div>
+      </div>
+    );
+  }
   return (
     <div className="card stack" style={{ gap: 12 }}>
       <div className="row" style={{ justifyContent: "space-between" }}>
-        <h2 style={{ margin: 0 }}>{what === "server" ? `New ${prov.title} server` : `New cluster on ${server?.name}`}</h2>
+        <h2 style={{ margin: 0 }}>{what === "server" ? `New ${prov.title} server`
+          : `New ${scheduler ? SCHED[scheduler] + " " : ""}cluster on ${host?.name}`}</h2>
         <button className="ghost" onClick={onCancel}>Close</button>
       </div>
       <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} maxLength={21} /></label>
+      {what === "cluster" && !server && ready.length > 1 && (
+        <label className="field">Server
+          <select value={serverName} onChange={(e) => setServerName(e.target.value)} aria-label="Server">
+            {ready.map((s) => <option key={s.name} value={s.name}>{s.name} ({s.record.region})</option>)}
+          </select>
+        </label>
+      )}
+      {what === "server" && (
+        <div className="row" style={{ gap: 16 }}>
+          <span>Also create, once the server is ready:</span>
+          {(["slurm", "pbs"] as Sched[]).map((k) => (
+            <label key={k} className="row" style={{ gap: 6 }}>
+              <input type="checkbox" checked={with_[k]} onChange={(e) => setWith({ ...with_, [k]: e.target.checked })} />
+              {SCHED[k]} cluster <span className="muted">({name}-{k})</span>
+            </label>
+          ))}
+        </div>
+      )}
       {what === "server" && (
         <label className="field">Azure subscription (everything is created and billed here)
           <select value={subscription} onChange={(e) => setSubscription(e.target.value)} aria-label="Azure subscription">
@@ -311,7 +376,22 @@ function CloudWizard({ what, prov, server, onCancel, onCreate }: {
               ))}
             </tbody>
           </table>
-          <span>At most <b className="num">{usd(plan.hourly_usd)} per hour</b> while everything runs (pay-as-you-go list prices).</span>
+          {extraPlans.map(({ sched, plan: xp }) => (
+            <div key={sched} className="stack" style={{ gap: 4 }}>
+              <b>{SCHED[sched]} cluster {name}-{sched}</b>
+              <table className="data" style={{ width: "auto" }}>
+                <tbody>
+                  {xp.items.map((i) => (
+                    <tr key={i.resource}><td>{i.resource}</td><td className="num">{i.sku}</td><td className="num">{fmt(i.count)}</td>
+                      <td className="num">{i.unit === "hour" ? `${usd(i.unit_price)} / h` : "per month"}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+              {xp.warnings.map((w) => <span key={w} className="error" style={{ fontSize: 13 }}>{w}</span>)}
+            </div>
+          ))}
+          <span>At most <b className="num">{usd(extraPlans.length ? total : plan.hourly_usd)} per hour</b> while everything runs
+            {extraPlans.length > 0 && " (server and clusters)"} (pay-as-you-go list prices).</span>
           <ol className="secondary" style={{ margin: 0, paddingLeft: 22, fontSize: 13 }}>{plan.steps.map((s) => <li key={s}>{s}</li>)}</ol>
           {plan.warnings.map((w) => <span key={w} className="error" style={{ fontSize: 13 }}>{w}</span>)}
           <label className="row" style={{ gap: 6 }}>
@@ -319,8 +399,12 @@ function CloudWizard({ what, prov, server, onCancel, onCreate }: {
             I approve creating these resources in Azure and their cost.
           </label>
           <div className="row">
-            <button className="primary" disabled={!approved || blocked} onClick={() => onCreate(name, fullSpec)}>
-              {what === "server" ? "Create server" : "Create cluster"}</button>
+            <button className="primary" disabled={!approved || blocked || (what === "server" && extras.length !== extraPlans.length)}
+                    onClick={() => onCreate(name, fullSpec, what === "server"
+                      ? { clusters: extras.map((k) => ({ name: `${name}-${k}`, spec: { scheduler: k } })) }
+                      : { server: host?.name })}>
+              {what === "server" ? (extras.length ? `Create server and ${extras.length} cluster${extras.length > 1 ? "s" : ""}` : "Create server")
+                : "Create cluster"}</button>
             {blocked && <span className="error">Fix the checks above first.</span>}
           </div>
         </div>
@@ -375,6 +459,11 @@ function ClusterCard({ c, onChanged, onOperation, terminal }: {
   c: Cluster; onChanged: () => void; onOperation: (o: Promise<Operation>) => void; terminal: boolean;
 }) {
   const [state, setState] = useState<ProviderState | null>(null);
+  const [disks, setDisks] = useState<ClusterDisk[] | null>(null);
+  useEffect(() => {
+    if (c.provider === "onprem" || c.source !== "db") return;
+    api<ClusterDisk[]>(`/clusters/${c.name}/disks`).then(setDisks).catch(() => setDisks(null));
+  }, [c.name, c.provider, c.source, c.cloud_status?.state]);
   const [items, setItems] = useState<CheckItem[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -392,7 +481,10 @@ function ClusterCard({ c, onChanged, onOperation, terminal }: {
     finally { setBusy(false); }
   }
   async function remove() {
-    if (!confirm(cloud && c.source === "db" ? `Delete cluster ${c.name} in the cloud (its nodes and definition)?`
+    if (!confirm(cloud && c.source === "db"
+      ? `Delete cluster ${c.name}? CycleCloud deletes its nodes and its disks${disks?.length ? ` (${disks.map(diskLabel).join(", ")})` : ""}: `
+        + "the files on them (/shared: home and job directories) are lost. To keep them, Stop the cluster instead: "
+        + "the disks are attached again when it starts."
                                             : `Remove cluster ${c.name} from Simkivo?`)) return;
     if (cloud && c.source === "db") onOperation(api<Operation>(`/cloud/clusters/${c.name}`, { method: "DELETE" }));
     else {
@@ -417,6 +509,10 @@ function ClusterCard({ c, onChanged, onOperation, terminal }: {
             <span className="muted">{c.source === "yaml" ? "clusters.yaml" : "added in Simkivo"}</span>
           </div>
           {c.description && <div className="muted" style={{ fontSize: 13 }}>{c.description}</div>}
+          {disks && disks.length > 0 && (
+            <div className="secondary" style={{ fontSize: 13 }}
+                 title="Persistent disks: kept while the cluster is stopped and attached again when it starts; deleted by CycleCloud with the cluster">
+              Disks: {disks.map(diskLabel).join(", ")} · kept while stopped, reused when started</div>)}
         </div>
         <div className="row">
           {cloud && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/start`, { method: "POST" }))}>Start</button>}

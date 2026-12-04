@@ -201,10 +201,19 @@ class CloudService:
 
     # actions ----------------------------------------------------------------------------
 
-    def create_server(self, owner: str, kind: str, name: str, spec: dict) -> Operation:
+    def create_server(self, owner: str, kind: str, name: str, spec: dict,
+                      clusters: list[dict] | None = None, runner: Any = None) -> Operation:
+        """Create a server; `clusters` ({name, spec, deploy_solvers}) are created on it once it
+        is ready, each as its own operation."""
         prov = self.provisioner(kind)
         if name in {s.name for s in self.servers()}:
             raise ValueError(f"cloud server {name!r} already exists")
+        clusters = clusters or []
+        for c in clusters:
+            if c["name"] in self.registry.config.clusters:
+                raise ValueError(f"cluster {c['name']!r} already exists")
+        if len({c["name"] for c in clusters}) != len(clusters):
+            raise ValueError("the clusters need different names")
         with self.db.session() as s:
             s.add(CloudServer(name=name, kind=kind, spec=spec, record={}, state="creating"))
             s.commit()
@@ -216,6 +225,10 @@ class CloudService:
                 self._set_server(name, state="failed")
                 raise
             self._set_server(name, record=record, state="ready")
+            for c in clusters:
+                self.create_cluster(owner, name, c["name"], c.get("spec") or {}, runner,
+                                    c.get("deploy_solvers", True))
+                await progress(f"cluster {c['name']}", "done", "started as its own operation")
         return self._start(owner, "create_server", name, work)
 
     def delete_server(self, owner: str, name: str) -> Operation:
@@ -347,6 +360,17 @@ class CloudService:
             out = await prov.build_image({**srv.record, "name": name}, progress)
             self._set_server(name, record={**self.server(name).record, **out})
         return self._start(owner, "build_image", name, work)
+
+    async def cluster_disks(self, cluster: str) -> list[dict]:
+        """Disks a cloud cluster keeps (kept while stopped, attached again when it starts)."""
+        rec = self.registry.record(cluster)
+        if rec is None or not rec.cloud:
+            return []
+        srv = self.server(rec.cloud["server"])
+        disks = await self.provisioner(srv.kind).cluster_disks({**srv.record, "name": srv.name},
+                                                              rec.cloud["cluster_name"])
+        return [{"name": d.get("name"), "size_gb": d.get("diskSizeGB"), "state": d.get("diskState"),
+                 "sku": (d.get("sku") or {}).get("name")} for d in disks]
 
     async def trust_node(self, cluster: str, host: str) -> None:
         """Record a node's host key (read through the cluster's cloud server) before SSH to it."""

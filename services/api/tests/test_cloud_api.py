@@ -245,3 +245,37 @@ def test_a_waiting_cloud_run_says_which_nodes_fail(make_client, monkeypatch):
             assert run["state"] == "COMPLETED" and run["notice"] is None  # gone once it ran
     finally:
         del FakeProvisioner.node_problems
+
+
+def test_server_with_clusters_and_their_plan_before_it_exists(make_client):
+    async def cluster_disks(self, server, name):
+        return [{"name": "scheduler-X-sched", "diskSizeGB": 64, "diskState": "Unattached",
+                 "sku": {"name": "StandardSSD_LRS"}}]
+    FakeProvisioner.cluster_disks = cluster_disks
+    try:
+        client, _ = make_client(None, cloud_loader=loader)
+        with client:
+            plan = client.post("/api/cloud/plan", json={"kind": "fake", "what": "cluster", "spec": {},
+                                                        "server_spec": {"region": "japaneast", "name": "lab"}})
+            assert plan.status_code == 200 and plan.json()["hourly_usd"] == 1.0
+            body = {"kind": "fake", "name": "lab", "spec": {},
+                    "clusters": [{"name": "lab-slurm", "spec": {"scheduler": "slurm"}},
+                                 {"name": "lab-pbs", "spec": {"scheduler": "pbs"}}]}
+            dup = client.post("/api/cloud/servers", json={**body, "clusters": body["clusters"][:1] * 2})
+            assert dup.status_code == 422
+            op = wait_op(client, client.post("/api/cloud/servers", json=body).json()["id"])
+            assert [s["step"] for s in op["steps"]][-2:] == ["cluster lab-slurm", "cluster lab-pbs"]
+            for _ in range(100):
+                ops = client.get("/api/operations").json()
+                creates = [o for o in ops if o["action"] == "create_cluster"]
+                if len(creates) == 2 and all(o["state"] != "running" for o in creates):
+                    break
+                time.sleep(0.05)
+            assert {o["target"] for o in creates} == {"lab-slurm", "lab-pbs"}
+            assert all(o["state"] == "succeeded" for o in creates)
+            disks = client.get("/api/clusters/lab-slurm/disks").json()
+            assert disks == [{"name": "scheduler-X-sched", "size_gb": 64, "state": "Unattached",
+                              "sku": "StandardSSD_LRS"}]
+            assert client.get("/api/clusters/dev/disks").json() == []
+    finally:
+        del FakeProvisioner.cluster_disks

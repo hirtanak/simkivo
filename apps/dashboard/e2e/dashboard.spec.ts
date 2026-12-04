@@ -222,3 +222,44 @@ test("terminal: no buttons unless the terminal is enabled for the login", async 
   await expect(page.getByRole("button", { name: "Terminal" })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("clusters: New OpenPBS cluster without a server creates one with the cluster, priced together", async ({ page }) => {
+  const api = new MockApi();
+  const errors = await open(page, api, "/clusters");
+  await page.getByRole("button", { name: "New OpenPBS cluster" }).click();
+  await page.getByRole("button", { name: "Create a server with an OpenPBS cluster" }).click();
+  await expect(page.getByRole("checkbox", { name: /OpenPBS cluster/ })).toBeChecked();
+  await page.getByRole("button", { name: "Check and show the cost" }).click();
+  await expect(page.getByText("$0.350 per hour")).toBeVisible();  // server 0.10 + cluster 0.25
+  await page.getByRole("checkbox", { name: /I approve/ }).check();
+  await page.getByRole("button", { name: "Create server and 1 cluster" }).click();
+  const call = api.calls.find((c) => c.path === "/cloud/servers" && c.method === "POST")!;
+  expect((call.body as { clusters: unknown }).clusters).toEqual([{ name: "lab-pbs", spec: { scheduler: "pbs" } }]);
+  const plan = api.calls.find((c) => c.path === "/cloud/plan" && (c.body as { what: string }).what === "cluster")!;
+  expect((plan.body as { server_spec: { region: string } }).server_spec.region).toBe("japaneast");
+  expect(errors).toEqual([]);
+});
+
+test("clusters: New Slurm cluster on a ready server; a cloud cluster shows the disks it keeps", async ({ page }) => {
+  const api = new MockApi();
+  api.servers.push({ name: "lab", kind: "azure-cyclecloud", state: "ready", created_at: NOW_ISO, spec: {},
+    record: { region: "japaneast", resource_group: "simkivo-lab-rg" } });
+  api.cloudClusters.push({ name: "lab-pbs", scheduler: "pbs", provider: "cyclecloud", source: "db",
+    description: "Azure CycleCloud pbs on lab", host: "10.40.1.5", defaults: {}, price_per_core_hour: 0.01,
+    max_tasks_per_node: 4, cloud_status: { state: "STOPPED", busy: false } });
+  api.disks = [{ name: "server-ABC-sched", size_gb: 64, state: "Unattached", sku: "StandardSSD_LRS" },
+               { name: "server-ABC-shared", size_gb: 128, state: "Unattached", sku: "StandardSSD_LRS" }];
+  const errors = await open(page, api, "/clusters");
+  await expect(page.getByText("Disks: sched 64 GB, shared 128 GB · kept while stopped, reused when started")).toBeVisible();
+  await page.getByRole("button", { name: "New Slurm cluster" }).click();
+  await expect(page.getByRole("heading", { name: "New Slurm cluster on lab" })).toBeVisible();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("lab-slurm");
+  await page.getByRole("button", { name: "Check and show the cost" }).click();
+  await page.getByRole("checkbox", { name: /I approve/ }).check();
+  await page.getByRole("button", { name: "Create cluster" }).click();
+  const call = api.calls.find((c) => c.path === "/cloud/servers/lab/clusters")!;
+  expect(call.body).toEqual({ name: "lab-slurm", spec: { scheduler: "slurm" } });
+  page.once("dialog", (d) => { expect(d.message()).toContain("CycleCloud deletes its nodes and its disks (sched 64 GB, shared 128 GB)"); d.dismiss(); });
+  await page.locator(".card").filter({ hasText: "Azure CycleCloud pbs on lab" }).getByRole("button", { name: "Delete" }).click();
+  expect(errors).toEqual([]);
+});

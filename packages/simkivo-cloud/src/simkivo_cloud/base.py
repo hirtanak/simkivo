@@ -131,6 +131,10 @@ class CloudProvisioner(ABC):
         into the server record (e.g. {"node_image": ...})."""
         raise CloudError(f"{self.title} cannot build node images")
 
+    async def cluster_disks(self, server: dict[str, Any], name: str) -> list[dict[str, Any]]:
+        """The disks a cluster keeps (read only), e.g. while it is stopped."""
+        return []
+
     async def trust_host(self, server: dict[str, Any], host: str, known_hosts: Path) -> None:
         """Record the host key of a node reached through the server (before SSH to it)."""
 

@@ -29,6 +29,10 @@ export class MockApi {
       pricing_usd_per_mtok: { input: 0, output: 0 } }] };
   maxRuns = 1000;
   servers: Json[] = [];
+  disks: Json[] = [];
+  provisioners: Json[] = [{ kind: "azure-cyclecloud", title: "Azure CycleCloud",
+    server_schema: { type: "object", properties: { region: { type: "string", title: "Region", default: "japaneast" } } },
+    cluster_schema: { type: "object", properties: { scheduler: { type: "string", title: "Scheduler", enum: ["slurm", "pbs"], default: "slurm" } } } }];
   cloudClusters: Json[] = [];
   operations: Json[] = [];
   terminal: Json = { enabled: false, clusters: [], record_days: 30, idle_minutes: 30, max_hours: 8, open: 0 };
@@ -76,7 +80,27 @@ export class MockApi {
       { name: "dev-slurm", scheduler: "slurm", provider: "onprem", description: "test", host: "127.0.0.1",
         defaults: { queue: null, walltime: "00:30:00" }, price_per_core_hour: null, max_tasks_per_node: 8 },
       ...this.cloudClusters]);
-    if (path === "/cloud") return ok({ provisioners: [], servers: this.servers });
+    if (path === "/cloud") return ok({ provisioners: this.provisioners, servers: this.servers });
+    if (path === "/cloud/accounts") return ok([{ id: "00000000-0000-0000-0000-000000000000", name: "Test subscription", default: true, state: "Enabled" }]);
+    if (path === "/cloud/preflight") return ok([{ name: "Login", ok: true, detail: "ok", fix: "" }]);
+    if (path === "/cloud/plan") {
+      const cluster = body.what === "cluster";
+      return ok({ what: body.what, summary: cluster ? `${(body.spec as Json).scheduler} cluster` : "server",
+        hourly_usd: cluster ? 0.25 : 0.1, steps: [], warnings: [],
+        items: [{ resource: cluster ? "Scheduler" : "CycleCloud VM", sku: "D2", count: 1, unit_price: cluster ? 0.25 : 0.1,
+                  unit: "hour", hourly: cluster ? 0.25 : 0.1, note: "" }] });
+    }
+    if (path === "/cloud/servers" && method === "POST") {
+      const op = { id: this.id("op"), action: "create_server", target: body.name, state: "running", steps: [], error: null, created_at: NOW };
+      this.operations.unshift(op);
+      return ok(op, 202);
+    }
+    if ((g = m(/^\/cloud\/servers\/([\w-]+)\/clusters$/)) && method === "POST") {
+      const op = { id: this.id("op"), action: "create_cluster", target: body.name, state: "running", steps: [], error: null, created_at: NOW };
+      this.operations.unshift(op);
+      return ok(op, 202);
+    }
+    if (m(/^\/clusters\/[\w-]+\/disks$/)) return ok(this.disks);
     if ((g = m(/^\/cloud\/servers\/([\w-]+)\/power$/))) return ok({ power: "running" });
     if (path === "/operations") return ok(this.operations);
     if (path === "/terminal/config") return ok(this.terminal);

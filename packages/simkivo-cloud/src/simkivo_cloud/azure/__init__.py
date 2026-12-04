@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import secrets
 import shlex
@@ -35,6 +36,8 @@ from pydantic import BaseModel, Field
 from ..base import Check, CloudError, CloudProvisioner, Plan, PlanItem, Progress
 from .az import az as _az
 from .az import vm_hourly_usd
+
+log = logging.getLogger(__name__)
 
 CCWS_TAG = "2026.11.25"
 CC_INSTALL_URL = ("https://raw.githubusercontent.com/Azure/cyclecloud-slurm-workspace/"
@@ -1195,21 +1198,44 @@ class AzureCycleCloud(CloudProvisioner):
             await t.close()
         await self._delete_leftover_disks(server, name, progress)
 
+    # how long CycleCloud gets to delete a deleted cluster's persistent volumes itself
+    DISK_WAIT_S = 15 * 60
+
+    async def cluster_disks(self, server: dict[str, Any], name: str) -> list[dict[str, Any]]:
+        """The cluster's managed disks as Azure lists them (read only): CycleCloud tags them with
+        the cluster's name. Persistent volumes (sched, shared) stay while the cluster is stopped
+        and are attached again when it starts."""
+        await self._use(server.get("subscription_id"))
+        disks = await self._a("disk", "list", "-g", server["resource_group"])
+        return [d for d in disks or [] if (d.get("tags") or {}).get("ClusterName") == name
+                or str((d.get("tags") or {}).get("CycleCloudCluster", "")).endswith(f"/clusters/{name}")]
+
     async def _delete_leftover_disks(self, server: dict[str, Any], name: str,
                                      progress: Progress) -> None:
-        """CycleCloud keeps a cluster's persistent volumes (sched, shared) after the cluster is
-        deleted. Disks tagged with the cluster's name are removed once nothing uses them."""
-        await self._use(server.get("subscription_id"))
-        await progress("disks", "running", "disks the cluster left behind")
-        disks = await self._a("disk", "list", "-g", server["resource_group"])
-        mine = [d for d in disks if (d.get("tags") or {}).get("ClusterName") == name
-                or str((d.get("tags") or {}).get("CycleCloudCluster", "")).endswith(f"/clusters/{name}")]
+        """After `cyclecloud delete_cluster`, CycleCloud removes the cluster's persistent volumes
+        itself: wait for that, reading Azure only. Deleting them from Azure is the last resort,
+        when CycleCloud has not done it in DISK_WAIT_S, and only for unattached disks of this
+        cluster; it is said so in the progress and the log."""
+        await progress("disks", "running", "CycleCloud deletes the cluster's disks")
+        waited, mine = 0.0, await self.cluster_disks(server, name)
+        while mine and waited < self.DISK_WAIT_S:
+            names = ", ".join(d["name"].rsplit("-", 1)[-1] for d in mine)
+            await progress("disks", "running", f"CycleCloud deletes the cluster's disks: {names}")
+            await asyncio.sleep(30)
+            waited += 30
+            mine = await self.cluster_disks(server, name)
+        if not mine:
+            await progress("disks", "done", "deleted by CycleCloud")
+            return
         attached = [d["name"] for d in mine if d.get("diskState") not in ("Unattached", None)]
         if attached:
             raise CloudError(f"disks of {name} are still attached: {', '.join(attached)}; "
-                             "delete them in the Azure portal once their VMs are gone")
+                             "CycleCloud did not release them (see its UI); nothing was deleted")
         for d in mine:
+            log.warning("CycleCloud did not delete disk %s of cluster %s in %d s: deleting it "
+                        "from Azure", d["name"], name, self.DISK_WAIT_S)
             await self._a("disk", "delete", "-g", server["resource_group"], "-n", d["name"],
                           "--yes", parse=False)
         total = sum(int(d.get("diskSizeGB") or 0) for d in mine)
-        await progress("disks", "done", f"deleted {len(mine)} disks ({total} GB)" if mine else "none left")
+        await progress("disks", "done", f"CycleCloud left {len(mine)} disks ({total} GB) after "
+                       f"{self.DISK_WAIT_S // 60} minutes: deleted them from Azure")

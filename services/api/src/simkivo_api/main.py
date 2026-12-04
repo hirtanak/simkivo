@@ -116,16 +116,22 @@ class CloudSpec(BaseModel):
 class CloudPlan(CloudSpec):
     what: str = Field("server", pattern="^(server|cluster)$")
     server: str | None = None  # for a cluster plan
-
-
-class CloudCreate(CloudSpec):
-    name: str = Field(min_length=2, max_length=41)
+    # a cluster planned together with a server that does not exist yet: that server's spec
+    server_spec: dict | None = None
 
 
 class CloudClusterCreate(BaseModel):
     name: str = Field(min_length=2, max_length=41)
     spec: dict = Field(default_factory=dict)
     deploy_solvers: bool = True  # copy the solver wrappers and install OpenCourant once it is up
+
+
+class CloudCreate(CloudSpec):
+    name: str = Field(min_length=2, max_length=41)
+    # clusters to create on the server once it is ready (each its own operation)
+    clusters: list[CloudClusterCreate] = Field(default_factory=list, max_length=4)
+
+
 
 
 class TerminalTicket(BaseModel):
@@ -334,7 +340,12 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         """What would be created and what it costs per hour, for the user to approve."""
         svc = _cloud(request)
         server = None
-        if body.what == "cluster":
+        if body.what == "cluster" and body.server_spec is not None:
+            # planned before its server exists: what matters are its region and subscription
+            sp = body.server_spec
+            server = {"name": sp.get("name") or "new", "region": sp.get("region", "japaneast"),
+                      "subscription_id": sp.get("subscription_id")}
+        elif body.what == "cluster":
             srv = _registry_call(svc.server, body.server or "")
             body.kind, server = srv.kind, {**srv.record, "name": srv.name}
         p = _registry_call(svc.provisioner, body.kind)
@@ -346,7 +357,8 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     @app.post("/api/cloud/servers", status_code=202)
     async def cloud_create_server(body: CloudCreate, request: Request, user: UserDep) -> dict:
         return _registry_call(_cloud(request).create_server, user, body.kind, body.name,
-                              body.spec).to_dict()
+                              body.spec, [c.model_dump() for c in body.clusters],
+                              request.app.state.runner).to_dict()
 
     @app.get("/api/cloud/servers/{name}/power")
     async def cloud_server_power(name: str, request: Request) -> dict:
@@ -387,6 +399,17 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     @app.delete("/api/cloud/clusters/{name}", status_code=202)
     async def cloud_delete_cluster(name: str, request: Request, user: UserDep) -> dict:
         return _registry_call(_cloud(request).delete_cluster, user, name).to_dict()
+
+    @app.get("/api/clusters/{name}/disks")
+    async def cluster_disks(name: str, request: Request) -> list[dict]:
+        """A cloud cluster's disks as the cloud lists them (read only)."""
+        try:
+            return await _cloud(request).cluster_disks(name)
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from e
+        except Exception:
+            logging.getLogger(__name__).warning("disks of %s: listing failed", name, exc_info=True)
+            return []
 
     @app.post("/api/clusters/{name}/deploy-solvers", status_code=202)
     async def cluster_deploy_solvers(name: str, request: Request, user: UserDep,

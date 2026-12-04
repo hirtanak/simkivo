@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 from simkivo_llm import allowed_kinds, current_mode, is_online
@@ -35,6 +35,7 @@ from .events import Broker
 from .products import PRODUCTS
 from .runner import Runner, _public
 from .studies import Studies
+from .terminal import TerminalError, TerminalService
 
 
 class ChatMessageIn(BaseModel):
@@ -127,6 +128,12 @@ class CloudClusterCreate(BaseModel):
     deploy_solvers: bool = True  # copy the solver wrappers and install OpenCourant once it is up
 
 
+class TerminalTicket(BaseModel):
+    cluster: str
+    run_id: str | None = None
+    node: str = Field("scheduler", pattern="^(scheduler|compute)$")
+
+
 class DeploySolvers(BaseModel):
     opencourant: bool = True
 
@@ -181,6 +188,9 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         runner.node_check = app.state.cloud.node_problems
         app.state.autostop.start()
         app.state.auth = Auth(db, load_secret(data_dir))
+        app.state.terminal = TerminalService(db, config, app.state.clusters, runner,
+                                             app.state.auth, data_dir, cloud=app.state.cloud,
+                                             autostop=app.state.autostop)
         runner.resume_all()
         # chats interrupted by a restart are not resumable mid-turn
         for c in chats.store.all_with_status("thinking"):
@@ -256,7 +266,8 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                  "source": request.app.state.clusters.source(n),
                  "auto_stop_idle_minutes": c.auto_stop_idle_minutes,
                  # cloud clusters: last seen state and idle time (None on-premises)
-                 "cloud_status": request.app.state.autostop.status(n)}
+                 "cloud_status": request.app.state.autostop.status(n),
+                 "terminals": request.app.state.terminal.open_counts().get(n, 0)}
                 for n, c in request.app.state.config.clusters.items()]
 
     def _registry_call(fn, *args):
@@ -390,6 +401,37 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             raise HTTPException(404, "unknown action")
         return _registry_call(_cloud(request).power, user, name, action,
                               request.app.state.runner).to_dict()
+
+    def _term(request: Request) -> TerminalService:
+        return request.app.state.terminal
+
+    @app.get("/api/terminal/config")
+    def terminal_config(request: Request, user: UserDep) -> dict:
+        return _term(request).info(user)
+
+    @app.post("/api/terminal/tickets", status_code=201)
+    async def terminal_ticket(body: TerminalTicket, request: Request, user: UserDep) -> dict:
+        try:
+            return await _term(request).ticket(user, body.cluster, body.run_id, body.node)
+        except TerminalError as e:
+            raise HTTPException(e.status, str(e)) from e
+
+    @app.websocket("/api/terminal/ws")
+    async def terminal_ws(ws: WebSocket) -> None:
+        await ws.app.state.terminal.serve(ws, COOKIE)
+
+    @app.get("/api/terminal/sessions")
+    def terminal_sessions(request: Request, user: UserDep) -> list[dict]:
+        return [t.to_dict() for t in _term(request).sessions(user)]
+
+    @app.get("/api/terminal/sessions/{sid}/recording")
+    def terminal_recording(sid: str, request: Request, user: UserDep) -> FileResponse:
+        try:
+            path = _term(request).recording(user, sid)
+        except TerminalError as e:
+            raise HTTPException(e.status, str(e)) from e
+        return FileResponse(path, media_type="application/x-asciicast",
+                            filename=f"simkivo-terminal-{sid}.cast")
 
     @app.get("/api/operations")
     def list_operations(request: Request, user: UserDep) -> list[dict]:

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1 — browser terminal (in development)
+
+**English**
+
+- **Browser terminal** for Azure CycleCloud clusters: **Terminal** on a cluster's card opens a shell on its scheduler node in a new browser tab, and on a run in its job directory (**Terminal on compute node** while it runs). xterm.js over a WebSocket on the dashboard's own HTTPS port, then SSH through the CycleCloud VM. Off by default (`SIMKIVO_TERMINAL=on`, `SIMKIVO_TERMINAL_USERS`); one-time tickets, same-origin check, idle and total time limits, session limits, closed at logout; every session logged and recorded (asciicast, downloadable from **Terminal sessions**, kept 30 days). An open terminal keeps its cluster from the idle stop.
+
+**日本語**
+
+- **ブラウザのターミナル**（Azure CycleCloud のクラスタ）：クラスタのカードの **Terminal** で、スケジューラノードのシェルをブラウザの別タブで開く。ランから開くとそのジョブのディレクトリで開く（実行中は **Terminal on compute node** も使える）。xterm.js と、ダッシュボード自身の HTTPS ポート上の WebSocket、そこから CycleCloud VM 経由の SSH。既定で無効（`SIMKIVO_TERMINAL=on`、`SIMKIVO_TERMINAL_USERS`）。使い捨ての接続券、同一オリジンの確認、アイドルと合計の時間制限、同時数の上限、ログアウトで切断。すべてのセッションを記録し、入出力も保存する（asciicast、**Terminal sessions** からダウンロード、30 日保存）。ターミナルを開いている間、そのクラスタはアイドル停止しない。
+
 ## 0.2.0 — Azure CycleCloud from the dashboard
 
 **English**

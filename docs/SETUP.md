@@ -240,6 +240,11 @@ uv run simkivo --config examples/clusters.yaml check dev-slurm
 
 **Deploy solvers** on a cluster card copies the solver wrappers again (after updating Simkivo, or for a cluster added by hand) and installs OpenCourant.
 
+**Browser terminal (optional).** With `SIMKIVO_TERMINAL=on` and your login in `SIMKIVO_TERMINAL_USERS` (`local.env`), Azure CycleCloud clusters get a **Terminal** button on their card and on their runs (**Terminal on compute node** while a run is running). It opens a shell in a new browser tab: on the scheduler node, in the run's job directory for a run, over SSH through the CycleCloud VM; nothing new is exposed on the network.
+- Everyone who may use it gets the cluster's admin user, who can `sudo`. On the cluster, sessions cannot be told apart by user.
+- Every session is logged (who, where, when, how it ended) and its input and output are recorded for `SIMKIVO_TERMINAL_RECORD_DAYS` (30) days in `var/terminal/`. You can download your recordings from **Terminal sessions** on the Clusters page (asciicast; play them with `asciinema play`).
+- A terminal closes after 30 minutes without input or 8 hours in total. While it is open, its cluster is not stopped for being idle.
+
 ### 6.3 Start
 
 ```bash

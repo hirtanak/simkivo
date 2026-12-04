@@ -35,6 +35,41 @@ class CommandResult:
         return self
 
 
+class Shell(ABC):
+    """A pseudo-terminal session: raw bytes both ways (stderr arrives on the terminal)."""
+
+    @abstractmethod
+    async def read(self, n: int = 65536) -> bytes:
+        """Up to n bytes of output; b"" once the shell has ended."""
+
+    @abstractmethod
+    def write(self, data: bytes) -> None: ...
+
+    @abstractmethod
+    def resize(self, cols: int, rows: int) -> None: ...
+
+    @abstractmethod
+    async def close(self) -> None: ...
+
+
+class _SSHShell(Shell):
+    def __init__(self, proc: asyncssh.SSHClientProcess, transport: SSHTransport) -> None:
+        self.proc, self.transport = proc, transport
+
+    async def read(self, n: int = 65536) -> bytes:
+        return await self.proc.stdout.read(n)
+
+    def write(self, data: bytes) -> None:
+        self.proc.stdin.write(data)
+
+    def resize(self, cols: int, rows: int) -> None:
+        self.proc.change_terminal_size(cols, rows)
+
+    async def close(self) -> None:
+        self.proc.close()
+        await self.transport.close()
+
+
 class Transport(ABC):
     @abstractmethod
     async def run(self, cmd: str, check: bool = True, input: str | None = None) -> CommandResult:
@@ -53,6 +88,10 @@ class Transport(ABC):
 
     async def close(self) -> None:
         return None
+
+    async def open_shell(self, cols: int, rows: int, command: str | None = None) -> Shell:
+        """An interactive shell on a pseudo-terminal (the browser terminal)."""
+        raise TransportError(f"{type(self).__name__} has no interactive shell")
 
     async def __aenter__(self) -> Self:
         return self
@@ -178,6 +217,18 @@ class SSHTransport(Transport):
         conn = await self._connection()
         local_path.parent.mkdir(parents=True, exist_ok=True)
         await asyncssh.scp((conn, remote_path), str(local_path), recurse=True)
+
+    async def open_shell(self, cols: int, rows: int, command: str | None = None) -> Shell:
+        """Login shell (or `command`) on a PTY. Closing the shell closes this transport's
+        connection, so give each terminal its own SSHTransport. No agent or X11 forwarding."""
+        conn = await self._connection()
+        try:
+            proc = await conn.create_process(command, term_type="xterm-256color",
+                                             term_size=(cols, rows), encoding=None,
+                                             env={"LANG": "C.UTF-8"})
+        except asyncssh.Error as e:
+            raise TransportError(f"opening a shell on {self.host} failed: {e}") from e
+        return _SSHShell(proc, self)
 
     async def close(self) -> None:
         for conn in (self._conn, self._jump):

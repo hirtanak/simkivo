@@ -65,6 +65,8 @@ export interface Cluster {
   price_per_core_hour: number | null; max_tasks_per_node: number | null;
   /** solvers installed there; null = not declared (any product) */
   solvers?: string[] | null;
+  /** browser terminals open on it right now */
+  terminals?: number;
   /** yaml = clusters.yaml (read-only here); db = added on this page or by a cloud provisioner */
   source: "yaml" | "db";
   auto_stop_idle_minutes: number | null;
@@ -117,6 +119,30 @@ export interface JsonSchema {
 /** Live progress the API attaches to kpis while a long job runs. */
 export function progressOf(run: Run): { fraction?: number; done?: number } | undefined {
   return run.kpis?._progress as unknown as { fraction?: number; done?: number } | undefined;
+}
+
+/** Browser terminal (SIMKIVO_TERMINAL): who may open one and on which clusters. */
+export interface TerminalConfig {
+  enabled: boolean; clusters: string[]; record_days: number; idle_minutes: number; max_hours: number; open: number;
+}
+export interface TerminalTicket { ticket: string; title: string; node: string; host: string; user: string }
+export interface TerminalSessionInfo {
+  id: string; cluster: string; run_id: string | null; node: string; host: string; client_ip: string | null;
+  started_at: string; ended_at: string | null; end_reason: string | null; bytes_in: number; bytes_out: number;
+  recorded: boolean;
+}
+
+/** Opens the terminal of a cluster (or of a run's job directory / compute node) in a new tab. */
+export function openTerminal(cluster: string, runId?: string, node?: "compute"): void {
+  const q = new URLSearchParams({ cluster, ...(runId ? { run: runId } : {}), ...(node ? { node } : {}) });
+  window.open(`/terminal?${q}`, "_blank", "noopener");
+}
+
+/** The terminal settings for this login (fetched once per page). */
+export function useTerminalConfig(): TerminalConfig | null {
+  const [cfg, setCfg] = useState<TerminalConfig | null>(null);
+  useEffect(() => { api<TerminalConfig>("/terminal/config").then(setCfg).catch(() => setCfg(null)); }, []);
+  return cfg;
 }
 
 export const TERMINAL: RunState[] = ["COMPLETED", "FAILED", "CANCELLED", "ERROR"];

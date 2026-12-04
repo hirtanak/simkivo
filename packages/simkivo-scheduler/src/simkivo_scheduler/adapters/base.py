@@ -87,6 +87,14 @@ class SchedulerAdapter(ABC):
     @abstractmethod
     async def cancel(self, job_id: str) -> None: ...
 
+    async def head_node(self, job_id: str) -> str | None:
+        """Host name of the first node a running job has, or None."""
+        st = await self.status(job_id)
+        return await self.first_host(st.nodes) if st.nodes else None
+
+    async def first_host(self, nodes: str) -> str | None:
+        return nodes.split(",")[0].strip() or None
+
 
 def safe_name(name: str, max_len: int = 64) -> str:
     """Scheduler-safe job/dir name: starts with a letter, [A-Za-z0-9_-] only."""

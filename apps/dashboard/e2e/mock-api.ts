@@ -31,6 +31,7 @@ export class MockApi {
   servers: Json[] = [];
   cloudClusters: Json[] = [];
   operations: Json[] = [];
+  terminal: Json = { enabled: false, clusters: [], record_days: 30, idle_minutes: 30, max_hours: 8, open: 0 };
   calls: { method: string; path: string; body: unknown }[] = [];
   private seq = 0;
 
@@ -78,6 +79,13 @@ export class MockApi {
     if (path === "/cloud") return ok({ provisioners: [], servers: this.servers });
     if ((g = m(/^\/cloud\/servers\/([\w-]+)\/power$/))) return ok({ power: "running" });
     if (path === "/operations") return ok(this.operations);
+    if (path === "/terminal/config") return ok(this.terminal);
+    if (path === "/terminal/sessions") return ok([]);
+    if (path === "/terminal/tickets" && method === "POST") {
+      if (body.cluster === "stopped-cc") return ok({ detail: "stopped-cc is not running (STOPPED): start it on the Clusters page first" }, 409);
+      return ok({ ticket: "t-1", title: body.run_id ? `${body.cluster} · Box` : body.cluster as string,
+        node: body.node, host: "10.40.1.4", user: "cycleadmin" }, 201);
+    }
     if ((g = m(/^\/clusters\/([\w-]+)\/deploy-solvers$/)) && method === "POST") {
       const op = { id: this.id("op"), action: "deploy_solvers", target: g[1], state: "running",
         steps: [{ step: "solvers", state: "running", detail: "copy the solver wrappers and install OpenCourant" }],

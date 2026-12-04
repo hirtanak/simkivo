@@ -53,6 +53,9 @@ class PBSAdapter(SchedulerAdapter):
         # "123.server-hostname" — keep the full id, qstat/qdel accept it as-is.
         return stdout.strip().splitlines()[-1].strip()
 
+    async def first_host(self, nodes: str) -> str | None:
+        return first_exec_host(nodes)
+
     async def status(self, job_id: str) -> JobStatus:
         out = await self.transport.run(f"qstat -fx -F json {shlex.quote(job_id)}", check=False)
         if out.returncode != 0 or not out.stdout.strip():
@@ -61,6 +64,11 @@ class PBSAdapter(SchedulerAdapter):
 
     async def cancel(self, job_id: str) -> None:
         await self.transport.run(f"qdel {shlex.quote(job_id)}")
+
+
+def first_exec_host(exec_host: str) -> str | None:
+    """"ip-0A280106/0*4+ip-0A280105/0*4" -> "ip-0A280106"."""
+    return exec_host.split("+")[0].split("/")[0].strip() or None
 
 
 def parse_qstat_json(job_id: str, text: str) -> JobStatus:

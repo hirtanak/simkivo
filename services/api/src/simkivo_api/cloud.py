@@ -348,6 +348,17 @@ class CloudService:
             self._set_server(name, record={**self.server(name).record, **out})
         return self._start(owner, "build_image", name, work)
 
+    async def trust_node(self, cluster: str, host: str) -> None:
+        """Record a node's host key (read through the cluster's cloud server) before SSH to it."""
+        rec = self.registry.record(cluster)
+        if rec is None or not rec.cloud:
+            return
+        srv = self.server(rec.cloud["server"])
+        kh = self.registry.config.clusters[cluster].transport.known_hosts
+        if kh:
+            await self.provisioner(srv.kind).trust_host({**srv.record, "name": srv.name}, host,
+                                                        Path(kh).expanduser())
+
     async def node_problems(self, cluster: str) -> list[str]:
         """Nodes of a cloud cluster that fail to set up ([] for other clusters)."""
         rec = self.registry.record(cluster)

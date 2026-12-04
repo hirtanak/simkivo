@@ -167,3 +167,58 @@ test("new run: clusters without the product's solver cannot be chosen", async ({
   await page.getByLabel("Cluster").selectOption("dev-slurm");
   expect(errors).toEqual([]);
 });
+
+test("terminal: buttons open a new tab with a live shell; a stopped cluster offers to start it", async ({ page, context }) => {
+  const api = new MockApi();
+  api.terminal = { ...api.terminal, enabled: true, clusters: ["lab-u22"] };
+  api.cloudClusters.push({ name: "lab-u22", scheduler: "slurm", provider: "cyclecloud", source: "db",
+    description: "Azure CycleCloud slurm on lab", host: "10.40.1.4", defaults: {}, price_per_core_hour: 0.01,
+    max_tasks_per_node: 4, cloud_status: { state: "READY", busy: false }, terminals: 0 });
+  api.runs.push(run("r1", "Box", { cluster: "lab-u22", state: "RUNNING", workdir: "/shared/home/x/job", finished_at: null }));
+  const sent: string[] = [];
+  await context.routeWebSocket(/\/api\/terminal\/ws/, (ws) => {
+    ws.onMessage((m) => {
+      if (typeof m === "string") {
+        sent.push(m);
+        if (JSON.parse(m).type === "resize" && sent.length === 1) {
+          ws.send(JSON.stringify({ type: "status", state: "connected", detail: "lab-u22 · Box", session: "s1" }));
+          ws.send(Buffer.from("cycleadmin@scheduler:~/job$ "));
+        }
+      } else {
+        ws.send(Buffer.from(`echo:${Buffer.from(m).toString()}`));
+      }
+    });
+  });
+  const errors = await open(page, api, "/runs/r1");
+  await expect(page.getByRole("button", { name: "Terminal on compute node" })).toBeVisible();
+  const [tab] = await Promise.all([context.waitForEvent("page"), page.getByRole("button", { name: "Terminal", exact: true }).click()]);
+  await api.install(tab);
+  await expect(tab.getByText(/connected · lab-u22 · Box/)).toBeVisible();
+  await expect(tab.locator(".xterm-rows")).toContainText("cycleadmin@scheduler:~/job$");
+  await tab.locator(".terminal-box").click();
+  await tab.keyboard.type("ls");
+  await expect(tab.locator(".xterm-rows")).toContainText("echo:l");
+  expect(JSON.parse(sent[0])).toMatchObject({ type: "resize" });
+  const ticket = api.calls.find((c) => c.path === "/terminal/tickets");
+  expect(ticket?.body).toEqual({ cluster: "lab-u22", run_id: "r1", node: "scheduler" });
+
+  // a stopped cluster: no connection, a start button instead
+  const stopped = await context.newPage();
+  await api.install(stopped);
+  await stopped.goto("/terminal?cluster=stopped-cc");
+  await expect(stopped.getByText(/is not running/)).toBeVisible();
+  await expect(stopped.getByRole("button", { name: "Start stopped-cc" })).toBeVisible();
+  await expect(stopped.getByRole("button", { name: "Reconnect" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("terminal: no buttons unless the terminal is enabled for the login", async ({ page }) => {
+  const api = new MockApi();
+  api.cloudClusters.push({ name: "lab-u22", scheduler: "slurm", provider: "cyclecloud", source: "db",
+    description: "Azure", host: "10.40.1.4", defaults: {}, price_per_core_hour: 0.01, max_tasks_per_node: 4,
+    cloud_status: null });
+  const errors = await open(page, api, "/clusters");
+  await expect(page.getByText("Azure", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Terminal" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

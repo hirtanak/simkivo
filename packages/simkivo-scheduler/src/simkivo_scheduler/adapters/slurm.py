@@ -102,5 +102,10 @@ class SlurmAdapter(SchedulerAdapter):
             )
         return JobStatus(job_id=job_id, state=JobState.UNKNOWN)
 
+    async def first_host(self, nodes: str) -> str | None:
+        """Slurm node lists are compressed ("htc-[1-2]"): scontrol expands them."""
+        out = await self.transport.run(f"scontrol show hostnames {shlex.quote(nodes)}", check=False)
+        return next((ln.strip() for ln in out.stdout.splitlines() if ln.strip()), None)
+
     async def cancel(self, job_id: str) -> None:
         await self.transport.run(f"scancel {shlex.quote(job_id)}")

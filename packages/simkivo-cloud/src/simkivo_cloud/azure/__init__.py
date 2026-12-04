@@ -1016,6 +1016,9 @@ class AzureCycleCloud(CloudProvisioner):
         m = re.search(r"cluster-init stage .*", stage)
         return (m.group(0) if m else "cluster-init failed")[:300]
 
+    async def trust_host(self, server: dict[str, Any], host: str, known_hosts: Path) -> None:
+        await self._trust_node(server, host, known_hosts)
+
     async def _trust_node(self, server: dict[str, Any], host: str, known_hosts: Path) -> None:
         """Record a cluster node's host key, read through the CycleCloud VM."""
         t = self._cc(server)

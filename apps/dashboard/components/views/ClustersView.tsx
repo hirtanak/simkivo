@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import SchemaForm from "@/components/SchemaForm";
 import {
-  api, type CloudCheck, type CloudPlan, type CloudProvisionerInfo, type CloudServer, type Cluster,
-  type JsonSchema, type Operation,
+  api, openTerminal, useTerminalConfig, type CloudCheck, type CloudPlan, type CloudProvisionerInfo,
+  type CloudServer, type Cluster, type JsonSchema, type Operation, type TerminalSessionInfo,
 } from "@/lib/api";
 import { subscribe } from "@/lib/events";
 import { ago, fmt } from "@/lib/format";
@@ -70,6 +70,7 @@ export default function ClustersView() {
     });
   }, [reload]);
 
+  const term = useTerminalConfig();
   const prov = cloud?.provisioners[0];
   const running = ops.filter((o) => o.state === "running");
   const awake = (clusters ?? []).filter((c) => c.cloud_status?.state === "READY");
@@ -97,7 +98,8 @@ export default function ClustersView() {
       {error && <p className="error">{error}</p>}
       {awake.length > 0 && (
         <p className="card" style={{ margin: 0, borderColor: "var(--status-warning)" }}>
-          Running in the cloud (billed per hour): {awake.map((c) => c.name).join(", ")}.
+          Running in the cloud (billed per hour): {awake.map((c) => c.name
+            + (c.terminals ? ` (${c.terminals} terminal${c.terminals > 1 ? "s" : ""})` : "")).join(", ")}.
           Idle clusters stop on their own after their idle limit; stop them sooner below.
         </p>
       )}
@@ -155,12 +157,44 @@ export default function ClustersView() {
         </div>
       )}
 
+      {term?.enabled && <TerminalSessions recordDays={term.record_days} />}
+
       {!clusters && !error && <p className="muted">Loading…</p>}
       {clusters?.map((c) => (
-        <ClusterCard key={c.name} c={c} onChanged={reload}
+        <ClusterCard key={c.name} c={c} onChanged={reload} terminal={!!term?.clusters.includes(c.name)}
                      onOperation={(o) => start(o)} />
       ))}
     </div>
+  );
+}
+
+/** Your browser terminal sessions (newest first) with their recordings. */
+function TerminalSessions({ recordDays }: { recordDays: number }) {
+  const [list, setList] = useState<TerminalSessionInfo[] | null>(null);
+  const load = useCallback(() => { api<TerminalSessionInfo[]>("/terminal/sessions").then(setList).catch(() => setList([])); }, []);
+  return (
+    <details className="card" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) load(); }}>
+      <summary><b>Terminal sessions</b> <span className="muted">· recorded, kept {recordDays} days</span></summary>
+      {list === null ? <p className="muted">Loading…</p> : list.length === 0 ? <p className="muted">No sessions yet.</p> : (
+        <table className="data" style={{ marginTop: 8 }}>
+          <thead><tr><th>Started</th><th>Cluster</th><th>Node</th><th>Run</th><th>Ended</th><th>From</th><th>In / out</th><th /></tr></thead>
+          <tbody>
+            {list.map((t) => (
+              <tr key={t.id}>
+                <td className="secondary">{ago(t.started_at)}</td>
+                <td>{t.cluster}</td>
+                <td className="secondary">{t.node}</td>
+                <td>{t.run_id ? <a href={`/runs/${t.run_id}`}>{t.run_id}</a> : "–"}</td>
+                <td className="secondary">{t.ended_at ? t.end_reason : "open"}</td>
+                <td className="secondary num">{t.client_ip ?? "–"}</td>
+                <td className="num">{fmt(t.bytes_in / 1024)} / {fmt(t.bytes_out / 1024)} KB</td>
+                <td>{t.recorded && t.ended_at && <a href={`/api/terminal/sessions/${t.id}/recording`} download>Recording</a>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </details>
   );
 }
 
@@ -337,8 +371,8 @@ function ManualCluster({ onCancel, onDone }: { onCancel: () => void; onDone: () 
   );
 }
 
-function ClusterCard({ c, onChanged, onOperation }: {
-  c: Cluster; onChanged: () => void; onOperation: (o: Promise<Operation>) => void;
+function ClusterCard({ c, onChanged, onOperation, terminal }: {
+  c: Cluster; onChanged: () => void; onOperation: (o: Promise<Operation>) => void; terminal: boolean;
 }) {
   const [state, setState] = useState<ProviderState | null>(null);
   const [items, setItems] = useState<CheckItem[] | null>(null);
@@ -387,6 +421,8 @@ function ClusterCard({ c, onChanged, onOperation }: {
         <div className="row">
           {cloud && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/start`, { method: "POST" }))}>Start</button>}
           {cloud && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/stop`, { method: "POST" }))}>Stop</button>}
+          {terminal && <button title="Open a shell on the scheduler node in a new tab (SSH through the CycleCloud VM; the session is recorded)"
+                               onClick={() => openTerminal(c.name)}>Terminal</button>}
           <button onClick={check} disabled={busy}>{busy ? "Checking…" : "Run check"}</button>
           <button title="Copy the solver wrappers to the cluster and install OpenCourant there"
             onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/deploy-solvers`,

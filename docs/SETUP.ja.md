@@ -251,6 +251,11 @@ uv run simkivo --config examples/clusters.yaml check dev-slurm
 
 クラスタのカードの **Deploy solvers** は、ソルバーのラッパーを配置し直し（Simkivo の更新後や、手で追加したクラスタに）、OpenCourant を導入します。
 
+**ブラウザのターミナル（任意）。** `local.env` で `SIMKIVO_TERMINAL=on` とし、`SIMKIVO_TERMINAL_USERS` に自分のログイン名を入れると、Azure CycleCloud のクラスタのカードとそのランに **Terminal** ボタンが出ます（実行中のランには **Terminal on compute node** も出ます）。ボタンを押すとブラウザの別タブでシェルが開きます。開く場所はスケジューラノード（ランから開いた場合はそのジョブのディレクトリ）で、CycleCloud VM 経由の SSH で接続します。ネットワークに新しく開く口はありません。
+- 使える人は全員、クラスタの管理ユーザー（`sudo` 可）になります。クラスタ側では、誰の操作か区別できません。
+- すべてのセッションを記録します（誰が・どこに・いつ・どう終わったか）。入出力も `SIMKIVO_TERMINAL_RECORD_DAYS`（30）日間 `var/terminal/` に保存します。自分の記録は Clusters 画面の **Terminal sessions** からダウンロードできます（asciicast 形式。`asciinema play` で再生）。
+- 入力が 30 分ない場合、または合計 8 時間で切断します。開いている間、そのクラスタはアイドル停止しません。
+
 ### 6.3 起動
 
 ```bash

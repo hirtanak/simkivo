@@ -187,3 +187,11 @@ async def test_deploy_skips_a_read_only_solvers_root(tmp_path):
     lines = []
     await deploy_solvers(make_cluster("slurm", t), tmp_path, log=lines.append)
     assert "read-only" in lines[-1] and not any("rm -rf" in c for c in t.commands)
+
+
+async def test_head_node_of_a_running_job():
+    from simkivo_scheduler.adapters.pbs import first_exec_host
+    assert first_exec_host("ip-0A280106/0*4+ip-0A280105/0*4") == "ip-0A280106"
+    t = FakeTransport([("scontrol show job", ok("JobId=7 JobState=RUNNING NodeList=htc-[1-2] ExitCode=0:0\n")),
+                       ("scontrol show hostnames", ok("htc-1\nhtc-2\n"))])
+    assert await make_cluster("slurm", t).adapter.head_node("7") == "htc-1"

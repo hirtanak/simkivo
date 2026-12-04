@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import LineChart from "@/components/LineChart";
 import MeshViewer, { type MeshData } from "@/components/MeshViewer";
 import StatusBadge from "@/components/StatusBadge";
-import { api, TERMINAL, useJson, useRun, useRuns, type Product, type Run, type Usage } from "@/lib/api";
+import { api, openTerminal, TERMINAL, useJson, useRun, useRuns, useTerminalConfig, type Product, type Run, type Usage } from "@/lib/api";
 import { chartsFor, type SeriesData } from "@/lib/charts";
 import { duration, fmt, kpiLabel } from "@/lib/format";
 
@@ -29,6 +29,7 @@ export default function RunDetailView() {
   const { runs: allRuns } = useRuns();
   const [log, setLog] = useState("");
   const [restarting, setRestarting] = useState<"retry" | "resume" | null>(null);
+  const termCfg = useTerminalConfig();
 
   const terminal = run ? TERMINAL.includes(run.state) : false;
   useEffect(() => {
@@ -54,6 +55,8 @@ export default function RunDetailView() {
   const followUps = (allRuns ?? []).filter((r) => r.restart_of === run.id);
   // a resume needs a product that can continue, a job directory, and no continuation yet
   // (a chain always continues from its newest run)
+  // browser terminal: enabled for this login, on this run's (cloud) cluster, once it has a job directory
+  const shell = !!termCfg?.clusters.includes(run.cluster) && !!run.workdir;
   const canResume = !!product?.resumable && run.state !== "COMPLETED" && !!run.job_id && terminal
     && !followUps.some((r) => r.restart_mode === "resume");
   async function remove() {
@@ -88,6 +91,12 @@ export default function RunDetailView() {
             <button className={run.state !== "COMPLETED" && !canResume ? "primary" : undefined}
                     onClick={() => setRestarting("retry")} title="Build a fresh case and run it again">Retry…</button>)}
           {terminal && <button onClick={remove}>Delete</button>}
+          {shell && (
+            <button title="Open a shell in this run's job directory on the scheduler node (new tab, recorded)"
+                    onClick={() => openTerminal(run.cluster, run.id)}>Terminal</button>)}
+          {shell && run.state === "RUNNING" && (
+            <button title="Open a shell on the first compute node of the running job (new tab, recorded)"
+                    onClick={() => openTerminal(run.cluster, run.id, "compute")}>Terminal on compute node</button>)}
           <Link className="btn" href={`/chat?run=${run.id}`}>Ask in chat</Link>
           <Link className="btn" href={`/runs/new`}>New run</Link>
         </div>

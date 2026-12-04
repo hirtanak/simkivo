@@ -131,6 +131,9 @@ class CloudProvisioner(ABC):
         into the server record (e.g. {"node_image": ...})."""
         raise CloudError(f"{self.title} cannot build node images")
 
+    async def trust_host(self, server: dict[str, Any], host: str, known_hosts: Path) -> None:
+        """Record the host key of a node reached through the server (before SSH to it)."""
+
     async def node_problems(self, server: dict[str, Any], cloud: dict[str, Any]) -> list[str]:
         """Nodes of a cluster whose software setup failed or keeps failing, one line each."""
         return []

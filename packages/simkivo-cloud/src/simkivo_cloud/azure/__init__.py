@@ -99,13 +99,15 @@ class ClusterSpec(BaseModel):
     compute_vm_size: str = Field("auto", title="Compute VM size (auto: AMD newest first)")
     max_compute_nodes: int = Field(2, ge=1, le=100, title="Maximum compute nodes")
     spot: bool = Field(True, title="Spot compute nodes (much cheaper, can be evicted)")
-    os: Literal["ubuntu22-hpc", "ubuntu24-hpc", "alma8-hpc", "alma9-hpc", "rocky9", "custom"] | None = Field(
-        None, title="Node OS (blank: Ubuntu 22.04 HPC for Slurm, AlmaLinux 8 HPC for OpenPBS)")
+    os: Literal["ubuntu22", "ubuntu22-hpc", "ubuntu24-hpc", "alma8-hpc", "alma9-hpc", "rocky9",
+                "custom"] | None = Field(
+        None, title="Node OS (blank: Ubuntu 22.04 for Slurm, AlmaLinux 8 HPC for OpenPBS; the HPC "
+                    "images are for InfiniBand sizes and get no OpenFOAM)")
     image: str | None = Field(None, title="Image URN when OS is custom (publisher:offer:sku:version)")
     idle_stop_minutes: int | None = Field(60, ge=10, title="Stop the cluster after this many idle minutes")
     # the templates' own defaults are large (up to 1 TB); kept small unless asked
     install_openfoam: bool = Field(True, title="Install OpenFOAM v2606 and Open MPI on every node "
-                                   "(Ubuntu nodes; adds a few minutes to a node's first boot)")
+                                   "(plain Ubuntu nodes; adds a few minutes to a node's first boot)")
     sched_disk_gb: int = Field(64, ge=32, le=4096, title="Scheduler data disk (GB, /sched)")
     shared_disk_gb: int = Field(128, ge=32, le=32768, title="Shared home disk (GB, /shared)")
 
@@ -113,6 +115,8 @@ class ClusterSpec(BaseModel):
 # Node OS choices: Azure HPC images (MPI stacks preinstalled as environment modules) and
 # RHEL-compatible ones. Images from third-party publishers carry Marketplace terms.
 NODE_IMAGES: dict[str, tuple[str, bool]] = {  # os -> (image URN, has Marketplace terms)
+    # plain Ubuntu, as on the dev clusters: OpenFOAM's packages and the OS Open MPI install cleanly
+    "ubuntu22": ("Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2:latest", False),
     "ubuntu22-hpc": ("microsoft-dsvm:ubuntu-hpc:2204:latest", False),
     "ubuntu24-hpc": ("microsoft-dsvm:ubuntu-hpc:2404:latest", False),
     "alma8-hpc": ("almalinux:almalinux-hpc:8_10-hpc-gen2:latest", True),
@@ -124,7 +128,7 @@ NODE_IMAGES: dict[str, tuple[str, bool]] = {  # os -> (image URN, has Marketplac
 def node_os(c: ClusterSpec) -> str:
     """The node OS, defaulted per scheduler. CycleCloud's OpenPBS project installs with yum,
     so OpenPBS needs a RHEL-compatible OS."""
-    os_ = c.os or ("alma8-hpc" if c.scheduler == "pbs" else "ubuntu22-hpc")
+    os_ = c.os or ("alma8-hpc" if c.scheduler == "pbs" else "ubuntu22")
     if c.scheduler == "pbs" and os_.startswith("ubuntu"):
         raise CloudError("OpenPBS on CycleCloud installs with yum: choose a RHEL-compatible node "
                          "OS (alma8-hpc, alma9-hpc, rocky9)")
@@ -141,9 +145,10 @@ def node_image(c: ClusterSpec) -> tuple[str, bool | None]:
 
 
 # CycleCloud cluster-init project that prepares every node for Simkivo's solvers: OpenFOAM v2606
-# from openfoam.com (as on the dev clusters), which brings the OS Open MPI. RHEL-family nodes have
-# no package and are skipped (OpenCourant runs there with HPC-X).
-PROJECT_VERSION = "1.0.1"
+# from openfoam.com (as on the dev clusters), which brings the OS Open MPI. Only plain Ubuntu:
+# RHEL-family nodes have no package, and on the Azure HPC images the OS Open MPI's libraries
+# (libucx0) replace the DOCA OFED stack, which breaks InfiniBand and can kill the node's setup.
+PROJECT_VERSION = "1.0.2"
 PROJECT_INI = f"""[project]
 name = simkivo
 version = {PROJECT_VERSION}
@@ -157,6 +162,10 @@ if [ "$ID" != ubuntu ]; then
   echo "simkivo: no OpenFOAM package for $ID; skipped"
   exit 0
 fi
+if [ -d /opt/azurehpc ]; then
+  echo "simkivo: Azure HPC image: OpenFOAM's Open MPI would replace its InfiniBand stack; skipped"
+  exit 0
+fi
 if [ ! -d /usr/lib/openfoam/openfoam2606 ]; then
   export DEBIAN_FRONTEND=noninteractive
   install -d /etc/apt/keyrings
@@ -165,8 +174,8 @@ if [ ! -d /usr/lib/openfoam/openfoam2606 ]; then
     > /etc/apt/sources.list.d/openfoam.list
   apt-get update -q
   dpkg --configure -a  # an interrupted earlier attempt would block apt (and CycleCloud's own installs)
-  # the Azure HPC images mark libopenmpi-dev as provided (hpcx-provides-doca-ofed-deps), so it
-  # must be named: without it the "mpi" alternative is missing and libhdf5-openmpi-dev fails
+  # named explicitly: an image may mark them as provided by another package, and without the real
+  # ones the "mpi" alternative is missing and libhdf5-openmpi-dev fails to configure
   apt-get install -y -q --no-install-recommends openmpi-bin libopenmpi-dev openfoam2606-default
 fi
 """
@@ -478,9 +487,9 @@ class AzureCycleCloud(CloudProvisioner):
             f"create the cluster from the {c.scheduler} template on the CycleCloud server",
             "start it and wait for the scheduler node",
             "register it in Simkivo (SSH through the CycleCloud VM)",
-        ], warnings=warnings + ([("OpenFOAM is installed only on Ubuntu nodes: this cluster runs "
-                                  "OpenCourant only.")]
-                                if c.install_openfoam and not node_os(c).startswith("ubuntu")
+        ], warnings=warnings + ([("OpenFOAM is installed only on plain Ubuntu nodes (ubuntu22): this "
+                                  "cluster runs OpenCourant only.")]
+                                if c.install_openfoam and node_os(c) != "ubuntu22"
                                 else []) + ([(f"The node image {node_image(c)[0]} has Azure Marketplace terms; "
                                  "creating the cluster accepts them for the subscription.")]
                                 if node_image(c)[1] else []) + ([] if c.idle_stop_minutes else [
@@ -575,6 +584,7 @@ class AzureCycleCloud(CloudProvisioner):
                   "public_ip": out["publicIp"], "private_ip": out["privateIp"],
                   "vm_name": out["vmName"], "storage": out["storageName"],
                   "principal_id": out["principalId"], "compute_subnet_id": out["computeSubnetId"],
+                  "compute_subnet_cidr": s.compute_subnet_cidr,
                   "allowed_ip": allowed, "url": f"https://{out['publicIp']}/", "image": s.image,
                   "created_at": datetime.now(UTC).isoformat()}
         (d / "server.json").write_text(json.dumps(record, indent=1))
@@ -899,9 +909,13 @@ class AzureCycleCloud(CloudProvisioner):
             "max_tasks_per_node": vcpus,
             "price_per_core_hour": round(price / vcpus, 6) if price and vcpus else None,
             "auto_stop_idle_minutes": c.idle_stop_minutes,
-            "env": {"SIMKIVO_MPIRUN_FLAGS": ""},
-            # Ubuntu nodes get the OS Open MPI with OpenFOAM; otherwise the HPC image's module
-            **({} if c.install_openfoam and node_os(c).startswith("ubuntu")
+            # MPI over the compute subnet only: every node also has docker0 (172.17.0.1), and Open
+            # MPI's TCP transport mixes the nodes up through it (the job hangs)
+            "env": {"SIMKIVO_MPIRUN_FLAGS": " ".join(
+                f"--mca {k}_tcp_if_include {server.get('compute_subnet_cidr', ServerSpec().compute_subnet_cidr)}"
+                for k in ("btl", "oob"))},
+            # plain Ubuntu nodes get the OS Open MPI with OpenFOAM; otherwise the HPC image's module
+            **({} if c.install_openfoam and node_os(c) == "ubuntu22"
                else {"modules": ["mpi/openmpi"]}),
             "cyclecloud": {"cluster_name": name, "url": server["url"],
                            "ssh": {"type": "ssh", "host": server["public_ip"],

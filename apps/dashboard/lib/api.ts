@@ -338,6 +338,9 @@ export interface Estimate {
 export interface Study extends RunCounts {
   id: string;
   name: string;
+  owner_id: string;
+  /** the signed-in user's access: owner, or as shared (editor / viewer) */
+  role?: "owner" | "editor" | "viewer" | null;
   product: string;
   /** the study's objectives, or the product's defaults when objectives_set is false */
   objectives: string[];

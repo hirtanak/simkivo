@@ -62,6 +62,7 @@ export default function StudiesView() {
               <span className="muted" style={{ fontSize: 11 }}>
                 {productOf(s.product)?.title ?? s.product} · {s.completed}/{s.runs} runs
                 {s.active ? ` · ${s.active} running` : ""}{s.status !== "active" ? ` · ${STATUS_LABEL[s.status]}` : ""}
+                {s.role && s.role !== "owner" ? ` · shared by ${s.owner_id} (${s.role})` : ""}
               </span>
             </Link>
           ))}
@@ -155,6 +156,7 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
   const [study, setStudy] = useState<Study | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState<{ parent?: string } | null>(null);
+  const [sharing, setSharing] = useState(false);
   const [chats, setChats] = useState<ChatSummary[]>([]);
 
   const reload = useCallback(() => {
@@ -182,6 +184,9 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
     for (const [k, v] of Object.entries(q)) { if (v === null) u.delete(k); else u.set(k, v); }
     router.push(`/studies?${u.toString()}`);
   };
+
+  const owner = !study?.role || study.role === "owner";
+  const canEdit = owner || study?.role === "editor";
 
   async function patch(body: Partial<Study>) {
     try {
@@ -214,16 +219,21 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
             {" · baseline: "}{baseline ? <Link href={`/runs/${baseline.id}`}>{baseline.label}</Link> : "none"}
           </span>
           {study.description && <p className="secondary" style={{ margin: "4px 0 0" }}>{study.description}</p>}
-          <BudgetLine study={study} onSave={(budget) => patch({ budget } as Partial<Study>)} />
+          <BudgetLine study={study} canEdit={owner} onSave={(budget) => patch({ budget } as Partial<Study>)} />
+          {!owner && <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
+            Shared with you by {study.owner_id} as {study.role}{study.role === "viewer" ? ": you can look, not change" : ""}.</p>}
         </div>
         <div className="row">
-          <select value={study.status} aria-label="Study status"
+          <select value={study.status} aria-label="Study status" disabled={!canEdit}
                   onChange={(e) => patch({ status: e.target.value as Study["status"] })}>
             {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
-          <button className="ghost" onClick={remove}>Delete</button>
+          {owner && <button onClick={() => setSharing((v) => !v)}>Share</button>}
+          {owner && <button className="ghost" onClick={remove}>Delete</button>}
         </div>
       </div>
+
+      {sharing && owner && <SharePanel studyId={id} onClose={() => setSharing(false)} />}
 
       <div className="row" role="tablist">
         <button role="tab" aria-selected={tab === "trials"} className={tab === "trials" ? "primary" : ""}
@@ -253,7 +263,7 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
           <div className="card table-wrap">
             <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
               <h2 style={{ margin: 0 }}>Trials</h2>
-              <button className="primary" onClick={() => setForm({})}>New trial</button>
+              {canEdit && <button className="primary" onClick={() => setForm({})}>New trial</button>}
             </div>
             <table className="data">
               <thead>
@@ -282,7 +292,7 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
                     <td className="secondary" style={{ whiteSpace: "normal", maxWidth: 320 }}>
                       {t.note}{t.chat_session_id && <> <Link href={`/chat?id=${t.chat_session_id}`}>(chat)</Link></>}
                     </td>
-                    <td><button className="ghost" disabled={t.completed === 0} title="New trial around the best designs of this one"
+                    <td><button className="ghost" disabled={t.completed === 0 || !canEdit} title="New trial around the best designs of this one"
                                 onClick={() => setForm({ parent: t.id })}>Refine →</button></td>
                   </tr>
                 ))}
@@ -307,8 +317,67 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
 }
 
 /** Spending and run count against the study's limits, with an inline editor. */
-function BudgetLine({ study, onSave }: {
-  study: Study; onSave: (b: Partial<Budget> | null) => void;
+/** Who else sees (viewer) or extends (editor) the study: users or groups. */
+function SharePanel({ studyId, onClose }: { studyId: string; onClose: () => void }) {
+  type Member = { type: "user" | "group"; principal: string; role: "viewer" | "editor" };
+  const [members, setMembers] = useState<Member[] | null>(null);
+  const [dir, setDir] = useState<{ users: { id: string; name: string }[]; groups: string[] }>({ users: [], groups: [] });
+  const [add, setAdd] = useState<Member>({ type: "user", principal: "", role: "viewer" });
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api<Member[]>(`/studies/${studyId}/members`).then(setMembers).catch((e) => setError(String(e)));
+    api<typeof dir>("/directory").then(setDir).catch(() => {});
+  }, [studyId]);
+  async function save(next: Member[]) {
+    try {
+      setMembers(await api<Member[]>(`/studies/${studyId}/members`, { method: "PUT", body: JSON.stringify({ members: next }) }));
+      setError("");
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }
+  const options = add.type === "user" ? dir.users.map((u) => u.id) : dir.groups;
+  return (
+    <div className="card stack" style={{ gap: 8 }}>
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <h2 style={{ margin: 0 }}>Share this study</h2>
+        <button className="ghost" onClick={onClose}>Close</button>
+      </div>
+      <span className="secondary" style={{ fontSize: 13 }}>
+        Viewers see the trials, runs and results. Editors also add trials and retry runs (their runs count in this
+        study&apos;s budget). Only you change the budget, sharing, or delete the study. Chats stay private unless shared one by one.
+      </span>
+      {members === null ? <p className="muted">Loading…</p> : members.length === 0 ? <p className="muted" style={{ margin: 0 }}>Not shared.</p> : (
+        <table className="data" style={{ width: "auto" }}>
+          <tbody>
+            {members.map((m) => (
+              <tr key={`${m.type}:${m.principal}`}>
+                <td className="secondary">{m.type}</td><td>{m.principal}</td>
+                <td><select aria-label={`Role of ${m.principal}`} value={m.role}
+                            onChange={(e) => save(members.map((x) => (x === m ? { ...x, role: e.target.value as Member["role"] } : x)))}>
+                  <option value="viewer">viewer</option><option value="editor">editor</option></select></td>
+                <td><button className="link" onClick={() => save(members.filter((x) => x !== m))}>Remove</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="row" style={{ gap: 8 }}>
+        <select aria-label="Share with" value={add.type} onChange={(e) => setAdd({ ...add, type: e.target.value as Member["type"], principal: "" })}>
+          <option value="user">User</option><option value="group">Group</option></select>
+        <input list="share-principals" aria-label="Name" placeholder={add.type === "user" ? "login name" : "group"}
+               value={add.principal} onChange={(e) => setAdd({ ...add, principal: e.target.value })} />
+        <datalist id="share-principals">{options.map((o) => <option key={o} value={o} />)}</datalist>
+        <select aria-label="Role" value={add.role} onChange={(e) => setAdd({ ...add, role: e.target.value as Member["role"] })}>
+          <option value="viewer">viewer</option><option value="editor">editor</option></select>
+        <button className="primary" disabled={!add.principal.trim()}
+                onClick={() => { save([...(members ?? []), { ...add, principal: add.principal.trim() }]); setAdd({ ...add, principal: "" }); }}>Add</button>
+      </div>
+      {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
+    </div>
+  );
+}
+
+function BudgetLine({ study, onSave, canEdit }: {
+  study: Study; onSave: (b: Partial<Budget> | null) => void; canEdit: boolean;
 }) {
   const b = study.budget;
   const [editing, setEditing] = useState(false);
@@ -348,9 +417,9 @@ function BudgetLine({ study, onSave }: {
         {" · "}{b.runs} of {b.max_runs} runs · {fmt(b.core_hours)} core-h
       </span>
       {!b.custom && <span className="muted">(defaults)</span>}
-      <button className="link" onClick={() => {
+      {canEdit && <button className="link" onClick={() => {
         setCost(String(b.max_cost_usd)); setRuns(String(b.max_runs)); setEditing(true);
-      }}>Edit</button>
+      }}>Edit</button>}
     </div>
   );
 }

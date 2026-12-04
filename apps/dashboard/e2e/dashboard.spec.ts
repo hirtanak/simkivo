@@ -298,3 +298,28 @@ test("login: single sign-on button keeps where to go back, and shows why a sign-
   await expect(page.getByLabel("Password")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("studies: a viewer of a shared study sees it but cannot change it; the owner shares", async ({ page }) => {
+  const api = new MockApi();
+  api.studies.push({ id: "s1", name: "Shared box", product: "crashbox", budget: null, owner_id: "alice", role: "viewer",
+                     trials: [{ id: "t1", study_id: "s1", seq: 1, kind: "doe", label: "T1 doe", spec: {}, note: "" }] },
+                   { id: "s2", name: "My box", product: "crashbox", budget: null, trials: [] });
+  const errors = await open(page, api, "/studies?id=s1");
+  await expect(page.getByText("Shared with you by alice as viewer: you can look, not change.")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Shared box.*shared by alice \(viewer\)/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New trial" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Share" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Delete" })).toHaveCount(0);
+
+  await page.goto("/studies?id=s2");
+  await page.getByRole("button", { name: "Share" }).click();
+  await expect(page.getByText("Not shared.")).toBeVisible();
+  await page.getByLabel("Share with").selectOption("group");
+  await page.getByLabel("Name").fill("cfd-team");
+  await page.getByLabel("Role", { exact: true }).selectOption("editor");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByRole("cell", { name: "cfd-team" })).toBeVisible();
+  const put = api.calls.find((c) => c.method === "PUT" && c.path === "/studies/s2/members")!;
+  expect(put.body).toEqual({ members: [{ type: "group", principal: "cfd-team", role: "editor" }] });
+  expect(errors).toEqual([]);
+});

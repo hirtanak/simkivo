@@ -40,7 +40,7 @@ from .events import Broker
 from .products import PRODUCTS
 from .runner import Runner, _public
 from .studies import MAX_TRIAL as MAX_STUDY
-from .studies import Studies, owned_run, plan_designs, resolve_design
+from .studies import Studies, plan_designs, resolve_design
 
 log = logging.getLogger(__name__)
 MAX_STEPS = 12
@@ -325,8 +325,8 @@ class Toolbox:
         ]}
 
     def _run(self, run_id: str) -> Run:
-        try:
-            return owned_run(self.runner.db, self.owner, run_id)
+        try:  # the user's runs and those of studies shared with them
+            return self.studies.readable_run(self.owner, run_id)
         except ValueError:
             raise ValueError(f"run {run_id!r} not found; use list_runs to find ids") from None
 
@@ -543,8 +543,18 @@ class Toolbox:
                           + (f"&prefix={quote(label_prefix)}" if label_prefix else "")),
         }
 
+    def _run_to_change(self, run_id: str) -> Run:
+        """Cancel and retry: the user's own run, or one in a study they edit."""
+        run = self._run(run_id)
+        if run.owner_id != self.owner:
+            st = self._study(run.study_id) if run.study_id else None
+            if st is None or self.studies.role(self.owner, st) not in ("owner", "editor"):
+                raise ValueError(f"run {run.label!r} belongs to {run.owner_id}; "
+                                 "only they or an editor of its study can change it")
+        return run
+
     async def restart_run(self, run_id: str, mode: str, walltime: str | None = None) -> dict:
-        old = self._run(run_id)
+        old = self._run_to_change(run_id)
         if old.study_id:
             self.studies.check_budget(self.owner, self._study(old.study_id), old.cluster,
                                       old.ntasks, 1, walltime or old.walltime)
@@ -553,7 +563,7 @@ class Toolbox:
                 "hint": "call wait_for_runs to get the KPIs once it finishes"}
 
     async def cancel_run(self, run_id: str) -> dict:
-        run = await self.runner.cancel(self._run(run_id).id)
+        run = await self.runner.cancel(self._run_to_change(run_id).id)
         return {"run_id": run.id, "state": run.state}
 
     def preview(self, call: ToolCall) -> dict:
@@ -615,9 +625,10 @@ class Toolbox:
                     "estimated_cost_usd": est.get("cost_usd"),
                     "budget_remaining_usd": (est.get("budget") or {}).get("remaining_usd")}
         if call.name == "restart_run":
-            run = self.runner.db.get(a["run_id"])
-            if run is None or run.owner_id != self.owner:
-                return {"error": f"run {a['run_id']!r} not found"}
+            try:
+                run = self._run(a["run_id"])
+            except ValueError as e:
+                return {"error": str(e)}
             p = PRODUCTS[run.product]
             if a["mode"] == "resume" and not p.resumable:
                 return {"error": f"{p.title} cannot resume; use mode retry"}
@@ -725,6 +736,7 @@ class ChatService:
     def __init__(self, store: ChatStore, runner: Runner, broker: Broker,
                  provider_factory: Callable[..., LLMProvider] = default_provider) -> None:
         self.store, self.runner, self.broker = store, runner, broker
+        self.groups_of = lambda _user: set()  # set by the app: shared studies via groups
         self._provider_factory = provider_factory
         self._providers: dict[tuple[str, str], LLMProvider] = {}
         self._tasks: dict[str, asyncio.Task] = {}
@@ -790,6 +802,7 @@ class ChatService:
         calls = [ToolCall(c["id"], c["name"], c["arguments"]) for c in chat.pending["calls"]]
         chat = self.store.update(chat_id, pending=None)
         toolbox = Toolbox(self.runner, chat.owner_id, chat)
+        toolbox.studies.groups_of = self.groups_of
         first, rest = calls[0], calls[1:]
         if approved:
             chat = await self._execute(chat, toolbox, first)
@@ -843,6 +856,7 @@ class ChatService:
     async def _loop(self, chat_id: str) -> None:
         chat = self.store.get(chat_id)
         toolbox = Toolbox(self.runner, chat.owner_id, chat)
+        toolbox.studies.groups_of = self.groups_of
         specs = [t.spec for t in toolbox.tools.values()]
         system = system_prompt(self.runner, study_context(toolbox))
         try:

@@ -73,6 +73,9 @@ def user_command(argv: list[str]) -> int:
     e = sub.add_parser("email", help="set the email a single sign-on account is linked by")
     e.add_argument("name")
     e.add_argument("email")
+    g = sub.add_parser("groups", help="set a local user's groups (single sign-on users get theirs at sign-in)")
+    g.add_argument("name")
+    g.add_argument("groups", help="comma-separated, empty to clear")
     args = ap.parse_args(argv)
 
     auth = _auth()
@@ -85,6 +88,12 @@ def user_command(argv: list[str]) -> int:
         elif args.cmd == "role":
             auth.update_user(args.name, role=args.role)
             print(f"{args.name} is now {args.role}")
+        elif args.cmd == "groups":
+            if auth.get_user(args.name) is None:
+                raise KeyError(args.name)
+            groups = {x.strip() for x in args.groups.split(",") if x.strip()}
+            auth.set_groups(args.name, groups)
+            print(f"{args.name}: {', '.join(sorted(groups)) or '(no groups)'}")
         elif args.cmd == "email":
             auth.update_user(args.name, email=args.email)
             print(f"{args.name} will be linked to the single sign-on account with {args.email}")

@@ -29,6 +29,7 @@ export class MockApi {
       pricing_usd_per_mtok: { input: 0, output: 0 } }] };
   maxRuns = 1000;
   servers: Json[] = [];
+  members: Record<string, Json[]> = {};
   authConfig: Json = { password: true, oidc: null };
   disks: Json[] = [];
   provisioners: Json[] = [{ kind: "azure-cyclecloud", title: "Azure CycleCloud",
@@ -57,7 +58,7 @@ export class MockApi {
       trials_count: s.trials.length, trial_seq: Object.fromEntries(s.trials.map((t) => [t.id, t.seq])),
       budget: { max_cost_usd: 100, max_runs: max, custom: !!s.budget, runs: runs.length, spent_usd: 0,
                 committed_usd: 0, remaining_usd: 100, core_hours: done.length * 0.02 },
-      unassigned_runs: 0, created_at: NOW, updated_at: NOW,
+      unassigned_runs: 0, created_at: NOW, updated_at: NOW, owner_id: s.owner_id ?? "tester", role: s.role ?? "owner",
       trials: detail ? s.trials.map((t) => ({ ...t, ...counts(runs.filter((r) => r.trial_id === t.id)) })) : undefined };
   }
 
@@ -143,6 +144,11 @@ export class MockApi {
       this.studies.unshift(s);
       return ok(this.studyView(s), 201);
     }
+    if ((g = m(/^\/studies\/(\w+)\/members$/))) {
+      if (method === "PUT") this.members[g[1]] = (body as { members: Json[] }).members;
+      return ok(this.members[g[1]] ?? []);
+    }
+    if (path === "/directory") return ok({ users: [{ id: "tester", name: "tester" }, { id: "bob", name: "Bob" }], groups: ["cfd-team"] });
     if ((g = m(/^\/studies\/(\w+)$/))) {
       const s = this.studies.find((x) => x.id === g![1]);
       if (!s) return ok({ detail: "study not found" }, 404);

@@ -40,7 +40,7 @@ from .autostop import AutoStop
 from .chat import ChatService, default_kind, default_model
 from .cloud import CloudService
 from .clusters import ClusterRegistry
-from .db import ChatSession, ChatStore, Database, Run
+from .db import ChatSession, ChatStore, Database, Run, Study
 from .events import Broker
 from .oidc import OIDC, TXN_COOKIE, OIDCError, OIDCSettings
 from .products import PRODUCTS
@@ -107,6 +107,16 @@ class TrialCreate(BaseModel):
     label: str = Field("", max_length=200)
     note: str = Field("", max_length=4000)
     array: bool = True  # several designs as one job array where the cluster allows it
+
+
+class StudyMember(BaseModel):
+    type: str = Field(pattern="^(user|group)$")
+    principal: str = Field(min_length=1, max_length=200)
+    role: str = Field(pattern="^(viewer|editor)$")
+
+
+class StudyMembers(BaseModel):
+    members: list[StudyMember] = Field(default_factory=list, max_length=200)
 
 
 class TrialPatch(BaseModel):
@@ -207,6 +217,8 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         runner.node_check = app.state.cloud.node_problems
         app.state.autostop.start()
         app.state.auth = Auth(db, load_secret(data_dir))
+        app.state.studies.groups_of = app.state.auth.groups
+        chats.groups_of = app.state.auth.groups
         # SIMKIVO_AUTH: password | oidc | both (default: both when OIDC is configured)
         oidc_settings = OIDCSettings.from_env()
         app.state.oidc = (oidc_factory or OIDC)(oidc_settings, load_secret(data_dir)) if oidc_settings else None
@@ -320,12 +332,27 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                 "sso": bool(u.oidc_subject)}
 
     def get_run(run_id: str, request: Request, user: UserDep) -> Run:
-        run = request.app.state.db.get(run_id)
-        if run is None or run.owner_id != user:
-            raise HTTPException(404, "run not found")
-        return run
+        """A run the user may read: their own, or one in a study shared with them."""
+        try:
+            return request.app.state.studies.readable_run(user, run_id)
+        except ValueError:
+            raise HTTPException(404, "run not found") from None
 
     RunDep = Annotated[Run, Depends(get_run)]
+
+    def run_for_change(request: Request, run: Run, user: str, owner_only: bool = False) -> None:
+        """Cancel and retry: the run's owner, or an editor of its study. Delete: the owner."""
+        if run.owner_id == user:
+            return
+        if not owner_only and run.study_id:
+            svc = request.app.state.studies
+            with request.app.state.db.session() as s:
+                st = s.get(Study, run.study_id)
+            if st is not None and svc.role(user, st) in ("owner", "editor"):
+                return
+        raise HTTPException(403, f"run {run.label!r} belongs to {run.owner_id}; "
+                                 + ("only they can delete it" if owner_only
+                                    else "this needs an editor of its study"))
 
     @app.get("/api/health")
     def health() -> dict:
@@ -591,32 +618,43 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     @app.get("/api/runs")
     def list_runs(request: Request, user: UserDep, product: str | None = None,
                   study_id: str | None = None, limit: int = 500) -> list[dict]:
+        """The user's runs; with study_id, all runs of that study if the user may read it."""
+        owner: str | None = user
+        if study_id:
+            try:
+                _studies(request).get(user, study_id)
+                owner = None
+            except KeyError:
+                pass  # not shared: just the user's own runs with that id (none)
         return [_public(r) for r in request.app.state.db.list(
-            user, product, max(1, min(limit, 5000)), study_id=study_id)]
+            owner, product, max(1, min(limit, 5000)), study_id=study_id)]
 
     @app.get("/api/runs/{run_id}")
     def read_run(run: RunDep) -> dict:
         return _public(run)
 
     @app.post("/api/runs/{run_id}/cancel")
-    async def cancel_run(request: Request, run: RunDep) -> dict:
+    async def cancel_run(request: Request, run: RunDep, user: UserDep) -> dict:
+        run_for_change(request, run, user)
         return _public(await request.app.state.runner.cancel(run.id))
 
     @app.post("/api/runs/{run_id}/restart", status_code=201)
     async def restart_run(body: RunRestart, request: Request, run: RunDep, user: UserDep) -> dict:
         """retry = a fresh case and job; resume = the same job directory, from its last
         checkpoint (products whose script can continue)."""
+        run_for_change(request, run, user)
         try:
             if run.study_id:  # the new run counts against the study's budget
                 svc = _studies(request)
-                svc.check_budget(user, svc.get(user, run.study_id), run.cluster, run.ntasks, 1,
+                svc.check_budget(user, svc.get(user, run.study_id, "edit"), run.cluster, run.ntasks, 1,
                                  body.walltime or run.walltime)
             return _public(request.app.state.runner.restart(run.id, body.mode, body.walltime))
         except ValueError as e:
             raise HTTPException(422, str(e)) from e
 
     @app.delete("/api/runs/{run_id}", status_code=204)
-    def delete_run(request: Request, run: RunDep) -> None:
+    def delete_run(request: Request, run: RunDep, user: UserDep) -> None:
+        run_for_change(request, run, user, owner_only=True)
         if not run.is_terminal:
             raise HTTPException(409, "cancel the run first")
         shutil.rmtree(request.app.state.runner.run_dir(run.id), ignore_errors=True)
@@ -660,10 +698,27 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             return fn(*args, **kwargs)
         except KeyError as e:
             raise HTTPException(404, str(e).strip("'\"")) from e
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         except ValidationError as e:
             raise HTTPException(422, e.errors(include_url=False)) from e
         except ValueError as e:
             raise HTTPException(422, str(e)) from e
+
+    @app.get("/api/studies/{study_id}/members")
+    def study_members(study_id: str, request: Request, user: UserDep) -> list[dict]:
+        return _study_call(_studies(request).members, user, study_id)
+
+    @app.put("/api/studies/{study_id}/members")
+    def set_study_members(study_id: str, body: StudyMembers, request: Request, user: UserDep) -> list[dict]:
+        """Share the study (owner only): [{type: user|group, principal, role: viewer|editor}]."""
+        return _study_call(_studies(request).set_members, user, study_id,
+                           [m.model_dump() for m in body.members])
+
+    @app.get("/api/directory")
+    def directory(request: Request) -> dict:
+        """Users and groups a study can be shared with (names only)."""
+        return request.app.state.auth.directory()
 
     @app.get("/api/studies")
     def list_studies(request: Request, user: UserDep) -> list[dict]:

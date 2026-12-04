@@ -48,6 +48,15 @@ class User(Base):
                                                  default=lambda: datetime.now(UTC))
 
 
+class UserGroup(Base):
+    """A user's groups: from the identity provider at each sign-on, or set with the CLI."""
+
+    __tablename__ = "user_groups"
+
+    user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    group: Mapped[str] = mapped_column(String(200), primary_key=True)
+
+
 def _b64(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
@@ -145,7 +154,26 @@ class Auth:
                 u.role = "admin"
             s.commit()
             s.refresh(u)
-            return u
+        self.set_groups(u.id, ident.groups)  # the provider's groups as of this sign-on
+        return u
+
+    def groups(self, name: str) -> set[str]:
+        with self.db.session() as s:
+            return {g.group for g in s.query(UserGroup).filter(UserGroup.user_id == name)}
+
+    def set_groups(self, name: str, groups) -> None:
+        with self.db.session() as s:
+            s.query(UserGroup).filter(UserGroup.user_id == name).delete()
+            for g in sorted(set(groups)):
+                s.add(UserGroup(user_id=name, group=g))
+            s.commit()
+
+    def directory(self) -> dict[str, list]:
+        """Users and groups to share with (names only)."""
+        with self.db.session() as s:
+            users = [{"id": u.id, "name": u.display_name or u.id} for u in s.query(User).order_by(User.id)]
+            groups = sorted({g.group for g in s.query(UserGroup)})
+        return {"users": users, "groups": groups}
 
     def update_user(self, name: str, **fields) -> User:
         with self.db.session() as s:

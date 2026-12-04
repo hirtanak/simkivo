@@ -23,18 +23,20 @@ import copy
 import os
 import random
 import statistics
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
 from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 
 from . import suggest as suggest_mod
 from .analysis import objective_value, pareto, rank
-from .db import ChatSession, Database, Run, Study, Trial
+from .db import ChatSession, Database, Run, Study, StudyMember, Trial
 from .products import PRODUCTS
 
+RANK = {"viewer": 1, "read": 1, "editor": 2, "edit": 2, "owner": 3}
 MAX_TRIAL = 30  # runs per trial (one approval in chat)
 KINDS = ("doe", "manual", "refine", "suggest")
 
@@ -73,12 +75,14 @@ def owned_run(db: Database, owner: str, run_id: str) -> Run:
 
 
 def resolve_design(db: Database, owner: str, product: str, params: dict | None,
-                   options: dict | None, base_run_id: str | None) -> tuple[dict, dict]:
-    """Complete (params, options): defaults or the base run, with the changes applied."""
+                   options: dict | None, base_run_id: str | None,
+                   reader: Callable[[str], Run] | None = None) -> tuple[dict, dict]:
+    """Complete (params, options): defaults or the base run, with the changes applied.
+    `reader` returns a run the user may read (default: their own runs only)."""
     p = PRODUCTS[product]
     base_params, base_options = {}, {}
     if base_run_id:
-        base = owned_run(db, owner, base_run_id)
+        base = (reader or (lambda i: owned_run(db, owner, i)))(base_run_id)
         if base.product != product:
             raise ValueError(f"base run {base_run_id} is a {base.product}, not a {product}")
         base_params, base_options = base.params, base.options
@@ -93,7 +97,8 @@ def numeric_params(product: str) -> set[str]:
 
 
 def plan_designs(db: Database, owner: str, product: str, base_run_id: str | None,
-                 designs: list[dict] | None, doe: dict | None) -> list[tuple[dict, dict]]:
+                 designs: list[dict] | None, doe: dict | None,
+                 reader: Callable[[str], Run] | None = None) -> list[tuple[dict, dict]]:
     """(patch, full params) per design; DOE samples that violate constraints are re-drawn."""
     if bool(designs) == bool(doe):
         raise ValueError("give exactly one of `designs` or `doe`")
@@ -103,7 +108,7 @@ def plan_designs(db: Database, owner: str, product: str, base_run_id: str | None
             raise ValueError(f"at most {MAX_TRIAL} designs per trial")
         for i, patch in enumerate(designs, 1):
             try:
-                out.append((patch, resolve_design(db, owner, product, patch, None, base_run_id)[0]))
+                out.append((patch, resolve_design(db, owner, product, patch, None, base_run_id, reader)[0]))
             except (ValidationError, ValueError) as e:
                 raise ValueError(f"design {i} {patch}: {e}") from e
         return out
@@ -125,7 +130,7 @@ def plan_designs(db: Database, owner: str, product: str, base_run_id: str | None
                                     else rng.random()) * (hi - lo), 4)
                      for k, (lo, hi) in ranges.items()}
             try:
-                out.append((patch, resolve_design(db, owner, product, patch, None, base_run_id)[0]))
+                out.append((patch, resolve_design(db, owner, product, patch, None, base_run_id, reader)[0]))
                 break
             except (ValidationError, ValueError):
                 continue
@@ -163,6 +168,7 @@ def _short(patch: dict) -> str:
 class Studies:
     def __init__(self, db: Database, runner: Any) -> None:
         self.db, self.runner = db, runner
+        self.groups_of: Callable[[str], set[str]] = lambda _user: set()  # set by the app
 
     # studies ----------------------------------------------------------------------------
 
@@ -243,7 +249,7 @@ class Studies:
                 "cost_usd": round(core_hours * price, 2) if price is not None else None}
 
     def budget_status(self, owner: str, study: Study, runs: list[Run] | None = None) -> dict:
-        runs = runs if runs is not None else self.db.list(owner, study_id=study.id, limit=100000)
+        runs = runs if runs is not None else self.db.list(None, study_id=study.id, limit=100000)
         spent = committed = core_hours = 0.0
         for r in runs:
             usage = (r.kpis or {}).get("_usage") or {}
@@ -280,20 +286,87 @@ class Studies:
             raise BudgetError("; ".join(problems) + ". Raise the study's budget to continue.")
         return out
 
-    def get(self, owner: str, study_id: str) -> Study:
+    # access -----------------------------------------------------------------------------
+
+    def role(self, user: str, study: Study) -> str | None:
+        """owner | editor | viewer | None: the owner, else the best role shared with the user
+        or one of their groups."""
+        if study.owner_id == user:
+            return "owner"
+        groups = self.groups_of(user)
+        with self.db.session() as s:
+            roles = {m.role for m in s.scalars(select(StudyMember).where(StudyMember.study_id == study.id))
+                     if (m.principal_type == "user" and m.principal == user)
+                     or (m.principal_type == "group" and m.principal in groups)}
+        return "editor" if "editor" in roles else "viewer" if "viewer" in roles else None
+
+    def get(self, owner: str, study_id: str, need: str = "read") -> Study:
+        """The study if the user may `need` (read | edit | owner) it. Not shared at all looks
+        like not there (404); shared with too weak a role is PermissionError (403)."""
         with self.db.session() as s:
             st = s.get(Study, study_id)
-        if st is None or st.owner_id != owner:
+        role = self.role(owner, st) if st is not None else None
+        if role is None:
             raise KeyError(f"study {study_id!r} not found")
+        if RANK[role] < RANK[need]:
+            raise PermissionError(f"study {st.name!r} is shared with you as {role}; "
+                                  f"this needs {'the owner' if need == 'owner' else 'an editor'}")
         return st
 
     def list(self, owner: str) -> list[Study]:
+        """Own studies and those shared with the user or their groups."""
+        groups = self.groups_of(owner)
         with self.db.session() as s:
-            return list(s.scalars(select(Study).where(Study.owner_id == owner)
+            shared = {m.study_id for m in s.scalars(select(StudyMember))
+                      if (m.principal_type == "user" and m.principal == owner)
+                      or (m.principal_type == "group" and m.principal in groups)}
+            return list(s.scalars(select(Study).where(or_(Study.owner_id == owner, Study.id.in_(shared)))
                                   .order_by(Study.updated_at.desc())))
 
+    def members(self, user: str, study_id: str) -> list[dict]:
+        self.get(user, study_id)
+        with self.db.session() as s:
+            return [m.to_dict() for m in s.scalars(select(StudyMember)
+                                                   .where(StudyMember.study_id == study_id)
+                                                   .order_by(StudyMember.created_at))]
+
+    def set_members(self, user: str, study_id: str, members: list[dict]) -> list[dict]:
+        """Replace who the study is shared with (owner only)."""
+        st = self.get(user, study_id, "owner")
+        clean = {}
+        for m in members:
+            kind, who, role = m.get("type"), str(m.get("principal", "")).strip(), m.get("role")
+            if kind not in ("user", "group") or not who or role not in ("viewer", "editor"):
+                raise ValueError("each member needs type user|group, principal and role viewer|editor")
+            if kind == "user" and who == st.owner_id:
+                continue  # the owner is always the owner
+            clean[(kind, who)] = role
+        with self.db.session() as s:
+            for m in s.scalars(select(StudyMember).where(StudyMember.study_id == study_id)):
+                s.delete(m)
+            for (kind, who), role in clean.items():
+                s.add(StudyMember(study_id=study_id, principal_type=kind, principal=who, role=role,
+                                  created_by=user))
+            s.commit()
+        return self.members(user, study_id)
+
+    def _reader(self, user: str) -> Callable[[str], Run]:
+        return lambda run_id: self.readable_run(user, run_id)
+
+    def readable_run(self, user: str, run_id: str) -> Run:
+        """A run the user may read: their own, or one in a study shared with them."""
+        run = self.db.get(run_id)
+        if run is not None and run.owner_id != user and run.study_id:
+            with self.db.session() as s:
+                st = s.get(Study, run.study_id)
+            if st is not None and self.role(user, st) is not None:
+                return run
+        if run is None or run.owner_id != user:
+            raise ValueError(f"run {run_id!r} not found")
+        return run
+
     def update(self, owner: str, study_id: str, **fields: Any) -> Study:
-        st = self.get(owner, study_id)
+        st = self.get(owner, study_id, "owner" if "budget" in fields else "edit")
         if "objectives" in fields:
             fields["objectives"] = self._check_objectives(st.product, fields["objectives"])
         if "budget" in fields:
@@ -301,7 +374,7 @@ class Studies:
         if fields.get("status") not in (None, "active", "done", "archived"):
             raise ValueError("status must be active, done or archived")
         if fields.get("baseline_run_id"):
-            run = owned_run(self.db, owner, fields["baseline_run_id"])
+            run = self.readable_run(owner, fields["baseline_run_id"])
             if run.product != st.product:
                 raise ValueError("the baseline must be a run of the study's product")
         with self.db.session() as s:
@@ -310,13 +383,13 @@ class Studies:
                 setattr(st, k, v)
             s.commit()
             s.refresh(st)
-        if fields.get("baseline_run_id"):
+        if fields.get("baseline_run_id") and run.study_id != study_id:
             self.attach(owner, study_id, [fields["baseline_run_id"]], keep_trial=True)
         return st
 
     def delete(self, owner: str, study_id: str) -> None:
         """Removes the study and its trials; runs and chats stay, unlinked."""
-        self.get(owner, study_id)
+        self.get(owner, study_id, "owner")
         with self.db.session() as s:
             s.execute(update(Run).where(Run.study_id == study_id).values(study_id=None, trial_id=None))
             s.execute(update(ChatSession).where(ChatSession.study_id == study_id).values(study_id=None))
@@ -344,7 +417,7 @@ class Studies:
         return t
 
     def update_trial(self, owner: str, study_id: str, trial_id: str, **fields: Any) -> Trial:
-        self.get(owner, study_id)
+        self.get(owner, study_id, "edit")
         self.trial(study_id, trial_id)
         with self.db.session() as s:
             t = s.get(Trial, trial_id)
@@ -372,7 +445,7 @@ class Studies:
     def plan(self, owner: str, study_id: str, kind: str, spec: dict,
              parent_trial_id: str | None = None) -> dict:
         """What a trial would submit: {"designs": [patch, ...], "spec": completed spec}."""
-        st = self.get(owner, study_id)
+        st = self.get(owner, study_id, "edit")
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {KINDS}")
         spec = dict(spec or {})
@@ -381,7 +454,7 @@ class Studies:
             if not parent_trial_id:
                 raise ValueError("a refinement needs parent_trial_id")
             parent = self.trial(study_id, parent_trial_id)
-            runs = self.db.list(owner, study_id=study_id, trial_id=parent.id, limit=500)
+            runs = self.db.list(None, study_id=study_id, trial_id=parent.id, limit=500)
             elite = self._elite(st, runs, int(spec.get("top_k", 3)))
             if not elite:
                 raise ValueError("the parent trial has no completed designs yet")
@@ -402,9 +475,10 @@ class Studies:
         if kind in ("doe", "refine"):
             planned = plan_designs(self.db, owner, st.product, base, None,
                                    {"n": spec.get("n", 8), "ranges": spec.get("ranges") or {},
-                                    "seed": spec.get("seed", 1)})
+                                    "seed": spec.get("seed", 1)}, self._reader(owner))
         else:
-            planned = plan_designs(self.db, owner, st.product, base, spec.get("designs"), None)
+            planned = plan_designs(self.db, owner, st.product, base, spec.get("designs"), None,
+                                   self._reader(owner))
         if len(planned) + bool(spec.get("include_baseline")) > MAX_TRIAL:
             raise ValueError(f"at most {MAX_TRIAL} runs per trial")
         return {"designs": [patch for patch, _ in planned], "spec": spec}
@@ -418,7 +492,7 @@ class Studies:
         objs = self.objectives(st)
         if not objs:
             raise ValueError("the study has no objectives to optimise")
-        runs = self.db.list(owner, study_id=st.id, limit=2000)
+        runs = self.db.list(None, study_id=st.id, limit=2000)
         if spec.get("trial_ids"):
             runs = [r for r in runs if r.trial_id in set(spec["trial_ids"])]
         ranges = spec.get("ranges")
@@ -455,7 +529,7 @@ class Studies:
 
         def valid(p: np.ndarray) -> bool:  # product constraints (e.g. geometry) hold
             try:
-                resolve_design(self.db, owner, st.product, patch_of(p), None, base)
+                resolve_design(self.db, owner, st.product, patch_of(p), None, base, self._reader(owner))
                 return True
             except (ValidationError, ValueError):
                 return False
@@ -467,7 +541,8 @@ class Studies:
                     predictions=[{o: [round(sign[o] * s.mean[j], 6), round(s.sd[j], 6)]
                                   for j, o in enumerate(objs)} | {"ei": round(s.ei, 6)}
                                  for s in found])
-        return [(patch_of(s.x), resolve_design(self.db, owner, st.product, patch_of(s.x), None, base)[0])
+        return [(patch_of(s.x), resolve_design(self.db, owner, st.product, patch_of(s.x), None, base,
+                                                     self._reader(owner))[0])
                 for s in found]
 
     def _observed_ranges(self, product: str, runs: list[Run]) -> dict[str, list[float]]:
@@ -482,7 +557,7 @@ class Studies:
                ntasks: int = 4, options: dict | None = None, include_baseline: bool = False,
                parent_trial_id: str | None = None, label: str = "", note: str = "",
                chat_session_id: str | None = None, array: bool = True) -> tuple[Trial, list[Run]]:
-        st = self.get(owner, study_id)
+        st = self.get(owner, study_id, "edit")
         planned = self.plan(owner, study_id, kind, {**spec, "include_baseline": include_baseline},
                             parent_trial_id)
         spec = {**planned["spec"], "cluster": cluster, "ntasks": ntasks, "options": options or {}}
@@ -490,7 +565,8 @@ class Studies:
             raise ValueError(f"unknown cluster {cluster!r} (known: {', '.join(self.runner.config.clusters)})")
         base = spec.get("base_run_id")
         # validate everything before the first run is queued
-        designs = [(patch, *resolve_design(self.db, owner, st.product, patch, options, base))
+        designs = [(patch, *resolve_design(self.db, owner, st.product, patch, options, base,
+                                           self._reader(owner)))
                    for patch in planned["designs"]]
         self.check_budget(owner, st, cluster, ntasks, len(designs) + bool(include_baseline))
         seq = max((t.seq for t in self.trials(study_id)), default=0) + 1
@@ -507,7 +583,8 @@ class Studies:
         as_array = array and self.runner.uses_arrays(cluster, n + bool(include_baseline))
         links = {"study_id": study_id, "trial_id": trial.id, "start": not as_array}
         if include_baseline:
-            params, opts = resolve_design(self.db, owner, st.product, None, options, base)
+            params, opts = resolve_design(self.db, owner, st.product, None, options, base,
+                                          self._reader(owner))
             run = self.runner.create(owner, st.product, cluster, params, opts, ntasks,
                                      f"{st.name} T{seq} baseline", **links)
             runs.append(run)
@@ -526,7 +603,7 @@ class Studies:
 
     def attach(self, owner: str, study_id: str, run_ids: list[str], trial_id: str | None = None,
                keep_trial: bool = False) -> int:
-        st = self.get(owner, study_id)
+        st = self.get(owner, study_id, "edit")
         if trial_id:
             self.trial(study_id, trial_id)
         runs = [owned_run(self.db, owner, i) for i in run_ids]
@@ -540,8 +617,10 @@ class Studies:
         return len(runs)
 
     def detach(self, owner: str, study_id: str, run_id: str) -> None:
-        self.get(owner, study_id)
-        run = owned_run(self.db, owner, run_id)
+        self.get(owner, study_id, "edit")
+        run = self.db.get(run_id)
+        if run is None:
+            raise KeyError(f"run {run_id!r} not found")
         if run.study_id != study_id:
             raise KeyError("run not in this study")
         self.db.update(run_id, study_id=None, trial_id=None)
@@ -552,7 +631,7 @@ class Studies:
     # summaries --------------------------------------------------------------------------
 
     def summary(self, owner: str, study: Study, detail: bool = False) -> dict:
-        runs = self.db.list(owner, study_id=study.id, limit=2000)
+        runs = self.db.list(None, study_id=study.id, limit=2000)
         objs = self.objectives(study)
         better = PRODUCTS[study.product].better
 
@@ -575,7 +654,8 @@ class Studies:
             r = designs[order[0]]
             return {"run_id": r.id, "label": r.label, "kpi": objs[0], "value": r.kpis[objs[0]]}
 
-        d = study.to_dict() | {"objectives": objs, "objectives_set": bool(study.objectives),
+        d = study.to_dict() | {"role": self.role(owner, study), "objectives": objs,
+                               "objectives_set": bool(study.objectives),
                                **counts(runs), "best": best(runs),
                                "budget": self.budget_status(owner, study, runs)}
         trials = self.trials(study.id)

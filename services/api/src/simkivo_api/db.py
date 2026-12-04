@@ -101,10 +101,15 @@ class Database:
             s.refresh(run)
             return run
 
-    def list(self, owner_id: str, product: str | None = None, limit: int = 200,
+    def list(self, owner_id: str | None, product: str | None = None, limit: int = 200,
              study_id: str | None = None, trial_id: str | None = None) -> list[Run]:
+        """owner_id None: everyone's (only with study_id: a study's runs, whoever ran them)."""
+        if owner_id is None and not study_id:
+            raise ValueError("listing everyone's runs needs a study")
         with self.session() as s:
-            q = select(Run).where(Run.owner_id == owner_id)
+            q = select(Run)
+            if owner_id is not None:
+                q = q.where(Run.owner_id == owner_id)
             if product:
                 q = q.where(Run.product == product)
             if study_id:
@@ -243,6 +248,24 @@ class Study(Base):
 
     def to_dict(self) -> dict[str, Any]:
         return _iso({c.name: getattr(self, c.name) for c in self.__table__.columns})
+
+
+class StudyMember(Base):
+    """Who else may see (viewer) or extend (editor) a study: a user or a group."""
+
+    __tablename__ = "study_members"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True,
+                                    default=lambda: uuid.uuid4().hex[:12])
+    study_id: Mapped[str] = mapped_column(String(32), index=True)
+    principal_type: Mapped[str] = mapped_column(String(10))  # user | group
+    principal: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(10))  # viewer | editor
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"type": self.principal_type, "principal": self.principal, "role": self.role}
 
 
 class Trial(Base):

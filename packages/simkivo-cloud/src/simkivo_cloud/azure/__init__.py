@@ -981,6 +981,24 @@ class AzureCycleCloud(CloudProvisioner):
                                             "cluster_name": name, "template": template,
                                             "spec": c.model_dump()}}
 
+    @staticmethod
+    async def _cluster_state(t: Any, name: str) -> str | None:
+        r = await t.run("sudo /opt/cycle_server/cycle_server execute --format json "
+                        f"'SELECT State FROM Cloud.Cluster WHERE ClusterName==\"{name}\"'", check=False)
+        try:
+            rows = json.loads(r.stdout or "[]")
+        except json.JSONDecodeError:
+            return "unknown"
+        return rows[0].get("State") if rows else None
+
+    @staticmethod
+    async def _nodes(t: Any, name: str) -> list[dict[str, Any]]:
+        r = await t.run(f"cyclecloud show_nodes --cluster={shlex.quote(name)} --format=json", check=False)
+        try:
+            return json.loads(r.stdout or "[]")
+        except json.JSONDecodeError:
+            return []
+
     async def _upload_project(self, t: Any) -> None:
         """Write the simkivo cluster-init project on the CycleCloud VM and upload it to the
         storage locker (same version, same files: safe to repeat)."""
@@ -1141,18 +1159,34 @@ class AzureCycleCloud(CloudProvisioner):
         t = self._cc(server)
         try:
             await progress("terminate", "running", name)
-            await t.run(f"cyclecloud terminate_cluster {shlex.quote(name)}", check=False)
-            for _ in range(90):
-                r = await t.run("sudo /opt/cycle_server/cycle_server execute --format json "
-                                f"'SELECT State FROM Cloud.Cluster WHERE ClusterName==\"{name}\"'",
-                                check=False)
-                try:
-                    states = [x.get("State") for x in json.loads(r.stdout or "[]")]
-                except json.JSONDecodeError:
-                    states = []
-                if not states or states[0] in ("Terminated", "Off"):
+            state = await self._cluster_state(t, name)
+            # a second terminate while CycleCloud is still terminating (Stop, then Delete) left a
+            # node stuck in Termination in testing: only ask when it is not under way already
+            if state not in ("Termination", "Terminated", "Off", None):
+                await t.run(f"cyclecloud terminate_cluster {shlex.quote(name)}", check=False)
+            gone_since = None  # first poll at which Azure had no VM of the cluster left
+            for i in range(90):
+                state = await self._cluster_state(t, name)
+                if state in ("Terminated", "Off", None):
                     break
+                nodes = await self._nodes(t, name)
+                left = [n["Name"] for n in nodes if n.get("State") not in ("Terminated", "Off")]
+                await progress("terminate", "running", f"{state}: waiting for {', '.join(left) or 'nodes'}")
+                vms = await self._a("vm", "list", "-g", server["resource_group"], "--query",
+                                    f"[?tags.ClusterName=='{name}'].name")
+                if vms:
+                    gone_since = None
+                elif gone_since is None:
+                    gone_since = i
+                elif i - gone_since >= 6 and left:
+                    # CycleCloud keeps waiting for VMs that no longer exist: drop their records
+                    for n in left:
+                        await t.run(f"cyclecloud remove_node {shlex.quote(name)} {shlex.quote(n)} "
+                                    "--force", check=False)
+                    await progress("terminate", "running", f"removed stale node records: {', '.join(left)}")
                 await asyncio.sleep(20)
+            else:
+                raise CloudError(f"{name} did not terminate in 30 minutes; see the CycleCloud UI")
             await progress("terminate", "done", "")
             await progress("delete", "running", name)
             await t.run(f"cyclecloud delete_cluster {shlex.quote(name)} --force", check=False)

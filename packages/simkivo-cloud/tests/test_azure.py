@@ -547,3 +547,41 @@ async def test_node_problems_name_the_failing_node(prov, monkeypatch):
     out = await p.node_problems(SERVER, {"cluster_name": "lab"})
     assert out == ["lab-htc-1: cluster-init stage 'configure' for project 'simkivo' failed with exit code 100",
                    "lab-htc-2: Spot capacity"]
+
+
+async def test_delete_after_stop_does_not_hang_on_a_stale_node(prov, monkeypatch):
+    """Stop then Delete: CycleCloud was already terminating and kept one compute node in
+    Termination although its VM was gone; deletion drops the stale record and goes on."""
+    p, az = prov
+
+    async def no_wait(_s):
+        pass
+    monkeypatch.setattr(azmod.asyncio, "sleep", no_wait)
+
+    class Stuck(FakeSSH):
+        removed = False
+
+        async def run(self, cmd, check=True, input=None):
+            if "SELECT State FROM Cloud.Cluster" in cmd:
+                self.commands.append(cmd)
+                st = "Terminated" if Stuck.removed else "Termination"
+                return CommandResult(0, json.dumps([{"State": st}]), "")
+            if "show_nodes" in cmd:
+                self.commands.append(cmd)
+                return CommandResult(0, json.dumps([{"Name": "scheduler", "State": "Terminated"},
+                                                    {"Name": "lab-htc-2", "State": "Termination"}]), "")
+            if "remove_node" in cmd:
+                Stuck.removed = True
+            return await super().run(cmd, check, input)
+    p._connect = Stuck
+    details = []
+
+    async def progress(step, state, detail):
+        details.append(detail)
+    await p.delete_cluster(SERVER, {"cluster_name": "lab"}, progress)
+    cmds = FakeSSH.sessions[0].commands
+    assert not any("terminate_cluster" in c for c in cmds)  # already terminating: not asked again
+    assert any("remove_node lab lab-htc-2 --force" in c for c in cmds)
+    assert any("delete_cluster lab --force" in c for c in cmds)
+    assert any("waiting for lab-htc-2" in d for d in details)
+    assert any(c[:2] == ("vm", "list") for c in az.calls)  # removed only once Azure had no VM left

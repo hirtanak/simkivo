@@ -196,9 +196,12 @@ async def test_create_cluster_registers_ssh_through_the_cyclecloud_vm(prov, tmp_
     create = next(c for c in cc.commands if "create_cluster" in c)
     assert "slurm_template_3.0.12" in create and "lab-slurm" in create
     params = json.loads(next(v for k, v in cc.files.items() if k.endswith("_params.json")))
-    assert params["SubnetId"] == "/subnets/compute" and params["HPCUseLowPrio"] is True
-    assert params["HPCMachineType"] == "Standard_F4as_v7"
+    # Spot lives in the htc partition of the Slurm 4 template; jobs are sent there
+    assert params["SubnetId"] == "/subnets/compute" and params["HTCUseLowPrio"] is True
+    assert params["HTCMachineType"] == "Standard_F4as_v7" and params["MaxHTCExecuteNodeCount"] == 2
+    assert params["MaxHPCExecuteNodeCount"] == 0 and "HPCUseLowPrio" not in params
     assert params["SchedulerMachineType"] == "Standard_D4as_v7"
+    assert out["config"]["defaults"] == {"queue": "htc"}
     cfg = out["config"]
     assert cfg["transport"]["host"] == "10.40.1.5"
     assert cfg["transport"]["jump_host"] == "cycleadmin@198.51.100.7:22"
@@ -265,3 +268,17 @@ async def test_subscription_is_chosen_checked_and_kept(prov):
     deletes = [c for c in az.calls if c[:2] in (("group", "delete"), ("role", "assignment"))]
     assert deletes and all(c[-2:] == ("--subscription", other) for c in deletes)
     assert any(f"/subscriptions/{other}" in " ".join(c) for c in deletes)
+
+
+def test_template_parameters_per_scheduler(prov):
+    p, _ = prov
+    from simkivo_cloud.azure import ClusterSpec
+    srv = {"region": "japaneast", "compute_subnet_id": "/s"}
+    regular = p._cluster_params(srv, ClusterSpec(spot=False, scheduler_vm_size="A", compute_vm_size="B"), 4)
+    assert regular["HPCMachineType"] == "B" and regular["MaxHTCExecuteNodeCount"] == 0
+    assert p.partition(ClusterSpec(spot=False)) == "hpc"
+    pbs = p._cluster_params(srv, ClusterSpec(scheduler="pbs", max_compute_nodes=3,
+                                             scheduler_vm_size="A", compute_vm_size="B"), 4)
+    assert (pbs["serverMachineType"], pbs["ExecuteMachineType"], pbs["MaxExecuteCoreCount"],
+            pbs["UseLowPrio"]) == ("A", "B", 12, True)
+    assert "ImageName" in pbs and p.partition(ClusterSpec(scheduler="pbs")) is None

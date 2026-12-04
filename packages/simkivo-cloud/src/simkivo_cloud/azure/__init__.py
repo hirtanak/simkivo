@@ -600,23 +600,35 @@ class AzureCycleCloud(CloudProvisioner):
             raise CloudError(f"no {scheduler} template on the CycleCloud server (found: {names})")
         return found[0]  # newest version first
 
-    def _cluster_params(self, server: dict[str, Any], c: ClusterSpec) -> dict[str, Any]:
-        """Parameters of the shipped templates. Unknown keys are ignored by CycleCloud, so the
-        Slurm and OpenPBS names can share one dict."""
-        node = {"MachineType": c.compute_vm_size, "ImageName": c.image}
-        return {
-            "Credentials": "azure", "Region": server["region"],
-            "SubnetId": server["compute_subnet_id"], "Autoscale": True,
-            "SchedulerMachineType": c.scheduler_vm_size, "SchedulerImageName": c.image,
-            "UseBuiltinShared": True,
-            # Slurm: the hpc partition; OpenPBS: the execute array
-            "HPCMachineType": node["MachineType"], "HPCImageName": node["ImageName"],
-            "MaxHPCExecuteNodeCount": c.max_compute_nodes, "HPCUseLowPrio": c.spot,
-            "MaxHTCExecuteNodeCount": 0, "MaxGPUExecuteNodeCount": 0, "NumberLoginNodes": 0,
-            "ExecuteMachineType": node["MachineType"], "ExecuteImageName": node["ImageName"],
-            "MaxExecuteNodeCount": c.max_compute_nodes,
-            "MaxExecuteCoreCount": c.max_compute_nodes * 64, "UseLowPrio": c.spot,
-        }
+    @staticmethod
+    def partition(c: ClusterSpec) -> str | None:
+        """Slurm partition the jobs go to: the shipped template (4.x) offers Spot only in `htc`;
+        `hpc` uses regular VMs. OpenPBS: its default queue."""
+        if c.scheduler != "slurm":
+            return None
+        return "htc" if c.spot else "hpc"
+
+    def _cluster_params(self, server: dict[str, Any], c: ClusterSpec, vcpus: int) -> dict[str, Any]:
+        """Parameters of the templates shipped with CycleCloud 8.11 (slurm_template_4.x,
+        pbspro_template_2.x), as listed by Cloud.ClusterParameter on the server."""
+        common = {"Credentials": "azure", "Region": server["region"],
+                  "SubnetId": server["compute_subnet_id"], "Autoscale": True,
+                  "UseBuiltinShared": True, "NumberLoginNodes": 0,
+                  "SchedulerImageName": c.image}
+        if c.scheduler == "slurm":
+            part = "HTC" if c.spot else "HPC"
+            other = "HPC" if c.spot else "HTC"
+            return {**common, "SchedulerMachineType": c.scheduler_vm_size,
+                    "LoginImageName": c.image,
+                    f"{part}MachineType": c.compute_vm_size, f"{part}ImageName": c.image,
+                    f"Max{part}ExecuteNodeCount": c.max_compute_nodes,
+                    **({"HTCUseLowPrio": True} if c.spot else {}),
+                    f"Max{other}ExecuteNodeCount": 0, "MaxGPUExecuteNodeCount": 0,
+                    "EnableDynamicPartition": False}
+        return {**common, "serverMachineType": c.scheduler_vm_size,
+                "ExecuteMachineType": c.compute_vm_size, "ImageName": c.image,
+                "MaxExecuteCoreCount": c.max_compute_nodes * max(vcpus, 1),
+                "UseLowPrio": c.spot}
 
     async def create_cluster(self, server: dict[str, Any], name: str, spec: dict[str, Any],
                              progress: Progress) -> dict[str, Any]:
@@ -633,7 +645,10 @@ class AzureCycleCloud(CloudProvisioner):
 
             await progress("create", "running", name)
             params = f"/tmp/simkivo_{name}_params.json"
-            await t.write_text(params, json.dumps(self._cluster_params(server, c)), mode=0o600)
+            vcpus = (await self._families(server["region"], {c.compute_vm_size})
+                     ).get(c.compute_vm_size, ("", 0))[1]
+            await t.write_text(params, json.dumps(self._cluster_params(server, c, vcpus)),
+                               mode=0o600)
             await t.run(f"cyclecloud create_cluster {shlex.quote(template)} {shlex.quote(name)} "
                         f"-p {params} --force && rm -f {params}")
             await progress("create", "done", "")
@@ -648,8 +663,9 @@ class AzureCycleCloud(CloudProvisioner):
                     nodes = json.loads(r.stdout or "[]")
                 except json.JSONDecodeError:
                     nodes = []
-                sched = next((n for n in nodes if n.get("Template") == "scheduler"
-                              or n.get("Name") == "scheduler"), None)
+                # Slurm calls the head node "scheduler", OpenPBS "server"
+                sched = next((n for n in nodes if n.get("Template") in ("scheduler", "server")
+                              or n.get("Name") in ("scheduler", "server")), None)
                 if sched and sched.get("Status") == "Failed":
                     raise CloudError(f"the scheduler node failed: {sched.get('StatusMessage', '')[:300]}")
                 if sched and sched.get("Status") == "Ready" or (sched or {}).get("State") == "Started":
@@ -674,6 +690,7 @@ class AzureCycleCloud(CloudProvisioner):
                           "key_file": str(d / "id_rsa"), "known_hosts": str(d / "known_hosts"),
                           "jump_host": f"{server['admin_user']}@{server['public_ip']}:22"},
             "workdir_root": "~/simkivo-jobs", "solvers_root": "~/simkivo-solvers",
+            **({"defaults": {"queue": self.partition(c)}} if self.partition(c) else {}),
             "max_tasks_per_node": vcpus,
             "price_per_core_hour": round(price / vcpus, 6) if price and vcpus else None,
             "auto_stop_idle_minutes": c.idle_stop_minutes,

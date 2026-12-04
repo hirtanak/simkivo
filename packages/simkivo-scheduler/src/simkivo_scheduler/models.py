@@ -35,6 +35,17 @@ class Resources(BaseModel):
     def total_tasks(self) -> int:
         return self.nodes * self.ntasks_per_node
 
+    @classmethod
+    def spread(cls, ntasks: int, max_per_node: int | None, **kw) -> Resources:
+        """`ntasks` MPI ranks on as few nodes as fit `max_per_node` each, the same number on
+        every node (10 ranks on 4-core nodes: 5 nodes x 2)."""
+        if not max_per_node or ntasks <= max_per_node:
+            return cls(nodes=1, ntasks_per_node=ntasks, **kw)
+        nodes = -(-ntasks // max_per_node)
+        while ntasks % nodes:
+            nodes += 1
+        return cls(nodes=nodes, ntasks_per_node=ntasks // nodes, **kw)
+
 
 class JobSpec(BaseModel):
     """What to run. `workdir` is relative to the cluster's workdir_root unless absolute."""

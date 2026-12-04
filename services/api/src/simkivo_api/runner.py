@@ -170,8 +170,9 @@ class Runner:
                 workdir = None
 
             spec = JobSpec(name=f"{run.product}-{run_id}", workdir=workdir,
-                           resources=Resources(ntasks_per_node=run.ntasks,
-                                               walltime=run.walltime or product.walltime),
+                           resources=Resources.spread(
+                               run.ntasks, self.config.clusters[run.cluster].max_tasks_per_node,
+                               walltime=run.walltime or product.walltime),
                            commands=[info["command"]])
             if self.config.clusters[run.cluster].provider != "onprem":
                 # submit() starts a stopped cloud cluster first, which can take minutes

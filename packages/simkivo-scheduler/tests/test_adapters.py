@@ -165,3 +165,15 @@ async def test_local_transport_does_not_wait_on_stdin():
     # `cat` with no file reads stdin; with stdin closed it returns immediately
     out = await asyncio.wait_for(LocalTransport().run("cat", check=False), 5)
     assert out.returncode == 0 and out.stdout == ""
+
+
+def test_ranks_are_spread_evenly_over_nodes():
+    from simkivo_scheduler.models import Resources
+
+    def split(n, m):
+        r = Resources.spread(n, m)
+        return r.nodes, r.ntasks_per_node
+
+    assert split(4, None) == (1, 4) and split(4, 8) == (1, 4)
+    assert split(8, 4) == (2, 4) and split(10, 4) == (5, 2) and split(7, 4) == (7, 1)
+    assert Resources.spread(8, 4, walltime="00:10:00").total_tasks == 8

@@ -16,12 +16,22 @@ class FakeAz:
     def __init__(self):
         self.calls = []
         self.used: dict[str, int] = {}  # family -> vCPUs already in use
+        self.default_sub = "00000000-0000-0000-0000-000000000000"
+        self.groups: set[str] = set()
 
     async def __call__(self, *args, parse=True, timeout=1800):
         self.calls.append(args)
         a = " ".join(args)
         if a.startswith("account show"):
-            return {"id": "00000000-0000-0000-0000-000000000000", "name": "Test Sub"}
+            sub = args[args.index("--subscription") + 1] if "--subscription" in args else self.default_sub
+            return {"id": sub, "name": f"Sub {sub[:4]}", "state": "Enabled",
+                    "user": {"name": "someone@example.com"}}
+        if a.startswith("account list"):
+            return [{"id": self.default_sub, "name": "Sub 0000", "isDefault": True, "state": "Enabled"},
+                    {"id": "11111111-1111-1111-1111-111111111111", "name": "Sub 1111",
+                     "isDefault": False, "state": "Enabled"}]
+        if a.startswith("group exists"):
+            return "true" if args[args.index("-n") + 1] in self.groups else "false"
         if a.startswith("vm image terms show"):
             return {"accepted": False}
         if a.startswith("deployment group create"):
@@ -107,7 +117,7 @@ async def test_sku_list_is_fetched_once_and_cached(prov, tmp_path):
     assert fam == {"Standard_F4s_v2": ("standardFSv2Family", 4)}  # restricted sizes left out
     await p._families("japaneast", {"Standard_D4s_v3"})
     assert sum(1 for c in az.calls if c[:2] == ("vm", "list-skus")) == 1
-    assert (tmp_path / "_cache" / "skus-v2-japaneast.json").exists()
+    assert list((tmp_path / "_cache").glob("skus-v2-*-japaneast.json"))
 
 
 @pytest.fixture
@@ -132,7 +142,8 @@ async def test_create_server_keeps_the_password_off_command_lines(prov, tmp_path
     steps = []
     rec = await p.create_server("lab", {}, lambda *a: collect(steps, *a))
     assert rec["public_ip"] == "198.51.100.7" and rec["allowed_ip"] == "203.0.113.9"
-    assert rec["resource_group"] == "simkivo-lab" and rec["state"] == "ready"
+    assert rec["resource_group"] == "simkivo-lab-rg" and rec["state"] == "ready"
+    assert rec["subscription_id"] == az.default_sub and rec["subscription_name"] == "Sub 0000"
     password = json.loads((tmp_path / "lab" / "secrets.json").read_text())["admin_password"]
     assert (tmp_path / "lab" / "secrets.json").stat().st_mode & 0o777 == 0o600
     assert (tmp_path / "lab" / "id_rsa").stat().st_mode & 0o777 == 0o600
@@ -144,6 +155,12 @@ async def test_create_server_keeps_the_password_off_command_lines(prov, tmp_path
     assert "allowedSourceIp=203.0.113.9" in dep and "sshPublicKey=ssh-rsa " in dep
     # auto size: the newest AMD D2, which only has NVMe disks
     assert "vmSize=Standard_D2as_v7" in dep and "diskControllerType=NVMe" in dep
+    # every call names the subscription explicitly (not the CLI default of the moment)
+    for c in az.calls:
+        if c[0] != "ad" and c[:2] != ("account", "list") and c[:2] != ("account", "show"):
+            assert c[-2:] == ("--subscription", az.default_sub), c
+    group = next(c for c in joined if c.startswith("group create"))
+    assert "-n simkivo-lab-rg" in group and "managed-by=simkivo" in group and "simkivo-server=lab" in group
     roles = [c for c in joined if c.startswith("role assignment create")]
     assert len(roles) == 3 and all("/subscriptions/00000000" in r for r in roles)
     # the password only travels on stdin
@@ -153,6 +170,7 @@ async def test_create_server_keeps_the_password_off_command_lines(prov, tmp_path
     assert cc.inputs.count(password) == 2  # install + cyclecloud initialize
     install = next(c for c in cc.commands if "simkivo_cc_install.py" in c and "sudo" in c)
     assert "--useManagedIdentity" in install and "--storageAccount=skvlababc123" in install
+    assert "--resourceGroup=simkivo-lab-rg" in install  # cluster nodes land in the same group
     assert cc.files["/tmp/simkivo_cc_install.py"] == INSTALLER.decode()
     assert [s for s, st in steps if st == "done"] == [
         "secrets", "group", "terms", "deploy", "roles", "ssh", "install", "cli", "locker"]
@@ -223,3 +241,27 @@ async def test_falls_back_to_intel_when_amd_quota_is_used_up(prov):
                                                         "StandardDasv7Family quota 1 < 2")
     assert await p.controller("japaneast", size) == "SCSI"  # SCSI and NVMe: default controller
     assert await p.controller("japaneast", "Standard_D2as_v7") == "NVMe"
+
+
+async def test_subscription_is_chosen_checked_and_kept(prov):
+    p, az = prov
+    other = "11111111-1111-1111-1111-111111111111"
+    assert [a["name"] for a in await p.accounts()] == ["Sub 0000", "Sub 1111"]
+    az.groups.add("simkivo-lab-rg")
+    checks = {c.name: c for c in await p.preflight({"subscription_id": other}, "lab")}
+    assert checks["Azure subscription"].ok and other in checks["Azure subscription"].detail
+    assert not checks["Resource group simkivo-lab-rg"].ok  # exists: never mixed with others
+    assert checks["Resource group simkivo-lab-rg"].fix.startswith("choose another name")
+    with pytest.raises(CloudError, match="already exists"):
+        await p.create_server("lab", {"subscription_id": other}, lambda *a: collect([], *a))
+    plan = await p.plan("server", {"subscription_id": other, "resource_group": "team-hpc-rg"}, name="lab")
+    assert "team-hpc-rg" in plan.summary and other in plan.summary
+
+    # deleting uses the subscription the server was created in, whatever the CLI default is now
+    az.calls.clear()
+    az.default_sub = "22222222-2222-2222-2222-222222222222"
+    await p.delete_server({"name": "lab", "subscription_id": other, "resource_group": "simkivo-lab-rg",
+                           "principal_id": "pid-1"}, lambda *a: collect([], *a))
+    deletes = [c for c in az.calls if c[:2] in (("group", "delete"), ("role", "assignment"))]
+    assert deletes and all(c[-2:] == ("--subscription", other) for c in deletes)
+    assert any(f"/subscriptions/{other}" in " ".join(c) for c in deletes)

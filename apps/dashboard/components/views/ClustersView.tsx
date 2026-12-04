@@ -106,12 +106,13 @@ export default function ClustersView() {
         <div className="card table-wrap">
           <h2>Cloud servers</h2>
           <table className="data">
-            <thead><tr><th>Server</th><th>State</th><th>Region</th><th>Address</th><th>Created</th><th /></tr></thead>
+            <thead><tr><th>Server</th><th>State</th><th>Subscription / resource group</th><th>Region</th><th>Address</th><th>Created</th><th /></tr></thead>
             <tbody>
               {cloud.servers.map((s) => (
                 <tr key={s.name}>
                   <td>{s.name}</td>
                   <td>{s.state}</td>
+                  <td className="secondary">{s.record.subscription_name ?? "–"} / {s.record.resource_group ?? "–"}</td>
                   <td className="secondary">{s.record.region ?? "–"}</td>
                   <td className="num">{s.record.url
                     ? <a href={s.record.url} target="_blank" rel="noreferrer">{s.record.public_ip}</a> : "–"}
@@ -172,24 +173,37 @@ function CloudWizard({ what, prov, server, onCancel, onCreate }: {
   what: "server" | "cluster"; prov: CloudProvisionerInfo; server?: CloudServer;
   onCancel: () => void; onCreate: (name: string, spec: Record<string, unknown>) => void;
 }) {
-  const schema = what === "server" ? prov.server_schema : prov.cluster_schema;
+  // the subscription has its own picker; the rest of the inputs come from the schema
+  const full = what === "server" ? prov.server_schema : prov.cluster_schema;
+  const schema: JsonSchema = { ...full, properties: Object.fromEntries(
+    Object.entries(full.properties ?? {}).filter(([k]) => k !== "subscription_id")) };
   const [name, setName] = useState(what === "server" ? "lab" : `${server?.name ?? "c"}-slurm`);
   const [spec, setSpec] = useState<Record<string, unknown>>(() => defaults(schema));
+  const [accounts, setAccounts] = useState<{ id: string; name: string; default: boolean; state: string }[] | null>(null);
+  const [subscription, setSubscription] = useState("");
+  useEffect(() => {
+    if (what !== "server") return;
+    api<{ id: string; name: string; default: boolean; state: string }[]>(`/cloud/accounts?kind=${prov.kind}`)
+      .then((a) => { setAccounts(a); setSubscription(a.find((x) => x.default)?.id ?? a[0]?.id ?? ""); })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [what, prov.kind]);
+  const fullSpec = what === "server" && subscription ? { ...spec, subscription_id: subscription } : spec;
   const [checks, setChecks] = useState<CloudCheck[] | null>(null);
   const [plan, setPlan] = useState<CloudPlan | null>(null);
   const [approved, setApproved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => { setPlan(null); setApproved(false); setChecks(null); }, [spec]);
+  useEffect(() => { setPlan(null); setApproved(false); setChecks(null); }, [spec, subscription, name]);
 
   async function review() {
     setBusy(true); setError("");
     try {
       if (what === "server") {
-        setChecks(await api<CloudCheck[]>("/cloud/preflight", { method: "POST", body: JSON.stringify({ kind: prov.kind, spec }) }));
+        setChecks(await api<CloudCheck[]>("/cloud/preflight", { method: "POST",
+          body: JSON.stringify({ kind: prov.kind, spec: fullSpec, name }) }));
       }
       setPlan(await api<CloudPlan>("/cloud/plan", { method: "POST",
-        body: JSON.stringify({ kind: prov.kind, what, spec, server: server?.name }) }));
+        body: JSON.stringify({ kind: prov.kind, what, spec: fullSpec, server: server?.name, name }) }));
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
@@ -202,6 +216,18 @@ function CloudWizard({ what, prov, server, onCancel, onCreate }: {
         <button className="ghost" onClick={onCancel}>Close</button>
       </div>
       <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} maxLength={21} /></label>
+      {what === "server" && (
+        <label className="field">Azure subscription (everything is created and billed here)
+          <select value={subscription} onChange={(e) => setSubscription(e.target.value)} aria-label="Azure subscription">
+            {(accounts ?? []).map((a) => (
+              <option key={a.id} value={a.id} disabled={a.state !== "Enabled"}>
+                {a.name} ({a.id}){a.default ? " — Azure CLI default" : ""}{a.state !== "Enabled" ? ` — ${a.state}` : ""}
+              </option>))}
+          </select>
+          <span className="hint">From the Azure CLI login on the Simkivo server. The server keeps this subscription for
+            everything it does later, even if the CLI default changes.</span>
+        </label>
+      )}
       <SchemaForm schema={schema} value={spec} onChange={setSpec} />
       <div className="row"><button disabled={busy || !name} onClick={review}>{busy ? "Checking…" : "Check and show the cost"}</button></div>
       {error && <pre className="error">{error}</pre>}
@@ -236,7 +262,7 @@ function CloudWizard({ what, prov, server, onCancel, onCreate }: {
             I approve creating these resources in Azure and their cost.
           </label>
           <div className="row">
-            <button className="primary" disabled={!approved || blocked} onClick={() => onCreate(name, spec)}>
+            <button className="primary" disabled={!approved || blocked} onClick={() => onCreate(name, fullSpec)}>
               {what === "server" ? "Create server" : "Create cluster"}</button>
             {blocked && <span className="error">Fix the checks above first.</span>}
           </div>

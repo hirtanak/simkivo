@@ -109,6 +109,7 @@ class StudyRuns(BaseModel):
 class CloudSpec(BaseModel):
     kind: str = "azure-cyclecloud"
     spec: dict = Field(default_factory=dict)
+    name: str | None = None  # the server to be created (resource names derive from it)
 
 
 class CloudPlan(CloudSpec):
@@ -292,12 +293,21 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                 logging.getLogger(__name__).exception("cloud provisioner %s failed to load", kind)
         return {"provisioners": out, "servers": [x.to_dict() for x in _cloud(request).servers()]}
 
+    @app.get("/api/cloud/accounts")
+    async def cloud_accounts(request: Request, kind: str = "azure-cyclecloud") -> list[dict]:
+        """Subscriptions the server's cloud login can use (for the wizard to choose from)."""
+        p = _registry_call(_cloud(request).provisioner, kind)
+        try:
+            return await p.accounts()
+        except Exception as e:  # not logged in: shown in the wizard
+            raise HTTPException(422, str(e)) from e
+
     @app.post("/api/cloud/preflight")
     async def cloud_preflight(body: CloudSpec, request: Request) -> list[dict]:
         """Read-only checks (login, permissions, quota, terms)."""
         p = _registry_call(_cloud(request).provisioner, body.kind)
         try:
-            checks = await p.preflight(body.spec)
+            checks = await p.preflight(body.spec, body.name)
         except (ValidationError, ValueError) as e:
             raise HTTPException(422, str(e)) from e
         return [vars(c) for c in checks]
@@ -312,7 +322,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             body.kind, server = srv.kind, {**srv.record, "name": srv.name}
         p = _registry_call(svc.provisioner, body.kind)
         try:
-            return (await p.plan(body.what, body.spec, server)).to_dict()
+            return (await p.plan(body.what, body.spec, server, body.name)).to_dict()
         except ValidationError as e:
             raise HTTPException(422, e.errors(include_url=False)) from e
 

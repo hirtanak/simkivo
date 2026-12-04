@@ -59,6 +59,10 @@ _SKU_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 class ServerSpec(BaseModel):
+    subscription_id: str | None = Field(None, title="Subscription (blank: the Azure CLI default)",
+                                        pattern=r"^[0-9a-fA-F-]{36}$")
+    resource_group: str | None = Field(None, title="Resource group (blank: simkivo-<name>-rg)",
+                                       pattern=r"^[-\w.()]{1,89}[-\w()]$")
     region: str = Field("japaneast", title="Azure region")
     vm_size: str = Field("auto", title="CycleCloud VM size (auto: AMD newest first)")
     admin_user: str = Field("cycleadmin", pattern=r"^[a-z][a-z0-9_]{2,30}$",
@@ -100,6 +104,36 @@ class AzureCycleCloud(CloudProvisioner):
         super().__init__(workdir)
         self.az, self.http = az, http
         self._connect = connect or self._ssh
+        # the subscription every az call of this instance goes to (set by _use); an instance
+        # serves one request or operation, so one server's subscription at a time
+        self.sub: str | None = None
+
+    async def _a(self, *args: str, **kw: Any) -> Any:
+        """az with this instance's subscription made explicit (not the CLI default of the moment);
+        tenant-level commands take none."""
+        if self.sub and args[0] != "ad" and args[:2] != ("account", "list"):
+            args = (*args, "--subscription", self.sub)
+        return await self.az(*args, **kw)
+
+    async def _use(self, subscription_id: str | None) -> dict[str, Any]:
+        """Bind to a subscription (None: the CLI default) and return its account record."""
+        self.sub = None
+        acct = await self.az("account", "show", *(["--subscription", subscription_id]
+                                                  if subscription_id else []))
+        if acct.get("state", "Enabled") != "Enabled":
+            raise CloudError(f"subscription \"{acct['name']}\" is {acct['state']}")
+        self.sub = acct["id"]
+        return acct
+
+    @staticmethod
+    def resource_group(name: str, spec: ServerSpec) -> str:
+        return spec.resource_group or f"simkivo-{name}-rg"
+
+    async def accounts(self) -> list[dict[str, Any]]:
+        """Subscriptions the Azure CLI login can use, for the wizard to choose from."""
+        rows = await self.az("account", "list")
+        return [{"id": r["id"], "name": r["name"], "default": bool(r.get("isDefault")),
+                 "state": r.get("state", "")} for r in rows]
 
     # -- helpers ------------------------------------------------------------------------
 
@@ -139,18 +173,20 @@ class AzureCycleCloud(CloudProvisioner):
     async def skus(self, region: str) -> list[dict[str, Any]]:
         """The region's VM sizes. Azure takes about 45 s to list them, so the list is kept for a
         day (memory and `workdir/_cache`); `warm()` fetches it ahead of the first check."""
-        f = self.workdir / "_cache" / f"skus-v2-{region}.json"
-        mem = _SKUS.get(region)
+        # offered sizes and restrictions differ per subscription
+        key = f"{(self.sub or 'default')[:8]}-{region}"
+        f = self.workdir / "_cache" / f"skus-v2-{key}.json"
+        mem = _SKUS.get(key)
         if mem and time.time() - mem[0] < SKU_TTL_S:
             return mem[1]
-        async with _SKU_LOCKS.setdefault(region, asyncio.Lock()):
-            mem = _SKUS.get(region)
+        async with _SKU_LOCKS.setdefault(key, asyncio.Lock()):
+            mem = _SKUS.get(key)
             if mem and time.time() - mem[0] < SKU_TTL_S:
                 return mem[1]
             if f.exists() and time.time() - f.stat().st_mtime < SKU_TTL_S:
                 data = json.loads(f.read_text())
             else:
-                raw = await self.az("vm", "list-skus", "-l", region, "--resource-type",
+                raw = await self._a("vm", "list-skus", "-l", region, "--resource-type",
                                     "virtualMachines", timeout=600)
                 def cap(x: dict, name: str, default: str = "") -> str:
                     return next((c["value"] for c in x.get("capabilities") or []
@@ -162,11 +198,12 @@ class AzureCycleCloud(CloudProvisioner):
                          "controllers": cap(x, "DiskControllerTypes", "SCSI")} for x in raw]
                 f.parent.mkdir(parents=True, exist_ok=True)
                 f.write_text(json.dumps(data))
-            _SKUS[region] = (time.time(), data)
+            _SKUS[key] = (time.time(), data)
             return data
 
     async def warm(self, region: str) -> None:
         try:
+            await self._use(None)
             await self.skus(region)
         except CloudError:
             pass  # the check reports it when it runs
@@ -182,7 +219,7 @@ class AzureCycleCloud(CloudProvisioner):
         if wanted != "auto":
             return wanted, "as entered"
         skus = {x["name"]: x for x in await self.skus(region) if not x["restricted"]}
-        usage = {u["name"]["value"].lower(): u for u in await self.az("vm", "list-usage", "-l", region)}
+        usage = {u["name"]["value"].lower(): u for u in await self._a("vm", "list-usage", "-l", region)}
 
         def free(family: str) -> int:
             u = usage.get(family.lower())
@@ -228,25 +265,33 @@ class AzureCycleCloud(CloudProvisioner):
     def schema(self, what: Literal["server", "cluster"]) -> dict[str, Any]:
         return (ServerSpec if what == "server" else ClusterSpec).model_json_schema()
 
-    async def preflight(self, spec: dict[str, Any]) -> list[Check]:
+    async def preflight(self, spec: dict[str, Any], name: str | None = None) -> list[Check]:
         s = ServerSpec.model_validate(spec)
-        checks: list[Check] = []
+        try:
+            acct = await self._use(s.subscription_id)
+        except CloudError as e:
+            return [Check("Azure subscription", False, str(e),
+                          "run `az login` on the Simkivo server, or pick another subscription")]
+        sub = acct["id"]
+        checks: list[Check] = [Check("Azure subscription", True,
+                                     f"\"{acct['name']}\" ({sub}), signed in as {acct['user']['name']}")]
+        if name:
+            rg = self.resource_group(name, s)
+            exists = (await self._a("group", "exists", "-n", rg, parse=False)).strip() == "true"
+            checks.append(Check(f"Resource group {rg}", not exists,
+                                "already exists" if exists else "will be created for this server only",
+                                "choose another name: Simkivo does not mix its resources with "
+                                "existing ones" if exists else ""))
         try:
             s, why = await self._server_spec(spec)
             checks.append(Check(f"VM size {s.vm_size}", True, why[s.vm_size]))
         except CloudError as e:
             checks.append(Check("VM size", False, str(e), "pick another size or request quota"))
-        try:
-            acct = await self.az("account", "show")
-        except CloudError as e:
-            return [Check("Azure CLI login", False, str(e), "run `az login` on the Simkivo server")]
-        sub = acct["id"]
-        checks.append(Check("Azure CLI login", True, f"subscription \"{acct['name']}\""))
 
         async def roles() -> Check:
-            me = await self.az("ad", "signed-in-user", "show", "--query", "id", "-o", "tsv",
+            me = await self._a("ad", "signed-in-user", "show", "--query", "id", "-o", "tsv",
                                parse=False)
-            names = await self.az("role", "assignment", "list", "--assignee", me.strip(),
+            names = await self._a("role", "assignment", "list", "--assignee", me.strip(),
                                   "--scope", f"/subscriptions/{sub}", "--include-inherited",
                                   "--query", "[].roleDefinitionName")
             ok = bool({"Owner", "User Access Administrator"} & set(names))
@@ -254,20 +299,20 @@ class AzureCycleCloud(CloudProvisioner):
                          "" if ok else "needs Owner or User Access Administrator on the subscription")
 
         async def provider(ns: str) -> Check:
-            state = (await self.az("provider", "show", "-n", ns, "--query", "registrationState",
+            state = (await self._a("provider", "show", "-n", ns, "--query", "registrationState",
                                    "-o", "tsv", parse=False)).strip()
             return Check(f"Resource provider {ns}", state == "Registered", state,
                          "" if state == "Registered" else f"az provider register -n {ns}")
 
         async def terms() -> Check:
-            t = await self.az("vm", "image", "terms", "show", "--urn", f"{IMAGE_URN}:latest")
+            t = await self._a("vm", "image", "terms", "show", "--urn", f"{IMAGE_URN}:latest")
             return Check("CycleCloud Marketplace terms", bool(t.get("accepted")),
                          "accepted" if t.get("accepted") else "not accepted yet",
                          "" if t.get("accepted") else "accepted during creation")
 
         async def quota() -> Check:
             fam, usage = await asyncio.gather(self._families(s.region, {s.vm_size}),
-                                              self.az("vm", "list-usage", "-l", s.region))
+                                              self._a("vm", "list-usage", "-l", s.region))
             if s.vm_size not in fam:
                 return Check("VM size", False, f"{s.vm_size} not offered in {s.region}")
             family, vcpus = fam[s.vm_size]
@@ -284,11 +329,14 @@ class AzureCycleCloud(CloudProvisioner):
         return checks
 
     async def plan(self, what: Literal["server", "cluster"], spec: dict[str, Any],
-                   server: dict[str, Any] | None = None) -> Plan:
+                   server: dict[str, Any] | None = None, name: str | None = None) -> Plan:
         if what == "server":
+            acct = await self._use(ServerSpec.model_validate(spec).subscription_id)
             s, why = await self._server_spec(spec)
             price = await vm_hourly_usd(s.region, s.vm_size, client=self.http)
-            return Plan("server", f"Azure CycleCloud server in {s.region}", items=[
+            rg = self.resource_group(name or "<name>", s)
+            return Plan("server", f"Azure CycleCloud server in {s.region}, resource group {rg}, "
+                        f"subscription \"{acct['name']}\" ({acct['id']})", items=[
                 PlanItem("CycleCloud server VM", s.vm_size, 1, price, note=why[s.vm_size]),
                 PlanItem("Disks (OS + CycleCloud data, Standard SSD)", "StandardSSD_LRS", 2, None,
                          "month", "a few USD per month each"),
@@ -297,12 +345,14 @@ class AzureCycleCloud(CloudProvisioner):
                 PlanItem("Storage account (CycleCloud locker)", "Standard_LRS", 1, None, "month",
                          "cents per month for cluster-init files"),
             ], steps=[
-                "create a resource group and an SSH key and admin password (stored on this server only)",
+                (f"create the resource group {rg} (tags managed-by=simkivo, simkivo-server) and "
+                "an SSH key and admin password (stored on the Simkivo server only)"),
                 "accept the CycleCloud Marketplace terms if needed",
                 "deploy the network, storage account and CycleCloud VM (Bicep)",
                 ("give the VM's identity Contributor, Storage Account Contributor and Storage Blob "
                 "Data Contributor on the subscription"),
-                "set up CycleCloud over SSH (admin user, account, locker)",
+                (f"set up CycleCloud over SSH (admin user, account, locker); clusters it creates "
+                f"also go into {rg}"),
             ], warnings=[
                 ("The CycleCloud VM's identity can change any resource in the subscription "
                 "(the layout Microsoft uses for CycleCloud Workspace for Slurm)."),
@@ -310,6 +360,7 @@ class AzureCycleCloud(CloudProvisioner):
                 "The VM runs (and costs) until you stop or delete the server.",
             ])
         region = (server or {}).get("region", "japaneast")
+        await self._use((server or {}).get("subscription_id"))  # the server's, never the default
         c, why = await self._cluster_spec(region, spec)
         sched, node, warnings = await asyncio.gather(
             vm_hourly_usd(region, c.scheduler_vm_size, client=self.http),
@@ -333,7 +384,7 @@ class AzureCycleCloud(CloudProvisioner):
     async def _quota_warnings(self, region: str, c: ClusterSpec) -> list[str]:
         fam, usage_list = await asyncio.gather(
             self._families(region, {c.scheduler_vm_size, c.compute_vm_size}),
-            self.az("vm", "list-usage", "-l", region))
+            self._a("vm", "list-usage", "-l", region))
         missing = [x for x in (c.scheduler_vm_size, c.compute_vm_size) if x not in fam]
         if missing:
             return [f"{', '.join(missing)} is not offered to this subscription in {region}."]
@@ -359,9 +410,14 @@ class AzureCycleCloud(CloudProvisioner):
     async def create_server(self, name: str, spec: dict[str, Any], progress: Progress) -> dict[str, Any]:
         if not NAME.match(name):
             raise CloudError("server names: lower-case letters, digits and '-', 2-21 characters")
+        acct = await self._use(ServerSpec.model_validate(spec).subscription_id)
+        sub = acct["id"]
         s, _ = await self._server_spec(spec)
         d = self.server_dir(name)
-        rg = f"simkivo-{name}"
+        rg = self.resource_group(name, s)
+        tags = ["managed-by=simkivo", f"simkivo-server={name}"]
+        if (await self._a("group", "exists", "-n", rg, parse=False)).strip() == "true":
+            raise CloudError(f"resource group {rg} already exists; choose another name")
 
         await progress("secrets", "running", "SSH key and admin password")
         if not (d / "id_rsa").exists():  # PEM: the CycleCloud CLI's Python cannot read the new format
@@ -380,22 +436,20 @@ class AzureCycleCloud(CloudProvisioner):
         await progress("secrets", "done", f"stored in {d}")
 
         allowed = s.allowed_ip or await self._my_ip()
-        acct = await self.az("account", "show")
-        sub = acct["id"]
 
         await progress("group", "running", rg)
-        await self.az("group", "create", "-n", rg, "-l", s.region, "--tags", f"simkivo-server={name}")
+        await self._a("group", "create", "-n", rg, "-l", s.region, "--tags", *tags)
         await progress("group", "done", rg)
 
         await progress("terms", "running", IMAGE_URN)
-        terms = await self.az("vm", "image", "terms", "show", "--urn", f"{IMAGE_URN}:latest")
+        terms = await self._a("vm", "image", "terms", "show", "--urn", f"{IMAGE_URN}:latest")
         if not terms.get("accepted"):
-            await self.az("vm", "image", "terms", "accept", "--urn", f"{IMAGE_URN}:latest")
+            await self._a("vm", "image", "terms", "accept", "--urn", f"{IMAGE_URN}:latest")
         await progress("terms", "done", "accepted")
 
         await progress("deploy", "running", "network, storage, VM (about 5 minutes)")
         storage = ("skv" + re.sub(r"[^a-z0-9]", "", name) + secrets.token_hex(3))[:24]
-        dep = await self.az(
+        dep = await self._a(
             "deployment", "group", "create", "-g", rg, "-n", "simkivo-server",
             "--template-file", str(BICEP), "--parameters",
             f"name={name}", f"vmSize={s.vm_size}", f"adminUser={s.admin_user}",
@@ -405,7 +459,8 @@ class AzureCycleCloud(CloudProvisioner):
             f"diskControllerType={await self.controller(s.region, s.vm_size)}")
         out = {k: v["value"] for k, v in dep["properties"]["outputs"].items()}
         record = {"name": name, "kind": self.kind, "region": s.region, "resource_group": rg,
-                  "subscription_name": acct["name"], "admin_user": s.admin_user,
+                  "subscription_id": sub, "subscription_name": acct["name"],
+                  "admin_user": s.admin_user,
                   "public_ip": out["publicIp"], "private_ip": out["privateIp"],
                   "vm_name": out["vmName"], "storage": out["storageName"],
                   "principal_id": out["principalId"], "compute_subnet_id": out["computeSubnetId"],
@@ -418,7 +473,7 @@ class AzureCycleCloud(CloudProvisioner):
         for role in ROLES:
             for attempt in range(10):  # a new identity takes a while to reach Entra ID
                 try:
-                    await self.az("role", "assignment", "create", "--assignee-object-id",
+                    await self._a("role", "assignment", "create", "--assignee-object-id",
                                   out["principalId"], "--assignee-principal-type", "ServicePrincipal",
                                   "--role", role, "--scope", f"/subscriptions/{sub}")
                     break
@@ -476,7 +531,9 @@ class AzureCycleCloud(CloudProvisioner):
             args = " ".join(shlex.quote(a) for a in (
                 "--acceptTerms", "--acceptMarketplaceTerms", "--useManagedIdentity",
                 f"--username={user}", f"--publickey={pubkey}",
-                f"--storageAccount={server['storage']}", "--webServerPort=80",
+                f"--storageAccount={server['storage']}",
+                # cluster nodes go into the server's resource group, not a generated one
+                f"--resourceGroup={server['resource_group']}", "--webServerPort=80",
                 "--webServerSslPort=443"))
             # the password goes through stdin; the script itself only takes it as an argument
             # $(cat) is expanded by the login shell from stdin, so the password never sits in
@@ -517,14 +574,14 @@ class AzureCycleCloud(CloudProvisioner):
             await t.close()
 
     async def delete_server(self, server: dict[str, Any], progress: Progress) -> None:
-        acct = await self.az("account", "show")
+        acct = await self._use(server.get("subscription_id"))  # where it was created
         await progress("roles", "running", "remove the identity's role assignments")
         if server.get("principal_id"):
-            await self.az("role", "assignment", "delete", "--assignee", server["principal_id"],
+            await self._a("role", "assignment", "delete", "--assignee", server["principal_id"],
                           "--scope", f"/subscriptions/{acct['id']}", parse=False)
         await progress("roles", "done", "")
         await progress("group", "running", f"delete {server['resource_group']} (several minutes)")
-        await self.az("group", "delete", "-n", server["resource_group"], "--yes", parse=False,
+        await self._a("group", "delete", "-n", server["resource_group"], "--yes", parse=False,
                       timeout=3600)
         await progress("group", "done", "deleted")
         d = self.server_dir(server["name"])
@@ -565,6 +622,7 @@ class AzureCycleCloud(CloudProvisioner):
                              progress: Progress) -> dict[str, Any]:
         if not NAME.match(name):
             raise CloudError("cluster names: lower-case letters, digits and '-', 2-21 characters")
+        await self._use(server.get("subscription_id"))
         c, _ = await self._cluster_spec(server["region"], spec)
         d = self.server_dir(server["name"])
         t = self._cc(server)

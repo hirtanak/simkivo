@@ -92,12 +92,17 @@ class CloudProvisioner(ABC):
         """JSON Schema of the inputs, for the dashboard's form."""
 
     @abstractmethod
-    async def preflight(self, spec: dict[str, Any]) -> list[Check]:
-        """Read-only checks before a server is created (login, permissions, quota, terms)."""
+    async def preflight(self, spec: dict[str, Any], name: str | None = None) -> list[Check]:
+        """Read-only checks before a server named `name` is created (login, permissions, quota,
+        terms, free names)."""
 
     @abstractmethod
     async def plan(self, what: Literal["server", "cluster"], spec: dict[str, Any],
-                   server: dict[str, Any] | None = None) -> Plan: ...
+                   server: dict[str, Any] | None = None, name: str | None = None) -> Plan: ...
+
+    async def accounts(self) -> list[dict[str, Any]]:
+        """Cloud accounts / subscriptions the server's login can use (id, name, default)."""
+        return []
 
     @abstractmethod
     async def create_server(self, name: str, spec: dict[str, Any], progress: Progress) -> dict[str, Any]:

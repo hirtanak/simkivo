@@ -17,10 +17,10 @@ class FakeProvisioner(CloudProvisioner):
     def schema(self, what):
         return {"type": "object", "properties": {"size": {"type": "string"}}}
 
-    async def preflight(self, spec):
+    async def preflight(self, spec, name=None):
         return [Check("login", True, "ok"), Check("quota", spec.get("size") != "huge", "x")]
 
-    async def plan(self, what, spec, server=None):
+    async def plan(self, what, spec, server=None, name=None):
         return Plan(what, f"{what} plan", items=[PlanItem("vm", "small", 2, 0.5)])
 
     async def create_server(self, name, spec, progress):

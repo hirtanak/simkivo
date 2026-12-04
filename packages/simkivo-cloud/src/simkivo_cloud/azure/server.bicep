@@ -24,7 +24,8 @@ param diskControllerType string = 'SCSI'
 @maxLength(24)
 param storageName string
 
-var tags = { 'simkivo-server': name }
+// every resource is findable in the portal: filter by tag managed-by = simkivo
+var tags = { 'managed-by': 'simkivo', 'simkivo-server': name }
 
 resource nsgCc 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
   name: '${name}-cyclecloud-nsg'

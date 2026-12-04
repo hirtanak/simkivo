@@ -421,33 +421,30 @@ async def test_small_sched_and_shared_disks():
         assert params["UseBuiltinSched"] is True
 
 
-async def test_cyclecloud_deletes_the_disks_azure_only_as_a_last_resort(prov, monkeypatch):
-    """Disks are CycleCloud's: Simkivo waits for it to delete them (reading Azure only)."""
+async def test_disks_still_detaching_are_waited_for(prov, monkeypatch):
     p, az = prov
 
     async def no_wait(_s):
         pass
     monkeypatch.setattr(azmod.asyncio, "sleep", no_wait)
-    tag = {"ClusterName": "lab-slurm"}
-    disks = [{"name": "scheduler-X-sched", "tags": tag, "diskState": "Unattached", "diskSizeGB": 64}]
     polls = []
 
-    def listing():  # CycleCloud has deleted them by the third look
+    def listing():  # detached by the second look
         polls.append(1)
-        return disks if len(polls) < 3 else []
+        return [{"name": "scheduler-X-sched", "tags": {"ClusterName": "lab-slurm"}, "diskSizeGB": 64,
+                 "diskState": "Attached" if len(polls) < 2 else "Unattached"}]
     az.disks = listing
     steps = []
 
     async def prog(step, state, detail):
         steps.append((step, state, detail))
     await p.delete_cluster(SERVER, {"cluster_name": "lab-slurm"}, prog)
-    assert not any(c[:2] == ("disk", "delete") for c in az.calls)
-    assert ("disks", "done", "deleted by CycleCloud") in steps
-    assert ("disks", "running", "CycleCloud deletes the cluster's disks: sched") in steps
+    assert [c[c.index("-n") + 1] for c in az.calls if c[:2] == ("disk", "delete")] == ["scheduler-X-sched"]
+    assert ("disks", "running", "waiting for the disks to detach") in steps
 
 
 async def test_deleting_a_cluster_removes_the_disks_it_left(prov, monkeypatch):
-    """CycleCloud did not delete them in time: the last resort, from Azure, said so."""
+    """CycleCloud keeps persistent disks: they are deleted from Azure, saying why."""
     p, az = prov
 
     async def no_wait(_s):
@@ -468,7 +465,7 @@ async def test_deleting_a_cluster_removes_the_disks_it_left(prov, monkeypatch):
     await p.delete_cluster(SERVER, {"cluster_name": "lab-slurm"}, prog)
     deleted = [c[c.index("-n") + 1] for c in az.calls if c[:2] == ("disk", "delete")]
     assert deleted == ["scheduler-X-sched", "scheduler-X-shared"]  # only this cluster's disks
-    assert ("disks", "done", "CycleCloud left 2 disks (192 GB) after 15 minutes: deleted them from Azure") in steps
+    assert ("disks", "done", "CycleCloud does not delete persistent disks: deleted 2 (192 GB) from Azure") in steps
 
     az.calls.clear()
     az.disks[0]["diskState"] = "Attached"

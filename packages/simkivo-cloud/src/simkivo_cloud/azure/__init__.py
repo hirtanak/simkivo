@@ -1198,8 +1198,8 @@ class AzureCycleCloud(CloudProvisioner):
             await t.close()
         await self._delete_leftover_disks(server, name, progress)
 
-    # how long CycleCloud gets to delete a deleted cluster's persistent volumes itself
-    DISK_WAIT_S = 15 * 60
+    # a disk still detaching from its terminated VM is waited for this long
+    DETACH_WAIT_S = 5 * 60
 
     async def cluster_disks(self, server: dict[str, Any], name: str) -> list[dict[str, Any]]:
         """The cluster's managed disks as Azure lists them (read only): CycleCloud tags them with
@@ -1212,30 +1212,30 @@ class AzureCycleCloud(CloudProvisioner):
 
     async def _delete_leftover_disks(self, server: dict[str, Any], name: str,
                                      progress: Progress) -> None:
-        """After `cyclecloud delete_cluster`, CycleCloud removes the cluster's persistent volumes
-        itself: wait for that, reading Azure only. Deleting them from Azure is the last resort,
-        when CycleCloud has not done it in DISK_WAIT_S, and only for unattached disks of this
-        cluster; it is said so in the progress and the log."""
-        await progress("disks", "running", "CycleCloud deletes the cluster's disks")
-        waited, mine = 0.0, await self.cluster_disks(server, name)
-        while mine and waited < self.DISK_WAIT_S:
-            names = ", ".join(d["name"].rsplit("-", 1)[-1] for d in mine)
-            await progress("disks", "running", f"CycleCloud deletes the cluster's disks: {names}")
-            await asyncio.sleep(30)
-            waited += 30
+        """CycleCloud (8.11) never deletes a cluster's persistent volumes (sched, shared): not
+        with delete_cluster, not with remove_node, and the templates fix Persistent = True; it
+        keeps no record of them afterwards. So once CycleCloud has deleted the cluster, they are
+        deleted as Azure resources: only unattached disks tagged with this cluster, and the
+        progress and the log say why. A disk still detaching is waited for; one that stays
+        attached is never deleted."""
+        await progress("disks", "running", "the disks CycleCloud keeps (sched, shared)")
+        mine, waited = await self.cluster_disks(server, name), 0.0
+        while any(d.get("diskState") not in ("Unattached", None) for d in mine) \
+                and waited < self.DETACH_WAIT_S:
+            await progress("disks", "running", "waiting for the disks to detach")
+            await asyncio.sleep(20)
+            waited += 20
             mine = await self.cluster_disks(server, name)
-        if not mine:
-            await progress("disks", "done", "deleted by CycleCloud")
-            return
         attached = [d["name"] for d in mine if d.get("diskState") not in ("Unattached", None)]
         if attached:
             raise CloudError(f"disks of {name} are still attached: {', '.join(attached)}; "
-                             "CycleCloud did not release them (see its UI); nothing was deleted")
+                             "nothing was deleted (see the CycleCloud UI)")
         for d in mine:
-            log.warning("CycleCloud did not delete disk %s of cluster %s in %d s: deleting it "
-                        "from Azure", d["name"], name, self.DISK_WAIT_S)
+            log.info("deleting disk %s of cluster %s from Azure: CycleCloud keeps persistent "
+                     "volumes", d["name"], name)
             await self._a("disk", "delete", "-g", server["resource_group"], "-n", d["name"],
                           "--yes", parse=False)
         total = sum(int(d.get("diskSizeGB") or 0) for d in mine)
-        await progress("disks", "done", f"CycleCloud left {len(mine)} disks ({total} GB) after "
-                       f"{self.DISK_WAIT_S // 60} minutes: deleted them from Azure")
+        await progress("disks", "done",
+                       f"CycleCloud does not delete persistent disks: deleted {len(mine)} "
+                       f"({total} GB) from Azure" if mine else "no disks left")

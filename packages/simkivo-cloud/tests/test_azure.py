@@ -64,6 +64,8 @@ class FakeSSH:
 
     sessions: ClassVar[list] = []
 
+    existing: ClassVar[list] = []  # clusters already defined on the CycleCloud server
+
     def __init__(self, **kw):
         self.kw, self.commands, self.inputs, self.files = kw, [], [], {}
         FakeSSH.sessions.append(self)
@@ -74,12 +76,15 @@ class FakeSSH:
         out = ""
         if "Cloud.Locker" in cmd:
             out = json.dumps([{"State": "Created"}])
+        elif "IsTemplate!=true" in cmd:
+            out = json.dumps(self.existing)
         elif "IsTemplate" in cmd:
             out = json.dumps([{"ClusterName": "slurm_template_3.0.12"},
                               {"ClusterName": "openpbs_template_2.1.0"}])
-        elif "show_nodes" in cmd:
-            out = json.dumps([{"Name": "scheduler", "Template": "scheduler", "Status": "Ready",
-                               "PrivateIp": "10.40.1.5"}])
+        elif "show_nodes" in cmd:  # as CycleCloud 8.11 prints it
+            out = json.dumps([{"Name": "scheduler", "ClusterName": "lab-slurm", "State": "Started",
+                               "TargetState": "Started", "Credentials": "azure",
+                               "Instance": {"PrivateIp": "10.40.1.5", "MachineType": "Standard_D4as_v7"}}])
         elif "ssh-keyscan" in cmd:
             out = "10.40.1.5 ssh-ed25519 AAAAC3Nza\n"
         return CommandResult(0, out, "")
@@ -282,3 +287,18 @@ def test_template_parameters_per_scheduler(prov):
     assert (pbs["serverMachineType"], pbs["ExecuteMachineType"], pbs["MaxExecuteCoreCount"],
             pbs["UseLowPrio"]) == ("A", "B", 12, True)
     assert "ImageName" in pbs and p.partition(ClusterSpec(scheduler="pbs")) is None
+
+
+async def test_retry_keeps_an_already_defined_cluster(prov, tmp_path):
+    p, _ = prov
+    server = {"name": "lab", "region": "japaneast", "admin_user": "cycleadmin",
+              "public_ip": "198.51.100.7", "compute_subnet_id": "/subnets/compute", "url": "u"}
+    (tmp_path / "lab").mkdir()
+    (tmp_path / "lab" / "known_hosts").write_text("")
+    FakeSSH.existing = [{"ClusterName": "lab-slurm"}]
+    try:
+        out = await p.create_cluster(server, "lab-slurm", {}, lambda *a: collect([], *a))
+    finally:
+        FakeSSH.existing = []
+    assert not any("create_cluster" in c for c in FakeSSH.sessions[0].commands)
+    assert out["config"]["transport"]["host"] == "10.40.1.5"

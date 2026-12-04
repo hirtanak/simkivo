@@ -644,14 +644,22 @@ class AzureCycleCloud(CloudProvisioner):
             await progress("template", "done", template)
 
             await progress("create", "running", name)
+            exists = await t.run("sudo /opt/cycle_server/cycle_server execute --format json "
+                                 + shlex.quote(f'SELECT ClusterName FROM Cloud.Cluster WHERE '
+                                               f'ClusterName=="{name}" && IsTemplate!=true'),
+                                 check=False)
             params = f"/tmp/simkivo_{name}_params.json"
             vcpus = (await self._families(server["region"], {c.compute_vm_size})
                      ).get(c.compute_vm_size, ("", 0))[1]
-            await t.write_text(params, json.dumps(self._cluster_params(server, c, vcpus)),
-                               mode=0o600)
-            await t.run(f"cyclecloud create_cluster {shlex.quote(template)} {shlex.quote(name)} "
-                        f"-p {params} --force && rm -f {params}")
-            await progress("create", "done", "")
+            if json.loads(exists.stdout or "[]"):
+                # a retry after an interruption: the cluster is already defined, keep it
+                await progress("create", "done", "already defined; kept")
+            else:
+                await t.write_text(params, json.dumps(self._cluster_params(server, c, vcpus)),
+                                   mode=0o600)
+                await t.run(f"cyclecloud create_cluster {shlex.quote(template)} {shlex.quote(name)} "
+                            f"-p {params} --force && rm -f {params}")
+                await progress("create", "done", "")
 
             await progress("start", "running", "scheduler node (5-15 minutes)")
             await t.run(f"cyclecloud start_cluster {shlex.quote(name)}")
@@ -663,13 +671,14 @@ class AzureCycleCloud(CloudProvisioner):
                     nodes = json.loads(r.stdout or "[]")
                 except json.JSONDecodeError:
                     nodes = []
-                # Slurm calls the head node "scheduler", OpenPBS "server"
-                sched = next((n for n in nodes if n.get("Template") in ("scheduler", "server")
-                              or n.get("Name") in ("scheduler", "server")), None)
-                if sched and sched.get("Status") == "Failed":
-                    raise CloudError(f"the scheduler node failed: {sched.get('StatusMessage', '')[:300]}")
-                if sched and sched.get("Status") == "Ready" or (sched or {}).get("State") == "Started":
-                    sched_ip = sched.get("PrivateIp")
+                # Slurm calls the head node "scheduler", OpenPBS "server"; the address is in
+                # the node's Instance record (CycleCloud 8.11 show_nodes JSON)
+                sched = next((n for n in nodes if n.get("Name") in ("scheduler", "server")), None)
+                if sched and sched.get("State") == "Failed":
+                    raise CloudError("the scheduler node failed: "
+                                     f"{str(sched.get('StatusMessage') or '')[:300]}")
+                if sched and sched.get("State") == "Started":
+                    sched_ip = (sched.get("Instance") or {}).get("PrivateIp")
                     if sched_ip:
                         break
                 await asyncio.sleep(20)

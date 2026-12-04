@@ -146,13 +146,31 @@ def node_image(c: ClusterSpec) -> tuple[str, bool | None]:
 
 # CycleCloud cluster-init project that prepares every node for Simkivo's solvers: OpenFOAM v2606
 # from openfoam.com (as on the dev clusters), which brings the OS Open MPI. Only plain Ubuntu:
-# RHEL-family nodes have no package, and on the Azure HPC images the OS Open MPI's libraries
-# (libucx0) replace the DOCA OFED stack, which breaks InfiniBand and can kill the node's setup.
-PROJECT_VERSION = "1.0.2"
+# RHEL-family nodes have no package, and on the Azure HPC images (detected by HPC-X in /opt) the
+# OS Open MPI's libraries (libucx0) replace the DOCA OFED stack, which breaks InfiniBand and can
+# kill the node's setup.
+PROJECT_VERSION = "1.0.3"
 PROJECT_INI = f"""[project]
 name = simkivo
 version = {PROJECT_VERSION}
 type = application
+"""
+# The Slurm project (4.x) runs its installer with the system Python 3.11's pip; the Azure HPC images
+# have it, plain Ubuntu 22.04 has no pip for 3.11 (and Debian disables ensurepip). Runs first.
+PYTHON_INIT = """#!/bin/bash
+# simkivo cluster-init: pip for Python 3.11, needed by CycleCloud's Slurm project on plain Ubuntu
+set -euo pipefail
+. /etc/os-release
+[ "$ID" = ubuntu ] && [ "$VERSION_ID" = 22.04 ] || exit 0
+if ! python3.11 -m pip --version >/dev/null 2>&1; then
+  export DEBIAN_FRONTEND=noninteractive
+  dpkg --configure -a
+  apt-get update -q
+  apt-get install -y -q python3.11 python3.11-venv
+  curl -fsSL https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py
+  python3.11 /tmp/get-pip.py -q --root-user-action=ignore
+  rm -f /tmp/get-pip.py
+fi
 """
 OPENFOAM_INIT = """#!/bin/bash
 # simkivo cluster-init: OpenFOAM v2606 + Open MPI on Ubuntu nodes
@@ -162,7 +180,7 @@ if [ "$ID" != ubuntu ]; then
   echo "simkivo: no OpenFOAM package for $ID; skipped"
   exit 0
 fi
-if [ -d /opt/azurehpc ]; then
+if compgen -G "/opt/hpcx-*" >/dev/null; then
   echo "simkivo: Azure HPC image: OpenFOAM's Open MPI would replace its InfiniBand stack; skipped"
   exit 0
 fi
@@ -184,7 +202,8 @@ fi
 def cluster_init() -> dict[str, Any]:
     """ClusterInitSpecs parameter value that runs the simkivo project on a node array."""
     key = f"simkivo:default:{PROJECT_VERSION}"
-    return {key: {"Order": 10000, "Spec": "default", "Name": key, "Project": "simkivo",
+    # before the templates' own projects (Slurm needs the pip from 05-python.sh)
+    return {key: {"Order": 1000, "Spec": "default", "Name": key, "Project": "simkivo",
                   "Locker": "azure-storage", "Version": PROJECT_VERSION}}
 
 
@@ -935,6 +954,7 @@ class AzureCycleCloud(CloudProvisioner):
         scripts = f"{root}/specs/default/cluster-init/scripts"
         await t.run(f"mkdir -p {scripts}")
         await t.write_text(f"{root}/project.ini", PROJECT_INI)
+        await t.write_text(f"{scripts}/05-python.sh", PYTHON_INIT, mode=0o755)
         await t.write_text(f"{scripts}/10-openfoam.sh", OPENFOAM_INIT, mode=0o755)
         r = await t.run(f"cd {root} && cyclecloud project upload azure-storage", check=False)
         if r.returncode:

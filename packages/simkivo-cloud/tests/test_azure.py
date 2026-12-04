@@ -217,7 +217,7 @@ async def test_create_cluster_registers_ssh_through_the_cyclecloud_vm(prov, tmp_
     assert params["MaxHPCExecuteNodeCount"] == 0 and "HPCUseLowPrio" not in params
     assert params["SchedulerMachineType"] == "Standard_D4as_v7"
     # OpenFOAM comes with the simkivo cluster-init project, uploaded to the locker first
-    init = params["HTCClusterInitSpecs"]["simkivo:default:1.0.2"]
+    init = params["HTCClusterInitSpecs"]["simkivo:default:1.0.3"]
     assert init["Project"] == "simkivo" and init["Locker"] == "azure-storage"
     assert params["SchedulerClusterInitSpecs"] == params["HTCClusterInitSpecs"]
     upload = next(i for i, c in enumerate(cc.commands) if "project upload azure-storage" in c)
@@ -225,6 +225,8 @@ async def test_create_cluster_registers_ssh_through_the_cyclecloud_vm(prov, tmp_
     script = next(v for k, v in cc.files.items() if k.endswith("10-openfoam.sh"))
     assert "openfoam2606-default" in script and "signed-by=" in script
     assert "openmpi-bin libopenmpi-dev" in script  # the HPC images only pretend to have them
+    assert "get-pip.py" in next(v for k, v in cc.files.items() if k.endswith("05-python.sh"))
+    assert init["Order"] < 10000  # before the Slurm project, which needs that pip
     assert out["config"]["defaults"] == {"queue": "htc"} and "modules" not in out["config"]
     assert out["config"]["env"]["SIMKIVO_MPIRUN_FLAGS"] == (
         "--mca btl_tcp_if_include 10.40.1.0/24 --mca oob_tcp_if_include 10.40.1.0/24")
@@ -447,7 +449,7 @@ def test_openfoam_cluster_init_is_optional(prov):
     assert not any(k.endswith("ClusterInitSpecs") for k in off)
     pbs = p._cluster_params(srv, ClusterSpec(scheduler="pbs", scheduler_vm_size="A",
                                              compute_vm_size="B"), 4)
-    assert set(pbs["ExecuteClusterInitSpecs"]) == {"simkivo:default:1.0.2"}
+    assert set(pbs["ExecuteClusterInitSpecs"]) == {"simkivo:default:1.0.3"}
     assert pbs["serverClusterInitSpecs"] == pbs["ExecuteClusterInitSpecs"]
 
 
@@ -455,4 +457,5 @@ def test_openfoam_stays_off_the_hpc_images():
     from simkivo_cloud.azure import OPENFOAM_INIT, ClusterSpec, node_image
     assert node_image(ClusterSpec())[0].startswith("Canonical:")
     # on the HPC images the OS Open MPI would replace the InfiniBand stack
-    assert "/opt/azurehpc" in OPENFOAM_INIT and OPENFOAM_INIT.index("azurehpc") < OPENFOAM_INIT.index("apt-get")
+    # (CycleCloud's health agent creates /opt/azurehpc on plain images too: HPC-X tells them apart)
+    assert "/opt/hpcx-*" in OPENFOAM_INIT and OPENFOAM_INIT.index("hpcx") < OPENFOAM_INIT.index("apt-get")

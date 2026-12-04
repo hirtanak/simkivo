@@ -245,7 +245,7 @@ uv run simkivo --config examples/clusters.yaml check dev-slurm
 1. Simkivo サーバーに Azure CLI を入れ、`az login` します。
 2. Clusters 画面で **New Azure CycleCloud server** を選び、サブスクリプション、名前、リージョンを指定します。Simkivo は読み取りだけのチェック（ログイン、権限、クォータ、名前の重複）をしてから料金付きのプランを表示します。承認するまで何も作りません。
 3. サーバーは専用のリソースグループ `simkivo-<名前>-rg` に作られ、すべてのリソースに `managed-by=simkivo` と `simkivo-server=<名前>` のタグが付くので、Azure ポータルで見つけやすくなっています。CycleCloud 8.11 を Ubuntu の VM（OS ディスク 128 GB）に入れます（約 5 分）。
-4. サーバーの **Add cluster** で、Slurm か OpenPBS、ノードの OS（既定は Ubuntu HPC。OpenPBS は AlmaLinux / Rocky）、サイズ（`auto` は AMD の v7 を優先）、計算ノードの最大数、Spot（既定）、アイドル停止を選びます。計算ノードはジョブがある間だけ起動します。各ノードは初回起動時に OpenFOAM v2606 を入れ（Ubuntu のノード）、クラスタが起動するとソルバーのラッパーと OpenCourant を配置します。
+4. サーバーの **Add cluster** で、Slurm か OpenPBS、ノードの OS（既定は Ubuntu 22.04。InfiniBand のサイズには Azure HPC イメージ。OpenPBS は AlmaLinux / Rocky）、サイズ（`auto` は AMD の v7 を優先）、計算ノードの最大数、Spot（既定）、アイドル停止を選びます。計算ノードはジョブがある間だけ起動します。通常の Ubuntu のノードは初回起動時に OpenFOAM v2606 と Open MPI 4.1.2 を入れ（HPC イメージは独自の MPI を使い、OpenFOAM は入れない）、MPI のジョブは計算用サブネットで複数ノードにまたがります。クラスタが起動するとソルバーのラッパーと OpenCourant を配置します。
 5. 使わないときはサーバーを停止します（先にそのクラスタを停止します）。クラスタを削除するとスケジューラが残したディスクも削除し、サーバーを削除するとリソースグループごと削除します。
 
 クラスタのカードの **Deploy solvers** は、ソルバーのラッパーを配置し直し（Simkivo の更新後や、手で追加したクラスタに）、OpenCourant を導入します。

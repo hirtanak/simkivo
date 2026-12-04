@@ -22,16 +22,20 @@ else
   "engine_${OC_ARCH}_gf" -i "$engine_deck" -nt 1
 fi
 
-# Post-process: animation frames -> VTK, time history -> CSV
+# Post-process: animation frames -> VTK, time history -> CSV. Releases name the converters
+# with or without a _gf suffix (20261011: anim_to_vtk_linux64_gf).
+tool() { command -v "$1_gf" >/dev/null 2>&1 && echo "$1_gf" || echo "$1"; }
+anim_to_vtk=$(tool "anim_to_vtk_${OC_ARCH}")
+th_to_csv=$(tool "th_to_csv_${OC_ARCH}")
 base=${starter_deck%_0000.rad}
 for f in "$base"A[0-9][0-9][0-9] "$base"A[0-9][0-9][0-9].gz; do
   [ -f "$f" ] || continue
   a=${f%.gz}
   [ "$f" = "$a" ] || gunzip -kf "$f"   # /ANIM/GZIP output
-  "anim_to_vtk_${OC_ARCH}" "$a" > "$a.vtk"
+  "$anim_to_vtk" "$a" > "$a.vtk"
 done
 for t in "${starter_deck%_0000.rad}"T[0-9][0-9]; do
-  [ -f "$t" ] && "th_to_csv_${OC_ARCH}" "$t" >/dev/null
+  [ -f "$t" ] && "$th_to_csv" "$t" >/dev/null
 done
 grep -E "NORMAL TERMINATION|ERROR TERMINATION" "${engine_deck%.rad}.out" || true
 grep -q "NORMAL TERMINATION" "${engine_deck%.rad}.out"

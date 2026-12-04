@@ -13,6 +13,12 @@ param adminUser string = 'cycleadmin'
 param sshPublicKey string
 @description('Public IP (or CIDR) allowed to reach HTTPS 443 and SSH 22 of the CycleCloud VM')
 param allowedSourceIp string
+@description('ubuntu: Ubuntu 22.04, CycleCloud installed afterwards, OS disk only; marketplace: the CycleCloud image with its 512 GB data disk')
+@allowed(['ubuntu', 'marketplace'])
+param image string = 'ubuntu'
+@minValue(64)
+@maxValue(1024)
+param osDiskSizeGB int = 128
 param imageVersion string = 'latest'
 param vnetCidr string = '10.40.0.0/16'
 param cyclecloudSubnetCidr string = '10.40.0.0/24'
@@ -126,15 +132,17 @@ resource vm 'Microsoft.Compute/virtualMachines@2024-07-01' = {
   location: location
   tags: tags
   identity: { type: 'SystemAssigned' }
-  plan: { name: 'cyclecloud8-gen2', publisher: 'azurecyclecloud', product: 'azure-cyclecloud' }
+  plan: image == 'marketplace' ? { name: 'cyclecloud8-gen2', publisher: 'azurecyclecloud', product: 'azure-cyclecloud' } : null
   properties: {
     hardwareProfile: { vmSize: vmSize }
     storageProfile: {
       diskControllerType: diskControllerType
-      imageReference: { publisher: 'azurecyclecloud', offer: 'azure-cyclecloud', sku: 'cyclecloud8-gen2', version: imageVersion }
-      osDisk: { createOption: 'FromImage', managedDisk: { storageAccountType: 'StandardSSD_LRS' } }
-      // the image carries a data disk (CycleCloud's data) at LUN 0
-      dataDisks: [ { lun: 0, createOption: 'FromImage', managedDisk: { storageAccountType: 'StandardSSD_LRS' } } ]
+      imageReference: image == 'marketplace'
+        ? { publisher: 'azurecyclecloud', offer: 'azure-cyclecloud', sku: 'cyclecloud8-gen2', version: imageVersion }
+        : { publisher: 'Canonical', offer: '0001-com-ubuntu-server-jammy', sku: '22_04-lts-gen2', version: 'latest' }
+      osDisk: { createOption: 'FromImage', diskSizeGB: osDiskSizeGB, managedDisk: { storageAccountType: 'StandardSSD_LRS' } }
+      // the Marketplace image carries a 512 GB data disk at LUN 0; Ubuntu keeps everything on the OS disk
+      dataDisks: image == 'marketplace' ? [ { lun: 0, createOption: 'FromImage', managedDisk: { storageAccountType: 'StandardSSD_LRS' } } ] : []
     }
     osProfile: {
       computerName: '${name}-cc'

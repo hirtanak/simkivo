@@ -21,6 +21,7 @@ import json
 import re
 import secrets
 import shlex
+import shutil
 import string
 import time
 from collections.abc import Awaitable, Callable
@@ -40,6 +41,19 @@ CC_INSTALL_URL = ("https://raw.githubusercontent.com/Azure/cyclecloud-slurm-work
                   f"{CCWS_TAG}/bicep/files-to-load/cyclecloud_install.py")
 CC_INSTALL_SHA256 = "b943b1709d8a59a4b3e4ffaf9952bf0e653447614456c26ef570e6237446ec3d"
 IMAGE_URN = "azurecyclecloud:azure-cyclecloud:cyclecloud8-gen2"
+# CycleCloud on plain Ubuntu 22.04 (the default image): the official package from
+# packages.microsoft.com ("stable" channel; signed key), then cyclecloud_install.py configures it.
+# Its own install path cannot be used: it writes a broken apt line and asks for a codename channel.
+UBUNTU_INSTALL = """set -euo pipefail
+cloud-init status --wait >/dev/null 2>&1 || true
+if [ ! -x /opt/cycle_server/cycle_server ]; then
+  export DEBIAN_FRONTEND=noninteractive
+  curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor --yes -o /usr/share/keyrings/microsoft.gpg
+  echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/cyclecloud stable main" > /etc/apt/sources.list.d/cyclecloud.list
+  apt-get update -q
+  apt-get install -y -q openjdk-8-jre-headless unzip python3-venv cyclecloud8
+fi
+"""
 ROLES = ("Contributor", "Storage Account Contributor", "Storage Blob Data Contributor")
 BICEP = Path(__file__).with_name("server.bicep")
 NAME = re.compile(r"^[a-z][a-z0-9-]{1,20}$")
@@ -69,7 +83,11 @@ class ServerSpec(BaseModel):
                             title="Admin user (CycleCloud and SSH)")
     allowed_ip: str | None = Field(None, title="Your public IP or CIDR (blank: detect)",
                                    pattern=r"^\d{1,3}(\.\d{1,3}){3}(/\d{1,2})?$")
-    image_version: str = Field("latest", title="CycleCloud image version")
+    image: Literal["ubuntu", "marketplace"] = Field(
+        "ubuntu", title="CycleCloud VM image: Ubuntu 22.04 with CycleCloud installed (OS disk only) "
+                        "or the Marketplace image (adds its 512 GB data disk)")
+    os_disk_gb: int = Field(128, ge=64, le=1024, title="OS disk size (GB)")
+    image_version: str = Field("latest", title="Marketplace image version (image = marketplace)")
     vnet_cidr: str = "10.40.0.0/16"
     cyclecloud_subnet_cidr: str = "10.40.0.0/24"
     compute_subnet_cidr: str = "10.40.1.0/24"
@@ -419,21 +437,25 @@ class AzureCycleCloud(CloudProvisioner):
         if (await self._a("group", "exists", "-n", rg, parse=False)).strip() == "true":
             raise CloudError(f"resource group {rg} already exists; choose another name")
 
-        await progress("secrets", "running", "SSH key and admin password")
-        if not (d / "id_rsa").exists():  # PEM: the CycleCloud CLI's Python cannot read the new format
-            proc = await asyncio.create_subprocess_exec(
-                "ssh-keygen", "-q", "-m", "PEM", "-t", "rsa", "-b", "4096", "-N", "",
-                "-C", f"simkivo-{name}", "-f", str(d / "id_rsa"))
-            if await proc.wait():
-                raise CloudError("ssh-keygen failed")
+        await progress("secrets", "running", "new SSH key and admin password for this server")
+        # never reused: whatever an earlier server of the same name left behind is discarded
+        # (the resource group check above guarantees that server no longer exists)
+        for f in ("id_rsa", "id_rsa.pub", "known_hosts", "secrets.json", "server.json"):
+            (d / f).unlink(missing_ok=True)
+        stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+        # PEM: the CycleCloud CLI's Python cannot read the new OpenSSH format
+        proc = await asyncio.create_subprocess_exec(
+            "ssh-keygen", "-q", "-m", "PEM", "-t", "rsa", "-b", "4096", "-N", "",
+            "-C", f"simkivo-{name}-{stamp}", "-f", str(d / "id_rsa"))
+        if await proc.wait():
+            raise CloudError("ssh-keygen failed")
         sec = d / "secrets.json"
-        if not sec.exists():
-            sec.touch(mode=0o600)
-            sec.write_text(json.dumps({"admin_password": _password()}))
+        sec.touch(mode=0o600)
+        sec.write_text(json.dumps({"admin_password": _password()}))
         sec.chmod(0o600)
         (d / "id_rsa").chmod(0o600)
         pubkey = (d / "id_rsa.pub").read_text().strip()
-        await progress("secrets", "done", f"stored in {d}")
+        await progress("secrets", "done", f"stored under the data directory (cloud/{name}/)")
 
         allowed = s.allowed_ip or await self._my_ip()
 
@@ -441,11 +463,12 @@ class AzureCycleCloud(CloudProvisioner):
         await self._a("group", "create", "-n", rg, "-l", s.region, "--tags", *tags)
         await progress("group", "done", rg)
 
-        await progress("terms", "running", IMAGE_URN)
-        terms = await self._a("vm", "image", "terms", "show", "--urn", f"{IMAGE_URN}:latest")
-        if not terms.get("accepted"):
-            await self._a("vm", "image", "terms", "accept", "--urn", f"{IMAGE_URN}:latest")
-        await progress("terms", "done", "accepted")
+        if s.image == "marketplace":
+            await progress("terms", "running", IMAGE_URN)
+            terms = await self._a("vm", "image", "terms", "show", "--urn", f"{IMAGE_URN}:latest")
+            if not terms.get("accepted"):
+                await self._a("vm", "image", "terms", "accept", "--urn", f"{IMAGE_URN}:latest")
+            await progress("terms", "done", "accepted")
 
         await progress("deploy", "running", "network, storage, VM (about 5 minutes)")
         storage = ("skv" + re.sub(r"[^a-z0-9]", "", name) + secrets.token_hex(3))[:24]
@@ -456,7 +479,8 @@ class AzureCycleCloud(CloudProvisioner):
             f"sshPublicKey={pubkey}", f"allowedSourceIp={allowed}", f"imageVersion={s.image_version}",
             f"vnetCidr={s.vnet_cidr}", f"cyclecloudSubnetCidr={s.cyclecloud_subnet_cidr}",
             f"computeSubnetCidr={s.compute_subnet_cidr}", f"storageName={storage}",
-            f"diskControllerType={await self.controller(s.region, s.vm_size)}")
+            f"diskControllerType={await self.controller(s.region, s.vm_size)}",
+            f"image={s.image}", f"osDiskSizeGB={s.os_disk_gb}")
         out = {k: v["value"] for k, v in dep["properties"]["outputs"].items()}
         record = {"name": name, "kind": self.kind, "region": s.region, "resource_group": rg,
                   "subscription_id": sub, "subscription_name": acct["name"],
@@ -464,7 +488,7 @@ class AzureCycleCloud(CloudProvisioner):
                   "public_ip": out["publicIp"], "private_ip": out["privateIp"],
                   "vm_name": out["vmName"], "storage": out["storageName"],
                   "principal_id": out["principalId"], "compute_subnet_id": out["computeSubnetId"],
-                  "allowed_ip": allowed, "url": f"https://{out['publicIp']}/",
+                  "allowed_ip": allowed, "url": f"https://{out['publicIp']}/", "image": s.image,
                   "created_at": datetime.now(UTC).isoformat()}
         (d / "server.json").write_text(json.dumps(record, indent=1))
         await progress("deploy", "done", f"public IP {out['publicIp']}")
@@ -527,6 +551,11 @@ class AzureCycleCloud(CloudProvisioner):
         t = self._cc(server)
         try:
             await progress("install", "running", "CycleCloud setup (account, locker; about 5 minutes)")
+            if server.get("image", "ubuntu") == "ubuntu":
+                await progress("install", "running", "installing CycleCloud from packages.microsoft.com")
+                r = await t.run("sudo bash -s", check=False, input=UBUNTU_INSTALL)
+                if r.returncode:
+                    raise CloudError("installing CycleCloud failed: " + (r.stderr or r.stdout)[-600:])
             await t.write_text("/tmp/simkivo_cc_install.py", script, mode=0o700)
             args = " ".join(shlex.quote(a) for a in (
                 "--acceptTerms", "--acceptMarketplaceTerms", "--useManagedIdentity",
@@ -584,9 +613,8 @@ class AzureCycleCloud(CloudProvisioner):
         await self._a("group", "delete", "-n", server["resource_group"], "--yes", parse=False,
                       timeout=3600)
         await progress("group", "done", "deleted")
-        d = self.server_dir(server["name"])
-        for f in ("secrets.json", "id_rsa", "id_rsa.pub", "known_hosts"):
-            (d / f).unlink(missing_ok=True)
+        # the key and password were for this server only
+        shutil.rmtree(self.server_dir(server["name"]), ignore_errors=True)
 
     # -- clusters -----------------------------------------------------------------------
 

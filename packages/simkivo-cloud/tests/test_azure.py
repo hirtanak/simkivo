@@ -155,11 +155,13 @@ async def test_create_server_keeps_the_password_off_command_lines(prov, tmp_path
     assert "BEGIN RSA PRIVATE KEY" in (tmp_path / "lab" / "id_rsa").read_text()  # PEM for the CLI
     # Azure: group, terms accepted (they were not), Bicep with the user's IP, three roles
     joined = [" ".join(c) for c in az.calls]
-    assert any(c.startswith("vm image terms accept") for c in joined)
     dep = next(c for c in joined if c.startswith("deployment group create"))
     assert "allowedSourceIp=203.0.113.9" in dep and "sshPublicKey=ssh-rsa " in dep
     # auto size: the newest AMD D2, which only has NVMe disks
     assert "vmSize=Standard_D2as_v7" in dep and "diskControllerType=NVMe" in dep
+    # plain Ubuntu with a 128 GB OS disk and no data disk; no Marketplace terms needed then
+    assert "image=ubuntu" in dep and "osDiskSizeGB=128" in dep
+    assert not any(c.startswith("vm image terms") for c in joined)
     # every call names the subscription explicitly (not the CLI default of the moment)
     for c in az.calls:
         if c[0] != "ad" and c[:2] != ("account", "list") and c[:2] != ("account", "show"):
@@ -173,12 +175,14 @@ async def test_create_server_keeps_the_password_off_command_lines(prov, tmp_path
     cc = FakeSSH.sessions[0]
     assert not any(password in c for c in cc.commands)
     assert cc.inputs.count(password) == 2  # install + cyclecloud initialize
+    assert any(i and "repos/cyclecloud stable main" in i for i in cc.inputs)  # CycleCloud package
+    assert "sudo bash -s" in cc.commands
     install = next(c for c in cc.commands if "simkivo_cc_install.py" in c and "sudo" in c)
     assert "--useManagedIdentity" in install and "--storageAccount=skvlababc123" in install
     assert "--resourceGroup=simkivo-lab-rg" in install  # cluster nodes land in the same group
     assert cc.files["/tmp/simkivo_cc_install.py"] == INSTALLER.decode()
     assert [s for s, st in steps if st == "done"] == [
-        "secrets", "group", "terms", "deploy", "roles", "ssh", "install", "cli", "locker"]
+        "secrets", "group", "deploy", "roles", "ssh", "install", "cli", "locker"]
 
 
 async def test_installer_hash_is_checked(prov, monkeypatch):
@@ -302,3 +306,28 @@ async def test_retry_keeps_an_already_defined_cluster(prov, tmp_path):
         FakeSSH.existing = []
     assert not any("create_cluster" in c for c in FakeSSH.sessions[0].commands)
     assert out["config"]["transport"]["host"] == "10.40.1.5"
+
+
+async def test_keys_are_new_for_every_server_and_removed_with_it(prov, tmp_path):
+    p, az = prov
+    await p.create_server("lab", {}, lambda *a: collect([], *a))
+    first = (tmp_path / "lab" / "id_rsa.pub").read_text()
+    pw1 = json.loads((tmp_path / "lab" / "secrets.json").read_text())["admin_password"]
+    await p.delete_server({"name": "lab", "resource_group": "simkivo-lab-rg", "principal_id": "p",
+                           "subscription_id": az.default_sub}, lambda *a: collect([], *a))
+    assert not (tmp_path / "lab").exists()  # key and password went with the server
+    (tmp_path / "lab").mkdir()
+    (tmp_path / "lab" / "id_rsa").write_text("stale key from an older server")
+    await p.create_server("lab", {}, lambda *a: collect([], *a))
+    assert (tmp_path / "lab" / "id_rsa.pub").read_text() != first
+    assert "stale" not in (tmp_path / "lab" / "id_rsa").read_text()
+    assert json.loads((tmp_path / "lab" / "secrets.json").read_text())["admin_password"] != pw1
+
+
+async def test_marketplace_image_is_still_available(prov):
+    p, az = prov
+    await p.create_server("mk", {"image": "marketplace"}, lambda *a: collect([], *a))
+    joined = [" ".join(c) for c in az.calls]
+    assert any(c.startswith("vm image terms accept") for c in joined)
+    assert "image=marketplace" in next(c for c in joined if c.startswith("deployment group create"))
+    assert "sudo bash -s" not in FakeSSH.sessions[-1].commands  # CycleCloud is preinstalled there

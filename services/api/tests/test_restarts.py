@@ -90,3 +90,17 @@ def test_superseded_failures_are_not_counted_in_the_study(make_client):
         wait_state(client, retry["id"], DONE)
         s = client.get(f"/api/studies/{st['id']}").json()
         assert (s["runs"], s["failed"]) == (2, 1)  # the retry failed too; the original no longer counts
+
+
+def test_a_broken_3d_view_does_not_fail_the_run(make_client, monkeypatch):
+    from conftest import FIXTURES
+
+    def boom(*a, **k):
+        raise AttributeError("'NoneType' object has no attribute 'GetData'")
+    monkeypatch.setattr("simkivo_api.runner.Runner._write_meshes", boom)
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        r = client.post("/api/runs", json={"product": "crashbox", "cluster": "dev"}).json()
+        run = wait_state(client, r["id"], DONE)
+        assert run["state"] == "COMPLETED" and run["kpis"]["_warnings"] == ["3D view could not be built"]
+        assert run["kpis"]["absorbed_energy_J"] > 2000

@@ -232,8 +232,18 @@ class Runner:
             if usage := job_usage(res_dir, run.ntasks,
                                   self.config.clusters[run.cluster].price_per_core_hour, run.job_id):
                 kpis["_usage"] = usage
-            (res_dir / "series.json").write_text(json.dumps(product.series(res_dir, run.options)))
-            await asyncio.to_thread(self._write_meshes, run, res_dir)
+            # charts and 3D views are extras: a broken or missing result file costs the view,
+            # not the run (its state comes from the solver and the KPIs)
+            try:
+                (res_dir / "series.json").write_text(json.dumps(product.series(res_dir, run.options)))
+            except Exception:
+                log.warning("run %s: charts not available", run_id, exc_info=True)
+                kpis["_warnings"] = [*kpis.get("_warnings", []), "charts could not be built"]
+            try:
+                await asyncio.to_thread(self._write_meshes, run, res_dir)
+            except Exception:
+                log.warning("run %s: 3D view not available", run_id, exc_info=True)
+                kpis["_warnings"] = [*kpis.get("_warnings", []), "3D view could not be built"]
             final = st.state.value
             if st.state == JobState.COMPLETED and kpis.get("normal_termination") is False:
                 final = "FAILED"

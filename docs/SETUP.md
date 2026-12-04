@@ -185,6 +185,11 @@ Notes:
 - Chat actions that start or cancel jobs always stop and wait for the user's approval.
 - Never commit `var/`, `local.env`, keys or a real `clusters.yaml`. The repository's `.gitignore` covers the first three.
 
+**Single sign-on (OIDC, optional).** Register Simkivo as a web application at your identity provider (Microsoft Entra ID, Keycloak, Google, ...) with the redirect URL `https://<server>:8443/api/auth/oidc/callback`, then set `SIMKIVO_OIDC_ISSUER`, `SIMKIVO_OIDC_CLIENT_ID`, `SIMKIVO_OIDC_CLIENT_SECRET` and `SIMKIVO_OIDC_REDIRECT_URL` in `local.env` (see `local.env.example`). The login page then offers **Sign in with …**. The Simkivo server needs outbound HTTPS to the provider; browsers need to reach it too.
+- Who may sign in: `SIMKIVO_OIDC_ALLOWED_DOMAINS` (email domains) and/or `SIMKIVO_OIDC_ALLOWED_GROUPS`. Accounts in `SIMKIVO_OIDC_ADMIN_GROUPS` become administrators (also `simkivo-api user role NAME admin`).
+- First sign-in creates the user, named after the email. To keep an existing local user's runs, first run `simkivo-api user email NAME their@email`: the account with that (verified) email is linked to that user.
+- `SIMKIVO_AUTH=both` (default with OIDC) keeps local passwords working, for example an administrator's emergency login; `oidc` turns them off.
+
 ## 6. Installation from scratch
 
 ### 6.1 Server

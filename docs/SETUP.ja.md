@@ -191,6 +191,11 @@ ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
 - Chat からジョブを投入・キャンセルする操作は、必ず止まってユーザーの承認を待ちます。
 - `var/`、`local.env`、鍵、実際の `clusters.yaml` はコミットしないこと。前の 3 つはリポジトリの `.gitignore` で除外済みです。
 
+**シングルサインオン（OIDC、任意）。** ID 基盤（Microsoft Entra ID、Keycloak、Google など）に Simkivo を Web アプリとして登録します。リダイレクト URL は `https://<サーバー>:8443/api/auth/oidc/callback` です。`local.env` に `SIMKIVO_OIDC_ISSUER`、`SIMKIVO_OIDC_CLIENT_ID`、`SIMKIVO_OIDC_CLIENT_SECRET`、`SIMKIVO_OIDC_REDIRECT_URL` を設定すると（`local.env.example` 参照）、ログイン画面に **Sign in with …** が出ます。Simkivo サーバーから ID 基盤への外向き HTTPS と、ブラウザから ID 基盤への接続が必要です。
+- ログインできる人：`SIMKIVO_OIDC_ALLOWED_DOMAINS`（メールのドメイン）や `SIMKIVO_OIDC_ALLOWED_GROUPS`。`SIMKIVO_OIDC_ADMIN_GROUPS` のグループの人は管理者になります（`simkivo-api user role 名前 admin` でも設定可）。
+- 初回のログインでユーザーを作ります（名前はメールから）。既存のローカルユーザーのランを引き継ぐには、先に `simkivo-api user email 名前 メールアドレス` を実行します。そのメール（確認済み）のアカウントがそのユーザーに紐づきます。
+- `SIMKIVO_AUTH=both`（OIDC 設定時の既定）はローカルのパスワードも使えます（管理者の非常用など）。`oidc` にするとパスワードは使えません。
+
 ## 6. ゼロからのインストール
 
 ### 6.1 サーバー

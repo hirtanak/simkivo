@@ -67,12 +67,27 @@ def user_command(argv: list[str]) -> int:
     d = sub.add_parser("delete", help="remove a login (their runs and chats stay)")
     d.add_argument("name")
     sub.add_parser("list")
+    r = sub.add_parser("role", help="make a user an administrator or a member")
+    r.add_argument("name")
+    r.add_argument("role", choices=["admin", "member"])
+    e = sub.add_parser("email", help="set the email a single sign-on account is linked by")
+    e.add_argument("name")
+    e.add_argument("email")
     args = ap.parse_args(argv)
 
     auth = _auth()
     try:
         if args.cmd == "list":
-            print("\n".join(auth.list_users()) or "(no users)")
+            users = [auth.get_user(n) for n in auth.list_users()]
+            print("\n".join(f"{u.id}\t{u.role}\t{u.email or '-'}\t"
+                            f"{'sso' if u.oidc_subject else ''}{'+password' if u.password_hash else ''}"
+                            for u in users) or "(no users)")
+        elif args.cmd == "role":
+            auth.update_user(args.name, role=args.role)
+            print(f"{args.name} is now {args.role}")
+        elif args.cmd == "email":
+            auth.update_user(args.name, email=args.email)
+            print(f"{args.name} will be linked to the single sign-on account with {args.email}")
         elif args.cmd == "add":
             if auth.get_user(args.name):
                 sys.exit(f"user {args.name!r} exists; use passwd")

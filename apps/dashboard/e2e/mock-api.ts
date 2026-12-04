@@ -29,6 +29,7 @@ export class MockApi {
       pricing_usd_per_mtok: { input: 0, output: 0 } }] };
   maxRuns = 1000;
   servers: Json[] = [];
+  authConfig: Json = { password: true, oidc: null };
   disks: Json[] = [];
   provisioners: Json[] = [{ kind: "azure-cyclecloud", title: "Azure CycleCloud",
     server_schema: { type: "object", properties: { region: { type: "string", title: "Region", default: "japaneast" } } },
@@ -75,6 +76,7 @@ export class MockApi {
 
     if (path === "/events") return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": ok\n\n" });
     if (path === "/auth/me") return ok({ user: "tester" });
+    if (path === "/auth/config") return ok(this.authConfig);
     if (path === "/products") return ok(products);
     if (path === "/clusters") return ok([
       { name: "dev-slurm", scheduler: "slurm", provider: "onprem", description: "test", host: "127.0.0.1",

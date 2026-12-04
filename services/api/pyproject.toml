@@ -18,6 +18,7 @@ dependencies = [
     "vtk>=9.3",
     "numpy>=1.26",
     "scipy>=1.11",  # Gaussian processes for suggested trials
+    "pyjwt[crypto]>=2.8",  # OIDC ID tokens
     "alembic>=1.13",
 ]
 

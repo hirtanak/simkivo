@@ -283,3 +283,18 @@ test("studies: a suggested trial previews the model's predictions", async ({ pag
   expect(prev.body).toMatchObject({ kind: "suggest", spec: { q: 3 }, array: true });
   expect(errors).toEqual([]);
 });
+
+test("login: single sign-on button keeps where to go back, and shows why a sign-on failed", async ({ page }) => {
+  const api = new MockApi();
+  api.authConfig = { password: true, oidc: { name: "Lab login" } };
+  const errors = await open(page, api, "/login?next=%2Fstudies&error=this%20account%27s%20email%20domain%20may%20not%20use%20Simkivo");
+  const sso = page.getByRole("link", { name: "Sign in with Lab login" });
+  await expect(sso).toHaveAttribute("href", "/api/auth/oidc/start?next=%2Fstudies");
+  await expect(page.getByText("this account's email domain may not use Simkivo")).toBeVisible();
+  await expect(page.getByLabel("Password")).toBeVisible();  // local accounts still work
+  api.authConfig = { password: false, oidc: { name: "Lab login" } };
+  await page.goto("/login");
+  await expect(page.getByRole("link", { name: "Sign in with Lab login" })).toBeVisible();
+  await expect(page.getByLabel("Password")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

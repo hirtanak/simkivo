@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 from collections import defaultdict, deque
@@ -36,8 +37,13 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)  # login name = owner_id
-    password_hash: Mapped[str] = mapped_column(String(300))
+    password_hash: Mapped[str] = mapped_column(String(300))  # "" = no password (OIDC only)
     session_version: Mapped[int] = mapped_column(Integer, default=1)
+    email: Mapped[str | None] = mapped_column(String(320), nullable=True, index=True)
+    display_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    role: Mapped[str] = mapped_column(String(20), default="member")  # member | admin
+    # "<issuer>|<sub>" of the identity provider's account; None for password-only users
+    oidc_subject: Mapped[str | None] = mapped_column(String(500), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  default=lambda: datetime.now(UTC))
 
@@ -113,6 +119,45 @@ class Auth:
             s.delete(u)
             s.commit()
 
+    def login_oidc(self, ident) -> User:
+        """The user of a verified OIDC identity: the one linked to it, else a password user
+        whose email an administrator set to the identity's (linked now), else a new user named
+        after the email's local part or preferred username. Admin when the identity is in an
+        admin group; otherwise the role stays as set (CLI)."""
+        with self.db.session() as s:
+            u = s.query(User).filter(User.oidc_subject == ident.subject).one_or_none()
+            if u is None and ident.email:
+                u = s.query(User).filter(User.email == ident.email,
+                                         User.oidc_subject.is_(None)).one_or_none()
+            if u is None:
+                base = re.sub(r"[^a-z0-9._-]", "", (ident.email or ident.username or "user")
+                              .split("@")[0].lower())[:56] or "user"
+                name, i = base, 1
+                while s.get(User, name) is not None:
+                    i += 1
+                    name = f"{base}{i}"
+                u = User(id=name, password_hash="", session_version=1, role="member")
+                s.add(u)
+            u.oidc_subject = ident.subject
+            u.email = ident.email or u.email
+            u.display_name = ident.name or u.display_name
+            if ident.admin:
+                u.role = "admin"
+            s.commit()
+            s.refresh(u)
+            return u
+
+    def update_user(self, name: str, **fields) -> User:
+        with self.db.session() as s:
+            u = s.get(User, name)
+            if u is None:
+                raise KeyError(name)
+            for k, v in fields.items():
+                setattr(u, k, v)
+            s.commit()
+            s.refresh(u)
+            return u
+
     def list_users(self) -> list[str]:
         with self.db.session() as s:
             return [u.id for u in s.query(User).order_by(User.id)]
@@ -140,8 +185,10 @@ class Auth:
 
     def login(self, client: str, name: str, password: str) -> str | None:
         u = self.get_user(name)
-        # verify even for unknown users so timing does not reveal which names exist
-        ok = verify_password(password, u.password_hash if u else hash_password("x" * 12)) and u is not None
+        # verify even for unknown users so timing does not reveal which names exist; users
+        # without a password (OIDC only) never match
+        stored = u.password_hash if u and u.password_hash else hash_password("x" * 12)
+        ok = verify_password(password, stored) and u is not None and bool(u.password_hash)
         if not ok:
             self._fails[client].append(time.monotonic())
             return None

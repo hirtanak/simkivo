@@ -8,6 +8,7 @@ Bind to localhost only: browsers reach it through the dashboard's HTTPS server.
 """
 
 
+import html
 import json
 import logging
 import os
@@ -15,9 +16,18 @@ import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from pydantic import BaseModel, Field, ValidationError
 from simkivo_llm import allowed_kinds, current_mode, is_online
 from simkivo_scheduler import load_config
@@ -32,6 +42,7 @@ from .cloud import CloudService
 from .clusters import ClusterRegistry
 from .db import ChatSession, ChatStore, Database, Run
 from .events import Broker
+from .oidc import OIDC, TXN_COOKIE, OIDCError, OIDCSettings
 from .products import PRODUCTS
 from .runner import Runner, _public
 from .studies import Studies
@@ -155,7 +166,8 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=512)
 
 
-PUBLIC_PATHS = {"/api/health", "/api/auth/login"}
+PUBLIC_PATHS = {"/api/health", "/api/auth/login", "/api/auth/config", "/api/auth/oidc/start",
+                "/api/auth/oidc/callback"}
 
 
 def current_user(request: Request) -> str:
@@ -167,7 +179,7 @@ UserDep = Annotated[str, Depends(current_user)]
 
 
 def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
-               runner_factory=None, llm_factory=None, cloud_loader=None) -> FastAPI:
+               runner_factory=None, llm_factory=None, cloud_loader=None, oidc_factory=None) -> FastAPI:
     data_dir = Path(data_dir or os.environ.get("SIMKIVO_DATA", "var"))
     data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -195,6 +207,10 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         runner.node_check = app.state.cloud.node_problems
         app.state.autostop.start()
         app.state.auth = Auth(db, load_secret(data_dir))
+        # SIMKIVO_AUTH: password | oidc | both (default: both when OIDC is configured)
+        oidc_settings = OIDCSettings.from_env()
+        app.state.oidc = (oidc_factory or OIDC)(oidc_settings, load_secret(data_dir)) if oidc_settings else None
+        app.state.auth_mode = os.environ.get("SIMKIVO_AUTH") or ("both" if oidc_settings else "password")
         app.state.terminal = TerminalService(db, config, app.state.clusters, runner,
                                              app.state.auth, data_dir, cloud=app.state.cloud,
                                              autostop=app.state.autostop)
@@ -228,17 +244,67 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         fwd = request.headers.get("x-forwarded-for", "")
         return fwd.split(",")[0].strip() or (request.client.host if request.client else "?")
 
+    def _secure(request: Request) -> bool:
+        return request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+
+    @app.get("/api/auth/config")
+    def auth_config(request: Request) -> dict:
+        """What the login page offers."""
+        oidc, mode = request.app.state.oidc, request.app.state.auth_mode
+        return {"password": mode in ("password", "both") or oidc is None,
+                "oidc": {"name": oidc.s.name} if oidc and mode in ("oidc", "both") else None}
+
+    @app.get("/api/auth/oidc/start")
+    async def oidc_start(request: Request, next: str = "/") -> Response:
+        oidc = request.app.state.oidc
+        if oidc is None or request.app.state.auth_mode == "password":
+            raise HTTPException(404, "single sign-on is not configured")
+        try:
+            url, txn = await oidc.start(next)
+        except (OIDCError, httpx.HTTPError) as e:
+            raise HTTPException(502, f"single sign-on: {e}") from e
+        r = RedirectResponse(url, status_code=302)
+        # Lax: the provider sends the browser back with a cross-site redirect
+        r.set_cookie(TXN_COOKIE, txn, max_age=600, httponly=True, secure=_secure(request),
+                     samesite="lax", path="/api/auth/oidc")
+        return r
+
+    @app.get("/api/auth/oidc/callback")
+    async def oidc_callback(request: Request, code: str | None = None, state: str | None = None,
+                            error: str | None = None) -> Response:
+        oidc = request.app.state.oidc
+        if oidc is None:
+            raise HTTPException(404, "single sign-on is not configured")
+        try:
+            ident, next_path = await oidc.finish(code, state, request.cookies.get(TXN_COOKIE), error)
+        except (OIDCError, httpx.HTTPError) as e:
+            logging.getLogger(__name__).warning("single sign-on failed: %s", e)
+            r = RedirectResponse("/login?error=" + quote(str(e)[:200]), status_code=302)
+            r.delete_cookie(TXN_COOKIE, path="/api/auth/oidc")
+            return r
+        user = request.app.state.auth.login_oidc(ident)
+        logging.getLogger(__name__).info("single sign-on: %s (%s) as %s", ident.email, ident.subject, user.id)
+        # a same-site page moves on, so the Strict session cookie goes with the next request
+        r = HTMLResponse('<!doctype html><meta charset="utf-8"><title>Simkivo</title>'
+                         f'<script>location.replace({json.dumps(next_path)})</script>'
+                         f'<a href="{html.escape(next_path)}">Continue</a>')
+        r.set_cookie(COOKIE, request.app.state.auth.issue(user), max_age=SESSION_TTL_S, httponly=True,
+                     secure=_secure(request), samesite="strict", path="/")
+        r.delete_cookie(TXN_COOKIE, path="/api/auth/oidc")
+        return r
+
     @app.post("/api/auth/login")
     def login(body: LoginIn, request: Request, response: Response) -> dict:
         auth: Auth = request.app.state.auth
+        if request.app.state.auth_mode == "oidc" and request.app.state.oidc is not None:
+            raise HTTPException(403, "sign in with single sign-on")
         client = _client(request)
         if auth.throttled(client):
             raise HTTPException(429, "too many failed attempts; wait 10 minutes")
         token = auth.login(client, body.username, body.password)
         if token is None:
             raise HTTPException(401, "wrong username or password")
-        secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
-        response.set_cookie(COOKIE, token, max_age=SESSION_TTL_S, httponly=True, secure=secure,
+        response.set_cookie(COOKIE, token, max_age=SESSION_TTL_S, httponly=True, secure=_secure(request),
                             samesite="strict", path="/")
         return {"user": body.username}
 
@@ -249,7 +315,9 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
 
     @app.get("/api/auth/me")
     def me(request: Request) -> dict:
-        return {"user": request.state.user}
+        u = request.app.state.auth.get_user(request.state.user)
+        return {"user": u.id, "name": u.display_name or u.id, "email": u.email, "role": u.role,
+                "sso": bool(u.oidc_subject)}
 
     def get_run(run_id: str, request: Request, user: UserDep) -> Run:
         run = request.app.state.db.get(run_id)

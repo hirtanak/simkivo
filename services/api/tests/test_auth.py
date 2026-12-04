@@ -25,7 +25,7 @@ def test_requires_login_and_csrf(make_client):
         r = client.post("/api/runs", json={"product": "crashbox", "cluster": "dev"},
                         headers={"x-simkivo-csrf": ""})
         assert r.status_code == 403
-        assert client.get("/api/auth/me").json() == {"user": USER}
+        assert client.get("/api/auth/me").json() == {"user": USER, "name": USER, "email": None, "role": "member", "sso": False}
         assert client.get("/docs").status_code == 404  # no public API browser
 
 

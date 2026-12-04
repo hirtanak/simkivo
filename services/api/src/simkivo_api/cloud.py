@@ -265,6 +265,38 @@ class CloudService:
             self.broker.publish({"type": "cluster", "name": name, "owner": "*"})
         return self._start(owner, "delete_cluster", name, work)
 
+    def server_power_op(self, owner: str, name: str, action: str, runner: Any) -> Operation:
+        """Start or stop (deallocate) a cloud server. Stopping first stops its clusters: their
+        nodes would otherwise keep running, unmanaged and billed."""
+        srv = self.server(name)
+        if srv.state != "ready":
+            raise ValueError(f"cloud server {name!r} is {srv.state}")
+        prov = self.provisioner(srv.kind)
+        record = {**srv.record, "name": name}
+        clusters = [n for n, rec in self._cloud_clusters() if rec.get("server") == name]
+        if action == "stop":
+            for n in clusters:
+                self.registry.ensure_idle(n)
+
+        async def work(progress):
+            if action == "start":
+                await prov.start_server(record, progress)
+            else:
+                for n in clusters:
+                    await progress(f"stop {n}", "running", "remove its nodes")
+                    try:
+                        await runner.cluster(n).provider.stop()
+                        await progress(f"stop {n}", "done", "")
+                    except Exception as e:  # noqa: BLE001 - already stopped is fine
+                        await progress(f"stop {n}", "skipped", str(e)[:200])
+                await prov.stop_server(record, progress)
+            self.broker.publish({"type": "cloud_server", "name": name, "owner": "*"})
+        return self._start(owner, f"{action}_server", name, work)
+
+    async def server_power(self, name: str) -> str:
+        srv = self.server(name)
+        return await self.provisioner(srv.kind).server_power({**srv.record, "name": name})
+
     def power(self, owner: str, name: str, action: str, runner: Any) -> Operation:
         """Start (and wait until ready) or stop a cloud cluster through its provider."""
         cfg = self.registry.config.clusters.get(name)

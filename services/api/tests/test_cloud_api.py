@@ -42,6 +42,9 @@ class FakeProvisioner(CloudProvisioner):
     async def delete_server(self, server, progress):
         await progress("group", "done", "deleted")
 
+    async def stop_server(self, server, progress):
+        await progress("stop", "done", "deallocated")
+
 
 def wait_op(client, op_id, timeout=10):
     deadline = time.time() + timeout
@@ -129,3 +132,16 @@ def test_restart_marks_running_operations_interrupted(make_client):
     with client2:
         op = client2.get("/api/operations/op1").json()
         assert op["state"] == "interrupted" and "restarted" in op["error"]
+
+
+def test_stopping_a_server_stops_its_clusters_first(make_client):
+    client, _ = make_client(None, cloud_loader=loader)
+    with client:
+        op = client.post("/api/cloud/servers", json={"kind": "fake", "name": "lab", "spec": {}}).json()
+        wait_op(client, op["id"])
+        op = client.post("/api/cloud/servers/lab/clusters", json={"name": "c1", "spec": {}}).json()
+        wait_op(client, op["id"])
+        op = wait_op(client, client.post("/api/cloud/servers/lab/stop").json()["id"])
+        assert op["state"] == "succeeded"
+        assert [s["step"] for s in op["steps"]] == ["stop c1", "stop"]
+        assert client.post("/api/cloud/servers/nope/stop").status_code == 404

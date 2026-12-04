@@ -18,6 +18,7 @@ class FakeAz:
         self.used: dict[str, int] = {}  # family -> vCPUs already in use
         self.default_sub = "00000000-0000-0000-0000-000000000000"
         self.groups: set[str] = set()
+        self.power = "running"
 
     async def __call__(self, *args, parse=True, timeout=1800):
         self.calls.append(args)
@@ -30,6 +31,8 @@ class FakeAz:
             return [{"id": self.default_sub, "name": "Sub 0000", "isDefault": True, "state": "Enabled"},
                     {"id": "11111111-1111-1111-1111-111111111111", "name": "Sub 1111",
                      "isDefault": False, "state": "Enabled"}]
+        if a.startswith("vm get-instance-view"):
+            return ["ProvisioningState/succeeded", f"PowerState/{self.power}"]
         if a.startswith("group exists"):
             return "true" if args[args.index("-n") + 1] in self.groups else "false"
         if a.startswith("vm image terms show"):
@@ -331,3 +334,36 @@ async def test_marketplace_image_is_still_available(prov):
     assert any(c.startswith("vm image terms accept") for c in joined)
     assert "image=marketplace" in next(c for c in joined if c.startswith("deployment group create"))
     assert "sudo bash -s" not in FakeSSH.sessions[-1].commands  # CycleCloud is preinstalled there
+
+
+SERVER = {"name": "lab", "region": "japaneast", "admin_user": "cycleadmin", "public_ip": "198.51.100.7",
+          "compute_subnet_id": "/subnets/compute", "url": "u", "resource_group": "simkivo-lab-rg",
+          "vm_name": "lab-cyclecloud", "subscription_id": "00000000-0000-0000-0000-000000000000"}
+
+
+async def test_a_stopped_cyclecloud_vm_gives_a_clear_message(prov, tmp_path):
+    p, az = prov
+    az.power = "deallocated"
+    with pytest.raises(CloudError, match="lab-cyclecloud is stopped \\(deallocated\\). Start the server"):
+        await p.create_cluster(SERVER, "lab-pbs", {"scheduler": "pbs"}, lambda *a: collect([], *a))
+    assert FakeSSH.sessions == []  # no SSH attempt (it would only time out)
+    assert await p.server_power(SERVER) == "deallocated"
+
+
+async def test_rhel_compatible_node_os(prov, tmp_path):
+    p, az = prov
+    from simkivo_cloud.azure import ClusterSpec, node_image
+    assert node_image(ClusterSpec(os="alma9-hpc")) == ("almalinux:almalinux-hpc:9-hpc-gen2:latest", True)
+    assert node_image(ClusterSpec(os="rocky9"))[0].startswith("resf:rockylinux-x86_64:9-base")
+    with pytest.raises(CloudError, match="custom node OS"):
+        node_image(ClusterSpec(os="custom"))
+    plan = await p.plan("cluster", {"os": "alma8-hpc"}, SERVER)
+    assert any("Marketplace terms" in w for w in plan.warnings)
+    (tmp_path / "lab").mkdir()
+    (tmp_path / "lab" / "known_hosts").write_text("")
+    out = await p.create_cluster(SERVER, "lab-alma", {"os": "alma8-hpc"}, lambda *a: collect([], *a))
+    assert any(c[:4] == ("vm", "image", "terms", "accept") and "almalinux:almalinux-hpc:8_10-hpc-gen2:latest" in c
+               for c in az.calls)
+    params = json.loads(next(v for k, v in FakeSSH.sessions[0].files.items() if k.endswith("_params.json")))
+    assert params["SchedulerImageName"] == params["HTCImageName"] == "almalinux:almalinux-hpc:8_10-hpc-gen2:latest"
+    assert out["config"]["scheduler"] == "slurm"

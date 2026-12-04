@@ -117,6 +117,15 @@ class CloudProvisioner(ABC):
     async def delete_cluster(self, server: dict[str, Any], cloud: dict[str, Any],
                              progress: Progress) -> None: ...
 
+    async def server_power(self, server: dict[str, Any]) -> str:
+        return "unknown"
+
+    async def start_server(self, server: dict[str, Any], progress: Progress) -> None:
+        raise CloudError(f"{self.title} servers cannot be started from Simkivo")
+
+    async def stop_server(self, server: dict[str, Any], progress: Progress) -> None:
+        raise CloudError(f"{self.title} servers cannot be stopped from Simkivo")
+
     @abstractmethod
     async def delete_server(self, server: dict[str, Any], progress: Progress) -> None:
         """Remove the server and everything created with it."""

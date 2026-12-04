@@ -25,7 +25,19 @@ const PROVIDER: Record<string, string> = {
 const ACTION: Record<string, string> = {
   create_server: "Create server", delete_server: "Delete server", create_cluster: "Create cluster",
   delete_cluster: "Delete cluster", start_cluster: "Start cluster", stop_cluster: "Stop cluster",
+  start_server: "Start server", stop_server: "Stop server",
 };
+
+/** The CycleCloud VM's power state, read from the cloud (a few seconds). */
+function ServerPower({ name, ready }: { name: string; ready: boolean }) {
+  const [power, setPower] = useState<string | null>(null);
+  useEffect(() => {
+    if (ready) api<{ power: string }>(`/cloud/servers/${name}/power`).then((r) => setPower(r.power)).catch(() => setPower("unknown"));
+  }, [name, ready]);
+  if (!ready) return <span className="muted">–</span>;
+  if (power === null) return <span className="muted">…</span>;
+  return <span className={power === "running" ? undefined : "error"}>{power === "deallocated" ? "stopped (deallocated)" : power}</span>;
+}
 
 function defaults(schema: JsonSchema): Record<string, unknown> {
   return Object.fromEntries(Object.entries(schema.properties ?? {})
@@ -106,12 +118,13 @@ export default function ClustersView() {
         <div className="card table-wrap">
           <h2>Cloud servers</h2>
           <table className="data">
-            <thead><tr><th>Server</th><th>State</th><th>Subscription / resource group</th><th>Region</th><th>Address</th><th>Created</th><th /></tr></thead>
+            <thead><tr><th>Server</th><th>State</th><th>VM</th><th>Subscription / resource group</th><th>Region</th><th>Address</th><th>Created</th><th /></tr></thead>
             <tbody>
               {cloud.servers.map((s) => (
                 <tr key={s.name}>
                   <td>{s.name}</td>
                   <td>{s.state}</td>
+                  <td><ServerPower name={s.name} ready={s.state === "ready"} key={`${s.name}-${ops.length}`} /></td>
                   <td className="secondary">{s.record.subscription_name ?? "–"} / {s.record.resource_group ?? "–"}</td>
                   <td className="secondary">{s.record.region ?? "–"}</td>
                   <td className="num">{s.record.url
@@ -120,6 +133,10 @@ export default function ClustersView() {
                   <td className="secondary">{ago(s.created_at)}</td>
                   <td className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
                     <button disabled={s.state !== "ready"} onClick={() => setPanel({ kind: "cluster", server: s })}>Add cluster</button>
+                    <button disabled={s.state !== "ready"} onClick={() => start(api<Operation>(`/cloud/servers/${s.name}/start`, { method: "POST" }))}>Start</button>
+                    <button disabled={s.state !== "ready"} title="Stops its clusters, then deallocates the CycleCloud VM (only disks are billed)"
+                            onClick={() => { if (confirm(`Stop server ${s.name}? Its clusters are stopped first.`))
+                              start(api<Operation>(`/cloud/servers/${s.name}/stop`, { method: "POST" })); }}>Stop</button>
                     <button className="ghost" disabled={s.state === "creating" || s.state === "deleting"} onClick={() => {
                       if (confirm(`Delete server ${s.name} and its resource group ${s.record.resource_group ?? ""}? This removes the CycleCloud VM and everything created with it.`))
                         start(api<Operation>(`/cloud/servers/${s.name}`, { method: "DELETE" }));

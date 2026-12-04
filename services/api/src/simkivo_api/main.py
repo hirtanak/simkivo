@@ -331,6 +331,27 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         return _registry_call(_cloud(request).create_server, user, body.kind, body.name,
                               body.spec).to_dict()
 
+    @app.get("/api/cloud/servers/{name}/power")
+    async def cloud_server_power(name: str, request: Request) -> dict:
+        try:
+            return {"power": await _cloud(request).server_power(name)}
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from e
+        except Exception:
+            logging.getLogger(__name__).warning("power state of %s failed", name, exc_info=True)
+            return {"power": "unknown"}
+
+    @app.post("/api/cloud/servers/{name}/start", status_code=202)
+    async def cloud_server_start(name: str, request: Request, user: UserDep) -> dict:
+        return _registry_call(_cloud(request).server_power_op, user, name, "start",
+                              request.app.state.runner).to_dict()
+
+    @app.post("/api/cloud/servers/{name}/stop", status_code=202)
+    async def cloud_server_stop(name: str, request: Request, user: UserDep) -> dict:
+        """Stops the server's clusters first, then deallocates its VM."""
+        return _registry_call(_cloud(request).server_power_op, user, name, "stop",
+                              request.app.state.runner).to_dict()
+
     @app.delete("/api/cloud/servers/{name}", status_code=202)
     async def cloud_delete_server(name: str, request: Request, user: UserDep) -> dict:
         return _registry_call(_cloud(request).delete_server, user, name).to_dict()

@@ -99,8 +99,30 @@ class ClusterSpec(BaseModel):
     compute_vm_size: str = Field("auto", title="Compute VM size (auto: AMD newest first)")
     max_compute_nodes: int = Field(2, ge=1, le=100, title="Maximum compute nodes")
     spot: bool = Field(True, title="Spot compute nodes (much cheaper, can be evicted)")
-    image: str = Field("microsoft-dsvm:ubuntu-hpc:2204:latest", title="Node image")
+    os: Literal["ubuntu22-hpc", "ubuntu24-hpc", "alma8-hpc", "alma9-hpc", "rocky9", "custom"] = Field(
+        "ubuntu22-hpc", title="Node OS (scheduler and compute nodes)")
+    image: str | None = Field(None, title="Image URN when OS is custom (publisher:offer:sku:version)")
     idle_stop_minutes: int | None = Field(60, ge=10, title="Stop the cluster after this many idle minutes")
+
+
+# Node OS choices: Azure HPC images (MPI stacks preinstalled as environment modules) and
+# RHEL-compatible ones. Images from third-party publishers carry Marketplace terms.
+NODE_IMAGES: dict[str, tuple[str, bool]] = {  # os -> (image URN, has Marketplace terms)
+    "ubuntu22-hpc": ("microsoft-dsvm:ubuntu-hpc:2204:latest", False),
+    "ubuntu24-hpc": ("microsoft-dsvm:ubuntu-hpc:2404:latest", False),
+    "alma8-hpc": ("almalinux:almalinux-hpc:8_10-hpc-gen2:latest", True),
+    "alma9-hpc": ("almalinux:almalinux-hpc:9-hpc-gen2:latest", True),
+    "rocky9": ("resf:rockylinux-x86_64:9-base:latest", True),
+}
+
+
+def node_image(c: ClusterSpec) -> tuple[str, bool | None]:
+    """(image URN, has terms; None = unknown for a custom image)."""
+    if c.os == "custom":
+        if not c.image or c.image.count(":") != 3:
+            raise CloudError("a custom node OS needs an image URN publisher:offer:sku:version")
+        return c.image, None
+    return NODE_IMAGES[c.os]
 
 
 Az = Callable[..., Awaitable[Any]]
@@ -396,7 +418,9 @@ class AzureCycleCloud(CloudProvisioner):
             f"create the cluster from the {c.scheduler} template on the CycleCloud server",
             "start it and wait for the scheduler node",
             "register it in Simkivo (SSH through the CycleCloud VM)",
-        ], warnings=warnings + ([] if c.idle_stop_minutes else [
+        ], warnings=warnings + ([(f"The node image {node_image(c)[0]} has Azure Marketplace terms; "
+                                 "creating the cluster accepts them for the subscription.")]
+                                if node_image(c)[1] else []) + ([] if c.idle_stop_minutes else [
             "Without idle stop, the scheduler node runs until you stop the cluster."]))
 
     async def _quota_warnings(self, region: str, c: ClusterSpec) -> list[str]:
@@ -616,6 +640,52 @@ class AzureCycleCloud(CloudProvisioner):
         # the key and password were for this server only
         shutil.rmtree(self.server_dir(server["name"]), ignore_errors=True)
 
+    # -- server power -------------------------------------------------------------------
+
+    async def server_power(self, server: dict[str, Any]) -> str:
+        """The CycleCloud VM's power state: running, deallocated, stopped, starting, ..."""
+        await self._use(server.get("subscription_id"))
+        view = await self._a("vm", "get-instance-view", "-g", server["resource_group"],
+                             "-n", server["vm_name"], "--query", "instanceView.statuses[].code")
+        return next((c.split("/", 1)[1] for c in view or [] if c.startswith("PowerState/")), "unknown")
+
+    async def ensure_running(self, server: dict[str, Any]) -> None:
+        """Clear message instead of an SSH timeout when the CycleCloud VM is not running."""
+        if not server.get("vm_name"):
+            return
+        state = await self.server_power(server)
+        if state != "running":
+            what = "stopped (deallocated)" if state == "deallocated" else state
+            raise CloudError(f"the CycleCloud VM {server['vm_name']} is {what}. Start the server "
+                             "on the Clusters page and try again.")
+
+    async def start_server(self, server: dict[str, Any], progress: Progress) -> None:
+        await self._use(server.get("subscription_id"))
+        await progress("start", "running", server["vm_name"])
+        await self._a("vm", "start", "-g", server["resource_group"], "-n", server["vm_name"],
+                      parse=False)
+        for _ in range(36):  # SSH answers once the VM has booted; CycleCloud a little later
+            t = self._cc(server)
+            try:
+                r = await t.run("sudo /opt/cycle_server/cycle_server status", check=False)
+                if "running" in r.stdout:
+                    break
+            except Exception:  # noqa: BLE001 - still booting
+                await asyncio.sleep(0)
+            finally:
+                await t.close()
+            await asyncio.sleep(10)
+        else:
+            raise CloudError("the CycleCloud VM started but CycleCloud did not come up in 6 minutes")
+        await progress("start", "done", "CycleCloud running")
+
+    async def stop_server(self, server: dict[str, Any], progress: Progress) -> None:
+        await self._use(server.get("subscription_id"))
+        await progress("stop", "running", f"deallocate {server['vm_name']}")
+        await self._a("vm", "deallocate", "-g", server["resource_group"], "-n", server["vm_name"],
+                      parse=False)
+        await progress("stop", "done", "deallocated: only the disks are billed")
+
     # -- clusters -----------------------------------------------------------------------
 
     async def _template(self, t: Any, scheduler: str) -> str:
@@ -639,22 +709,23 @@ class AzureCycleCloud(CloudProvisioner):
     def _cluster_params(self, server: dict[str, Any], c: ClusterSpec, vcpus: int) -> dict[str, Any]:
         """Parameters of the templates shipped with CycleCloud 8.11 (slurm_template_4.x,
         pbspro_template_2.x), as listed by Cloud.ClusterParameter on the server."""
+        image = node_image(c)[0]
         common = {"Credentials": "azure", "Region": server["region"],
                   "SubnetId": server["compute_subnet_id"], "Autoscale": True,
                   "UseBuiltinShared": True, "NumberLoginNodes": 0,
-                  "SchedulerImageName": c.image}
+                  "SchedulerImageName": image}
         if c.scheduler == "slurm":
             part = "HTC" if c.spot else "HPC"
             other = "HPC" if c.spot else "HTC"
             return {**common, "SchedulerMachineType": c.scheduler_vm_size,
-                    "LoginImageName": c.image,
-                    f"{part}MachineType": c.compute_vm_size, f"{part}ImageName": c.image,
+                    "LoginImageName": image,
+                    f"{part}MachineType": c.compute_vm_size, f"{part}ImageName": image,
                     f"Max{part}ExecuteNodeCount": c.max_compute_nodes,
                     **({"HTCUseLowPrio": True} if c.spot else {}),
                     f"Max{other}ExecuteNodeCount": 0, "MaxGPUExecuteNodeCount": 0,
                     "EnableDynamicPartition": False}
         return {**common, "serverMachineType": c.scheduler_vm_size,
-                "ExecuteMachineType": c.compute_vm_size, "ImageName": c.image,
+                "ExecuteMachineType": c.compute_vm_size, "ImageName": image,
                 "MaxExecuteCoreCount": c.max_compute_nodes * max(vcpus, 1),
                 "UseLowPrio": c.spot}
 
@@ -663,7 +734,15 @@ class AzureCycleCloud(CloudProvisioner):
         if not NAME.match(name):
             raise CloudError("cluster names: lower-case letters, digits and '-', 2-21 characters")
         await self._use(server.get("subscription_id"))
+        await self.ensure_running(server)
         c, _ = await self._cluster_spec(server["region"], spec)
+        image, terms = node_image(c)
+        if terms:  # third-party node image: accept its terms once for the subscription
+            await progress("terms", "running", image)
+            t_ = await self._a("vm", "image", "terms", "show", "--urn", image)
+            if not t_.get("accepted"):
+                await self._a("vm", "image", "terms", "accept", "--urn", image)
+            await progress("terms", "done", "accepted")
         d = self.server_dir(server["name"])
         t = self._cc(server)
         try:
@@ -758,6 +837,7 @@ class AzureCycleCloud(CloudProvisioner):
     async def delete_cluster(self, server: dict[str, Any], cloud: dict[str, Any],
                              progress: Progress) -> None:
         name = cloud["cluster_name"]
+        await self.ensure_running(server)
         t = self._cc(server)
         try:
             await progress("terminate", "running", name)

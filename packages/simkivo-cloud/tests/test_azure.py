@@ -367,3 +367,22 @@ async def test_rhel_compatible_node_os(prov, tmp_path):
     params = json.loads(next(v for k, v in FakeSSH.sessions[0].files.items() if k.endswith("_params.json")))
     assert params["SchedulerImageName"] == params["HTCImageName"] == "almalinux:almalinux-hpc:8_10-hpc-gen2:latest"
     assert out["config"]["scheduler"] == "slurm"
+
+
+def test_openpbs_needs_a_rhel_compatible_os():
+    from simkivo_cloud.azure import ClusterSpec, node_image, node_os
+    assert node_os(ClusterSpec(scheduler="pbs")) == "alma8-hpc"
+    assert node_os(ClusterSpec()) == "ubuntu22-hpc"
+    assert node_image(ClusterSpec(scheduler="pbs", os="rocky9"))[0].startswith("resf:")
+    with pytest.raises(CloudError, match="yum"):
+        node_image(ClusterSpec(scheduler="pbs", os="ubuntu22-hpc"))
+
+
+async def test_reused_ip_gets_its_new_host_key(prov, tmp_path):
+    p, _ = prov
+    kh = tmp_path / "kh"
+    kh.write_text("198.51.100.7 ssh-ed25519 CCVM\n10.40.1.5 ssh-ed25519 OLDNODE\n")
+    await p._trust_node(SERVER, "10.40.1.5", kh)
+    lines = kh.read_text().splitlines()
+    assert "10.40.1.5 ssh-ed25519 OLDNODE" not in lines and "10.40.1.5 ssh-ed25519 AAAAC3Nza" in lines
+    assert "198.51.100.7 ssh-ed25519 CCVM" in lines

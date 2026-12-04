@@ -99,8 +99,8 @@ class ClusterSpec(BaseModel):
     compute_vm_size: str = Field("auto", title="Compute VM size (auto: AMD newest first)")
     max_compute_nodes: int = Field(2, ge=1, le=100, title="Maximum compute nodes")
     spot: bool = Field(True, title="Spot compute nodes (much cheaper, can be evicted)")
-    os: Literal["ubuntu22-hpc", "ubuntu24-hpc", "alma8-hpc", "alma9-hpc", "rocky9", "custom"] = Field(
-        "ubuntu22-hpc", title="Node OS (scheduler and compute nodes)")
+    os: Literal["ubuntu22-hpc", "ubuntu24-hpc", "alma8-hpc", "alma9-hpc", "rocky9", "custom"] | None = Field(
+        None, title="Node OS (blank: Ubuntu 22.04 HPC for Slurm, AlmaLinux 8 HPC for OpenPBS)")
     image: str | None = Field(None, title="Image URN when OS is custom (publisher:offer:sku:version)")
     idle_stop_minutes: int | None = Field(60, ge=10, title="Stop the cluster after this many idle minutes")
 
@@ -116,13 +116,23 @@ NODE_IMAGES: dict[str, tuple[str, bool]] = {  # os -> (image URN, has Marketplac
 }
 
 
+def node_os(c: ClusterSpec) -> str:
+    """The node OS, defaulted per scheduler. CycleCloud's OpenPBS project installs with yum,
+    so OpenPBS needs a RHEL-compatible OS."""
+    os_ = c.os or ("alma8-hpc" if c.scheduler == "pbs" else "ubuntu22-hpc")
+    if c.scheduler == "pbs" and os_.startswith("ubuntu"):
+        raise CloudError("OpenPBS on CycleCloud installs with yum: choose a RHEL-compatible node "
+                         "OS (alma8-hpc, alma9-hpc, rocky9)")
+    return os_
+
+
 def node_image(c: ClusterSpec) -> tuple[str, bool | None]:
     """(image URN, has terms; None = unknown for a custom image)."""
-    if c.os == "custom":
+    if node_os(c) == "custom":
         if not c.image or c.image.count(":") != 3:
             raise CloudError("a custom node OS needs an image URN publisher:offer:sku:version")
         return c.image, None
-    return NODE_IMAGES[c.os]
+    return NODE_IMAGES[node_os(c)]
 
 
 Az = Callable[..., Awaitable[Any]]
@@ -784,6 +794,21 @@ class AzureCycleCloud(CloudProvisioner):
                 if sched and sched.get("State") == "Failed":
                     raise CloudError("the scheduler node failed: "
                                      f"{str(sched.get('StatusMessage') or '')[:300]}")
+                if sched and sched.get("State") != "Started":
+                    # a failed software installation keeps the node in "Installation" and
+                    # retrying; CycleCloud marks it on the node record
+                    q = ("SELECT Status, StatusMessage FROM Cloud.Node WHERE ClusterName==\""
+                         f"{name}\" && Name==\"{sched['Name']}\"")
+                    r2 = await t.run("sudo /opt/cycle_server/cycle_server execute --format json "
+                                     + shlex.quote(q), check=False)
+                    try:
+                        rec = (json.loads(r2.stdout or "[]") or [{}])[0]
+                    except json.JSONDecodeError:
+                        rec = {}
+                    if rec.get("Status") in ("Failed", "Error"):
+                        raise CloudError(f"the {sched['Name']} node failed to install its software: "
+                                         f"{str(rec.get('StatusMessage') or '')[:300]} (see "
+                                         "/opt/cycle/jetpack/logs/jetpack.log on the node)")
                 if sched and sched.get("State") == "Started":
                     sched_ip = (sched.get("Instance") or {}).get("PrivateIp")
                     if sched_ip:
@@ -831,8 +856,11 @@ class AzureCycleCloud(CloudProvisioner):
             await t.close()
         if not r.stdout.strip():
             raise CloudError(f"could not read the host key of {host}")
-        with known_hosts.open("a") as f:
-            f.write(r.stdout if r.stdout.endswith("\n") else r.stdout + "\n")
+        # Azure reuses private addresses: an older node's key for this IP is dropped
+        kept = [ln for ln in (known_hosts.read_text().splitlines() if known_hosts.exists() else [])
+                if ln.split(" ", 1)[0] != host]
+        known_hosts.write_text("\n".join(kept + r.stdout.strip().splitlines()) + "\n")
+        known_hosts.chmod(0o600)
 
     async def delete_cluster(self, server: dict[str, Any], cloud: dict[str, Any],
                              progress: Progress) -> None:

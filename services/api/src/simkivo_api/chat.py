@@ -295,9 +295,12 @@ class Toolbox:
                 "Add a trial (one batch of runs, ONE approval) to a study. kind 'doe': Latin hypercube, "
                 "spec {n, ranges: {param: [lo, hi]}, seed}. kind 'manual': spec {designs: [{param: "
                 "value}, ...]}. kind 'refine': a DOE around the best designs of parent_trial_id, spec "
-                "{n, top_k, shrink (0-1, new width vs parent)}. spec.base_run_id: designs change that run.",
+                "{n, top_k, shrink (0-1, new width vs parent)}. kind 'suggest': q designs proposed by "
+                "Bayesian optimisation (Gaussian process) from the study's completed runs, spec {q, "
+                "ranges (optional), seed}; needs a DOE first; the approval card shows the predicted KPIs. "
+                "spec.base_run_id: designs change that run.",
                 _obj({"study_id": {"type": "string"},
-                      "kind": {"type": "string", "enum": ["doe", "manual", "refine"]},
+                      "kind": {"type": "string", "enum": ["doe", "manual", "refine", "suggest"]},
                       "spec": {"type": "object"},
                       "parent_trial_id": {"type": "string"},
                       "cluster": {"type": "string", "enum": clusters},
@@ -444,7 +447,7 @@ class Toolbox:
                                                    "note", "runs", "completed", "active", "best")}
                            | {"spec": {k: v for k, v in t["spec"].items()
                                        if k in ("n", "ranges", "designs", "base_run_id", "top_k",
-                                                "shrink", "label_prefix")}}
+                                                "shrink", "label_prefix", "q", "predictions")}}
                            for t in d["trials"]],
                 "url": f"/studies?id={st.id}"}
 
@@ -607,6 +610,8 @@ class Toolbox:
                     "count": len(patches) + bool(a.get("include_baseline")),
                     "include_baseline": bool(a.get("include_baseline")),
                     "ranges": spec.get("ranges"), "designs": patches,
+                    # suggest: the model's mean and standard deviation per design and objective
+                    "predictions": spec.get("predictions"),
                     "estimated_cost_usd": est.get("cost_usd"),
                     "budget_remaining_usd": (est.get("budget") or {}).get("remaining_usd")}
         if call.name == "restart_run":
@@ -678,7 +683,8 @@ How to work:
   or make one with create_study, then add runs with create_trial (one approval for all runs:
   kind doe with ranges, manual with explicit designs, include_baseline for comparison) instead of
   many submit_run calls. To continue from a finished trial, use kind refine with
-  parent_trial_id. submit_study (new study + first trial in one call) also works. Then
+  parent_trial_id, or kind suggest (Bayesian optimisation over all completed runs of the study)
+  when the user asks for the next best designs. submit_study (new study + first trial in one call) also works. Then
   wait_for_runs (call again if not all finished) and rank_runs with study_id/trial_id; give the
   study_url so the user can open the scatter / Pareto view.
 - A run that failed at its wall-clock limit (failure "walltime" in get_run) can continue with
@@ -689,7 +695,8 @@ How to work:
   right away - never ask "shall I proceed?" in text first. If rejected, ask what to change.
 - Words: a trial is one batch of runs (T1, T2, ...); a run is one simulation. Count them apart.
   Trial kinds: doe (ranges), manual (explicit designs the user lists), refine (narrow around
-  the best designs of a parent trial). Designs the user spells out are a manual trial.
+  the best designs of a parent trial), suggest (model-based proposals; quote its predictions as
+  predictions, not results). Designs the user spells out are a manual trial.
 - After submitting, call wait_for_runs, then report the KPIs with units and compare against the
   baseline with compare_runs (baseline_run_id = the original design). Quote the
   change_vs_baseline_pct / vs_baseline values and verdicts as given; do not recompute them

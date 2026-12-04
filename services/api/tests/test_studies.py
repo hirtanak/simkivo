@@ -222,3 +222,30 @@ def test_a_run_cancelled_before_the_array_is_submitted_stays_out(make_client):
                   for x in runs]
         assert states == ["CANCELLED", "COMPLETED", "COMPLETED"]
         assert fake.submitted[0][0].array_size == 2
+
+
+def test_suggested_trial_from_a_model_of_the_completed_runs(make_client):
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        st = _study(client)
+        sid = st["id"]
+        suggest = {"kind": "suggest", "spec": {"q": 3, "seed": 4}, "cluster": "dev"}
+        r = client.post(f"/api/studies/{sid}/trials/preview", json=suggest)
+        assert r.status_code == 422 and "run a DOE first" in r.json()["detail"]
+        doe = {"kind": "doe", "spec": {"n": 6, "ranges": {"thickness": [1.4, 2.2]}, "seed": 2},
+               "cluster": "dev"}
+        for run in client.post(f"/api/studies/{sid}/trials", json=doe).json()["runs"]:
+            wait_state(client, run["id"], {"COMPLETED", "FAILED", "ERROR"})
+        prev = client.post(f"/api/studies/{sid}/trials/preview", json=suggest)
+        assert prev.status_code == 200, prev.text
+        p = prev.json()
+        assert len(p["designs"]) == 3 and all(1.4 <= d["thickness"] <= 2.2 for d in p["designs"])
+        spec = p["spec"]
+        assert spec["ranges"] == {"thickness": [1.4, 2.2]} and spec["training_runs"] == 6
+        assert set(spec["predictions"][0]) == {"absorbed_energy_J", "peak_force_kN", "ei"}
+        mean, sd = spec["predictions"][0]["absorbed_energy_J"]
+        assert mean > 1000 and sd >= 0  # in the KPI's own units and sign
+        # the same data and seed give the same designs; submitting makes the trial
+        assert client.post(f"/api/studies/{sid}/trials/preview", json=suggest).json()["designs"] == p["designs"]
+        t = client.post(f"/api/studies/{sid}/trials", json=suggest).json()
+        assert t["trial"]["kind"] == "suggest" and len(t["runs"]) == 3

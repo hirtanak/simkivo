@@ -251,6 +251,8 @@ export interface ChatPreview {
   budget_remaining_usd?: number | null;
   include_baseline?: boolean;
   designs?: Record<string, unknown>[];
+  /** suggest trials: per design, per objective [mean, standard deviation] (and "ei") */
+  predictions?: Record<string, [number, number] | number>[] | null;
   action: string;
   product?: string;
   label?: string;

@@ -4,10 +4,13 @@ import { useEffect, useState } from "react";
 import { api, useJson, type Cluster, type Estimate, type JsonSchema, type Product, type Run, type Study, type Trial } from "@/lib/api";
 import { fmt } from "@/lib/format";
 
-type Kind = "doe" | "manual" | "refine";
+type Kind = "doe" | "manual" | "refine" | "suggest";
+/** suggest: per design and objective [mean, standard deviation], plus "ei" */
+type Predictions = Record<string, [number, number] | number>[];
 interface Plan {
   designs: Record<string, unknown>[];
-  spec: { ranges?: Record<string, [number, number]>; elite_run_ids?: string[] };
+  spec: { ranges?: Record<string, [number, number]>; elite_run_ids?: string[];
+          predictions?: Predictions; objectives?: string[]; training_runs?: number };
   estimate?: Estimate;
 }
 
@@ -53,6 +56,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
     let spec: Record<string, unknown>;
     if (kind === "doe") spec = { n, seed, ranges };
     else if (kind === "refine") spec = { n, seed, top_k: topK, shrink };
+    else if (kind === "suggest") spec = { q: n, seed };
     else {
       const parsed = JSON.parse(designsText);
       if (!Array.isArray(parsed)) throw new Error("designs must be a JSON array of objects");
@@ -97,11 +101,12 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
         <button className="ghost" onClick={onCancel}>Close</button>
       </div>
       <div className="row" role="tablist">
-        {(["doe", "manual", "refine"] as Kind[]).map((k) => (
+        {(["doe", "manual", "refine", "suggest"] as Kind[]).map((k) => (
           <button key={k} role="tab" aria-selected={kind === k} className={kind === k ? "primary" : ""}
-                  disabled={k === "refine" && trials.length === 0}
+                  disabled={(k === "refine" || k === "suggest") && trials.length === 0}
                   onClick={() => { setKind(k); setPlan(null); }}>
-            {k === "doe" ? "DOE (Latin hypercube)" : k === "manual" ? "Hand-picked designs" : "Refine a trial"}
+            {k === "doe" ? "DOE (Latin hypercube)" : k === "manual" ? "Hand-picked designs"
+              : k === "refine" ? "Refine a trial" : "Suggest next (Bayesian)"}
           </button>
         ))}
       </div>
@@ -137,6 +142,14 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
                     style={{ fontFamily: "var(--font-mono, monospace)" }} />
         </label>
       )}
+      {kind === "suggest" && (
+        <p className="secondary" style={{ margin: 0, fontSize: 13 }}>
+          A Gaussian-process model of all completed runs in this study proposes the designs most likely to
+          improve the objectives (expected improvement; with several objectives, each design aims at a different
+          part of the Pareto front). Ranges: those of the study&apos;s trials. The preview shows the model&apos;s
+          predictions, not results.
+        </p>
+      )}
       {kind === "refine" && (
         <div className="row" style={{ gap: 16 }}>
           <label className="field">Parent trial
@@ -165,7 +178,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
             </label>
           </>
         )}
-        {kind !== "refine" && (
+        {kind !== "refine" && kind !== "suggest" && (
           <label className="field">Based on
             <select value={baseRun} onChange={(e) => setBaseRun(e.target.value)}>
               <option value="">product defaults</option>
@@ -201,6 +214,9 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
       {error && <p className="error">{error}</p>}
       {plan && (
         <div className="stack" style={{ gap: 6 }}>
+          {plan.spec.training_runs != null && (
+            <span className="secondary" style={{ fontSize: 13 }}>Model of {plan.spec.training_runs} completed runs.</span>
+          )}
           {plan.spec.ranges && (
             <span className="secondary" style={{ fontSize: 13 }}>
               Ranges: {Object.entries(plan.spec.ranges).map(([k, [a, b]]) => `${k} ${fmt(a)}–${fmt(b)}`).join(", ")}
@@ -208,11 +224,17 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
           )}
           <div className="table-wrap">
             <table className="data" style={{ width: "auto", minWidth: 240 }}>
-              <thead><tr><th className="num">#</th>{designCols.map((k) => <th key={k} className="num">{k}</th>)}</tr></thead>
+              <thead><tr><th className="num">#</th>{designCols.map((k) => <th key={k} className="num">{k}</th>)}
+                {(plan.spec.objectives ?? []).filter(() => plan.spec.predictions).map((o) => (
+                  <th key={o} className="num" title="model prediction: mean ± standard deviation">{o} (predicted)</th>))}</tr></thead>
               <tbody>
                 {plan.designs.map((d, i) => (
                   <tr key={i}><td className="num">D{String(i + 1).padStart(2, "0")}</td>
-                    {designCols.map((k) => <td key={k} className="num">{fmt(d[k])}</td>)}</tr>
+                    {designCols.map((k) => <td key={k} className="num">{fmt(d[k])}</td>)}
+                    {(plan.spec.objectives ?? []).filter(() => plan.spec.predictions).map((o) => {
+                      const p = plan.spec.predictions?.[i]?.[o] as [number, number] | undefined;
+                      return <td key={o} className="num">{p ? `${fmt(p[0])} ± ${fmt(p[1])}` : "–"}</td>;
+                    })}</tr>
                 ))}
               </tbody>
             </table>

@@ -26,15 +26,17 @@ import statistics
 from datetime import UTC, datetime
 from typing import Any
 
+import numpy as np
 from pydantic import ValidationError
 from sqlalchemy import select, update
 
-from .analysis import pareto, rank
+from . import suggest as suggest_mod
+from .analysis import objective_value, pareto, rank
 from .db import ChatSession, Database, Run, Study, Trial
 from .products import PRODUCTS
 
 MAX_TRIAL = 30  # runs per trial (one approval in chat)
-KINDS = ("doe", "manual", "refine")
+KINDS = ("doe", "manual", "refine", "suggest")
 
 
 class BudgetError(ValueError):
@@ -392,6 +394,11 @@ class Studies:
             base = base or parent.spec.get("base_run_id")
             spec["base_run_id"] = base
             spec.setdefault("n", 8)
+        if kind == "suggest":
+            planned = self._suggest(owner, st, spec, base)
+            if len(planned) + bool(spec.get("include_baseline")) > MAX_TRIAL:
+                raise ValueError(f"at most {MAX_TRIAL} runs per trial")
+            return {"designs": [patch for patch, _ in planned], "spec": spec}
         if kind in ("doe", "refine"):
             planned = plan_designs(self.db, owner, st.product, base, None,
                                    {"n": spec.get("n", 8), "ranges": spec.get("ranges") or {},
@@ -401,6 +408,67 @@ class Studies:
         if len(planned) + bool(spec.get("include_baseline")) > MAX_TRIAL:
             raise ValueError(f"at most {MAX_TRIAL} runs per trial")
         return {"designs": [patch for patch, _ in planned], "spec": spec}
+
+    def _suggest(self, owner: str, st: Study, spec: dict, base: str | None) -> list[tuple[dict, dict]]:
+        """Designs from Bayesian optimisation over the study's completed runs (suggest.py).
+        spec: q (designs, default 4), ranges (default: those of the study's trials, else the
+        observed ones), trial_ids (default: all trials), seed. Fills in what it used and the
+        model's predictions (per design and objective: mean and standard deviation)."""
+        better = PRODUCTS[st.product].better
+        objs = self.objectives(st)
+        if not objs:
+            raise ValueError("the study has no objectives to optimise")
+        runs = self.db.list(owner, study_id=st.id, limit=2000)
+        if spec.get("trial_ids"):
+            runs = [r for r in runs if r.trial_id in set(spec["trial_ids"])]
+        ranges = spec.get("ranges")
+        if not ranges:  # the union of the study's trial ranges, else what the runs varied
+            ranges = {}
+            for t in self.trials(st.id):
+                for k, (lo, hi) in (t.spec.get("ranges") or {}).items():
+                    a, b = ranges.get(k, (lo, hi))
+                    ranges[k] = [min(a, lo), max(b, hi)]
+            ranges = ranges or self._observed_ranges(st.product, runs)
+        ranges = {k: [float(v[0]), float(v[1])] for k, v in ranges.items()}
+        if not ranges:
+            raise ValueError("no numeric parameter varies in this study yet: run a DOE first")
+        if bad := sorted(set(ranges) - numeric_params(st.product)):
+            raise ValueError(f"not numeric parameters of {st.product}: {bad}")
+        keys = sorted(ranges)
+        done = [r for r in runs if r.state == "COMPLETED"
+                and all(isinstance(r.params.get(k), (int, float)) for k in keys)
+                and all(isinstance(r.kpis.get(o), (int, float)) for o in objs)]
+        if len(done) < (need := suggest_mod.min_runs(len(keys))):
+            raise ValueError(f"{len(done)} completed runs; a model of {len(keys)} parameters needs "
+                             f"at least {need}: run a DOE first")
+        x = np.array([[(r.params[k] - ranges[k][0]) / ((ranges[k][1] - ranges[k][0]) or 1.0)
+                       for k in keys] for r in done])
+        y = np.array([[objective_value(r.kpis, o, better[o]) for o in objs] for r in done])
+        q = int(spec.get("q", 4))
+        if not 1 <= q <= MAX_TRIAL:
+            raise ValueError(f"q must be between 1 and {MAX_TRIAL}")
+        seed = int(spec.get("seed", 1))
+
+        def patch_of(p: np.ndarray) -> dict:
+            return {k: round(ranges[k][0] + float(v) * (ranges[k][1] - ranges[k][0]), 4)
+                    for k, v in zip(keys, p, strict=True)}
+
+        def valid(p: np.ndarray) -> bool:  # product constraints (e.g. geometry) hold
+            try:
+                resolve_design(self.db, owner, st.product, patch_of(p), None, base)
+                return True
+            except (ValidationError, ValueError):
+                return False
+        found = suggest_mod.suggest(x, y, q, seed=seed, valid=valid)
+        if not found:
+            raise ValueError("no valid new design found inside the ranges")
+        sign = {o: (1 if better[o] == "lower" else -1) for o in objs}
+        spec.update(q=q, seed=seed, ranges=ranges, training_runs=len(done), objectives=objs,
+                    predictions=[{o: [round(sign[o] * s.mean[j], 6), round(s.sd[j], 6)]
+                                  for j, o in enumerate(objs)} | {"ei": round(s.ei, 6)}
+                                 for s in found])
+        return [(patch_of(s.x), resolve_design(self.db, owner, st.product, patch_of(s.x), None, base)[0])
+                for s in found]
 
     def _observed_ranges(self, product: str, runs: list[Run]) -> dict[str, list[float]]:
         out = {}

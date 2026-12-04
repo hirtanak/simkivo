@@ -305,7 +305,7 @@ function ApprovalCard({ preview, call, onDecide }: { preview: ChatPreview; call:
           </tbody>
         </table>
       )}
-      {preview.designs && preview.designs.length > 0 && <StudyDesigns designs={preview.designs} />}
+      {preview.designs && preview.designs.length > 0 && <StudyDesigns designs={preview.designs} predictions={preview.predictions} />}
       <div className="row" style={{ marginTop: 10 }}>
         <button className="primary" disabled={!!preview.error} onClick={() => onDecide(true)}>Approve</button>
         <button onClick={() => onDecide(false)}>Reject</button>
@@ -314,17 +314,25 @@ function ApprovalCard({ preview, call, onDecide }: { preview: ChatPreview; call:
   );
 }
 
-function StudyDesigns({ designs }: { designs: Record<string, unknown>[] }) {
+function StudyDesigns({ designs, predictions }: {
+  designs: Record<string, unknown>[]; predictions?: Record<string, [number, number] | number>[] | null;
+}) {
   const keys = Array.from(new Set(designs.flatMap((d) => Object.keys(d))));
+  const objs = predictions?.length ? Object.keys(predictions[0]).filter((k) => k !== "ei") : [];
   return (
     <div className="table-wrap" style={{ maxHeight: 260, overflowY: "auto", marginTop: 8 }}>
       <table className="data">
-        <thead><tr><th>Design</th>{keys.map((k) => <th key={k} className="num">{k}</th>)}</tr></thead>
+        <thead><tr><th>Design</th>{keys.map((k) => <th key={k} className="num">{k}</th>)}
+          {objs.map((o) => <th key={o} className="num" title="model prediction: mean ± standard deviation">{o} (predicted)</th>)}</tr></thead>
         <tbody>
           {designs.map((d, i) => (
             <tr key={i}>
               <td>D{String(i + 1).padStart(2, "0")}</td>
               {keys.map((k) => <td key={k} className="num">{typeof d[k] === "number" ? fmt(d[k]) : JSON.stringify(d[k] ?? "–")}</td>)}
+              {objs.map((o) => {
+                const p = predictions?.[i]?.[o] as [number, number] | undefined;
+                return <td key={o} className="num">{p ? `${fmt(p[0])} ± ${fmt(p[1])}` : "–"}</td>;
+              })}
             </tr>
           ))}
         </tbody>

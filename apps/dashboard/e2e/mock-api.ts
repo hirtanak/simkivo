@@ -166,6 +166,15 @@ export class MockApi {
       const runsNow = this.runs.filter((r) => r.study_id === s.id).length;
       const max = (s.budget as { max_runs?: number } | null)?.max_runs ?? this.maxRuns;
       const problems = runsNow + n > max ? [`${runsNow} runs + ${n} new would exceed the study's limit of ${max} runs`] : [];
+      if (g[2] && body.kind === "suggest") {  // a model's proposals with their predictions
+        const q = (spec as { q?: number }).q ?? 4;
+        const sug = Array.from({ length: q }, (_, i) => ({ thickness: +(1.8 + 0.05 * i).toFixed(4) }));
+        return ok({ designs: sug, spec: { ...spec, ranges: { thickness: [1.4, 2.2] }, training_runs: 6,
+          objectives: ["absorbed_energy_J", "peak_force_kN"],
+          predictions: sug.map((_, i) => ({ absorbed_energy_J: [2470 + i, 3.5], peak_force_kN: [240 + i, 6.1], ei: 0.1 })) },
+          estimate: { runs: q, core_hours: q * 0.02, cost_usd: null, basis: "median", priced: false, ok: true, problems: [],
+                      budget: this.studyView(s).budget } });
+      }
       if (g[2]) {
         return ok({ designs, spec: { ...spec, ranges: spec.ranges }, estimate: { runs: n, core_hours: n * 0.02,
           cost_usd: null, basis: "median of 3 completed runs", priced: false, ok: !problems.length, problems,

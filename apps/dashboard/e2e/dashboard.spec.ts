@@ -266,3 +266,20 @@ test("clusters: New Slurm cluster on a ready server; a cloud cluster shows the d
   await page.locator(".card").filter({ hasText: "Azure CycleCloud pbs on lab" }).getByRole("button", { name: "Delete" }).click();
   expect(errors).toEqual([]);
 });
+
+test("studies: a suggested trial previews the model's predictions", async ({ page }) => {
+  const api = new MockApi();
+  api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null,
+                     trials: [{ id: "t1", study_id: "s1", seq: 1, kind: "doe", label: "T1 doe", spec: {}, note: "" }] });
+  const errors = await open(page, api, "/studies?id=s1");
+  await page.getByRole("button", { name: "New trial" }).click();
+  await page.getByRole("tab", { name: "Suggest next (Bayesian)" }).click();
+  await page.getByLabel("Designs", { exact: true }).fill("3");
+  await page.getByRole("button", { name: "Preview designs" }).click();
+  await expect(page.getByText("Model of 6 completed runs.")).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "absorbed_energy_J (predicted)" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "2,471 ± 3.5" }).or(page.getByRole("cell", { name: "2471 ± 3.5" }))).toBeVisible();
+  const prev = api.calls.find((c) => c.path.endsWith("/trials/preview"))!;
+  expect(prev.body).toMatchObject({ kind: "suggest", spec: { q: 3 }, array: true });
+  expect(errors).toEqual([]);
+});

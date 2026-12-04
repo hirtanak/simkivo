@@ -5,10 +5,12 @@
 **English**
 
 - **Trials as job arrays**: a trial of several designs is built, sent as one archive and submitted as one job array (Slurm `--array`, OpenPBS `-J`); each design runs in its own subdirectory `d<n>` of the job directory, and its run follows its own element (state, log, results, cancel). The runs of an array share one status query per poll. `array_max_parallel` in the cluster configuration caps how many designs run at once (Azure CycleCloud clusters: their maximum compute nodes); `job_arrays: false` or the trial form's checkbox turns it off. A design whose case does not build is left out of the array.
+- **Suggested trials (Bayesian optimisation)** (trial kind `suggest`, "Suggest next (Bayesian)" in the trial form, chat's create_trial): a Gaussian process per objective (Matern 5/2, maximum likelihood) on the study's completed runs proposes the next q designs by expected improvement; with several objectives, ParEGO (random Chebyshev weights per design) aims at different parts of the Pareto front, and the q designs are chosen with a kriging believer. Ranges default to the study's trials; only designs that pass the product's constraints are proposed. The preview and the approval card show the predictions (mean ± standard deviation). Fewer than 2 runs per parameter (at least 5) asks for a DOE first. Same data and seed, same proposals. numpy and scipy only.
 
 **日本語**
 
 - **試行をジョブ配列で投入**：複数の案がある試行は、ケースを 1 つのアーカイブで送り、1 本のジョブ配列（Slurm `--array`、OpenPBS `-J`）で投入する。各案はジョブディレクトリの `d<番号>` で動き、ランは自分の要素（状態、ログ、結果、キャンセル）を追う。同じ配列のランは状態の問い合わせを 1 回にまとめる。クラスタ設定の `array_max_parallel` で同時に動く案の数を絞れる（Azure CycleCloud のクラスタは計算ノードの最大数）。`job_arrays: false` か試行のフォームのチェックで使わないこともできる。ケースを作れなかった案は配列から外す。
+- **ベイズ最適化による次の試行の提案**（試行の種類 `suggest`、試行のフォームの「Suggest next (Bayesian)」、Chat の create_trial）：スタディの完了したランから目的ごとにガウス過程（Matern 5/2、最尤推定）を作り、期待改善量（EI）で次の q 件を提案する。目的が複数のときは ParEGO（案ごとにランダムな重みのチェビシェフ和）でパレートの異なる部分を狙い、q 件は kriging believer で選ぶ。範囲は既定でスタディの試行の範囲、製品の制約を満たす案だけを出す。プレビューと承認カードに予測値 ± 標準偏差を示す。完了ランがパラメータ数 × 2（最低 5）未満なら DOE を案内する。同じデータと種なら同じ提案。numpy と scipy だけで実装。
 
 ## 0.2.2 — cluster lifecycle and CycleCloud buttons
 

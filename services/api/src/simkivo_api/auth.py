@@ -161,6 +161,10 @@ class Auth:
         with self.db.session() as s:
             return {g.group for g in s.query(UserGroup).filter(UserGroup.user_id == name)}
 
+    def users_in(self, group: str) -> set[str]:
+        with self.db.session() as s:
+            return {g.user_id for g in s.query(UserGroup).filter(UserGroup.group == group)}
+
     def set_groups(self, name: str, groups) -> None:
         with self.db.session() as s:
             s.query(UserGroup).filter(UserGroup.user_id == name).delete()

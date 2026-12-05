@@ -323,3 +323,40 @@ test("studies: a viewer of a shared study sees it but cannot change it; the owne
   expect(put.body).toEqual({ members: [{ type: "group", principal: "cfd-team", role: "editor" }] });
   expect(errors).toEqual([]);
 });
+
+test("chat: the owner shares a study chat; someone else reads it without writing", async ({ page }) => {
+  const api = new MockApi();
+  api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null, trials: [] });
+  const base = { title: "Thickness ideas", model: "qwen3.5:35b", provider: "ollama", status: "idle", pending: null,
+                 usage: {}, updated_at: "2026-12-01T10:00:00+00:00", study_id: "s1",
+                 messages: [{ id: "m1", role: "user", content: "thinner walls?" }] };
+  api.chats.push({ ...base, id: "c1", owner_id: "tester", shared: false },
+                 { ...base, id: "c2", owner_id: "alice", shared: true, title: "Alice's chat" });
+  const errors = await open(page, api, "/chat?id=c1");
+  await page.getByLabel("Share with the study's members").check();
+  const patch = api.calls.find((c) => c.method === "PATCH" && c.path === "/chats/c1")!;
+  expect(patch.body).toEqual({ shared: true });
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+
+  await page.goto("/chat?id=c2");
+  await expect(page.getByText("shared by alice (read-only)")).toBeVisible();
+  await expect(page.getByText("thinner walls?")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("users: an administrator sees the users and changes a role", async ({ page }) => {
+  const api = new MockApi();
+  api.role = "admin";
+  api.users = [{ id: "tester", name: "Tester", email: null, role: "admin", sso: false, password: true, groups: [] },
+               { id: "alice", name: "Alice Example", email: "alice@lab.example.com", role: "member", sso: true,
+                 password: false, groups: ["cfd-team"] }];
+  const errors = await open(page, api, "/");
+  await page.getByRole("link", { name: "Users" }).click();
+  await expect(page.getByRole("cell", { name: "alice@lab.example.com" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "cfd-team" })).toBeVisible();
+  await page.getByLabel("Role of alice").selectOption("admin");
+  await expect(page.getByLabel("Role of alice")).toHaveValue("admin");
+  expect(api.calls.find((c) => c.method === "PATCH")!.body).toEqual({ role: "admin" });
+  expect(errors).toEqual([]);
+});

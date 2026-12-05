@@ -48,9 +48,11 @@ function NavLinks({ path }: { path: string | null }) {
 function UserMenu() {
   const path = usePathname();
   const [user, setUser] = useState<string | null>(null);
+  const [admin, setAdmin] = useState(false);
   useEffect(() => {
     if (path.startsWith("/login")) return;
-    api<{ user: string }>("/auth/me").then((r) => setUser(r.user)).catch(() => setUser(null));
+    api<{ user: string; role?: string }>("/auth/me")
+      .then((r) => { setUser(r.user); setAdmin(r.role === "admin"); }).catch(() => setUser(null));
   }, [path]);
   if (!user || path.startsWith("/login")) return null;
   async function logout() {
@@ -59,6 +61,7 @@ function UserMenu() {
   }
   return (
     <span className="row secondary" style={{ gap: 8, fontSize: 13 }}>
+      {admin && <Link href="/users">Users</Link>}
       {user}
       <button className="ghost" style={{ padding: "2px 8px" }} onClick={logout}>Log out</button>
     </span>

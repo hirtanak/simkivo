@@ -10,7 +10,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Integer, String, Text, create_engine, select
+from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text, create_engine, or_, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "ERROR"}
@@ -153,6 +153,8 @@ class ChatSession(Base):
     status: Mapped[str] = mapped_column(String(20), default="idle")
     usage: Mapped[dict] = mapped_column(JSON, default=dict)
     study_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    # a study's chat its owner opened to the study's readers (they read it, only the owner writes)
+    shared: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now,
                                                  onupdate=_now)
@@ -185,9 +187,12 @@ class ChatStore:
         with self.db.session() as s:
             return s.get(ChatSession, chat_id)
 
-    def list(self, owner: str, limit: int = 50, study_id: str | None = None) -> list[ChatSession]:
+    def list(self, owner: str, limit: int = 50, study_id: str | None = None,
+             with_shared: bool = False) -> list[ChatSession]:
+        """The user's chats; with_shared (and a study): also the study's chats others shared."""
         with self.db.session() as s:
-            q = select(ChatSession).where(ChatSession.owner_id == owner)
+            mine = ChatSession.owner_id == owner
+            q = select(ChatSession).where(or_(mine, ChatSession.shared.is_(True)) if with_shared else mine)
             if study_id:
                 q = q.where(ChatSession.study_id == study_id)
             q = q.order_by(ChatSession.updated_at.desc()).limit(limit)

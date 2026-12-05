@@ -43,7 +43,7 @@ export default function ChatView() {
   const [config, setConfig] = useState<ChatConfig | null>(null);
   // "<provider>|<model>"
   const [choice, setChoice] = useState("");
-  const { chat, running, error, setError } = useChat(chatId);
+  const { chat, running, error, setError, setChat } = useChat(chatId);
   const { runs } = useRuns();
   const [text, setText] = useState(() => {
     const run = params.get("run");
@@ -55,6 +55,20 @@ export default function ChatView() {
     setStudyName(null);
     if (chat?.study_id) api<{ name: string }>(`/studies/${chat.study_id}`).then((s) => setStudyName(s.name)).catch(() => {});
   }, [chat?.study_id]);
+  const [me, setMe] = useState<string | null>(null);
+  useEffect(() => { api<{ user: string }>("/auth/me").then((r) => setMe(r.user)).catch(() => {}); }, []);
+  // someone else's chat, shared with this study's readers: read it, do not write in it
+  const readOnly = !!chat && !!me && !!chat.owner_id && chat.owner_id !== me;
+
+  async function setShared(shared: boolean) {
+    setChat((prev: Chat | null) => (prev ? { ...prev, shared } : prev));  // at once; undone if refused
+    try {
+      await api<Chat>(`/chats/${chat!.id}`, { method: "PATCH", body: JSON.stringify({ shared }) });
+    } catch (e) {
+      setChat((prev: Chat | null) => (prev ? { ...prev, shared: !shared } : prev));
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
   const bottom = useRef<HTMLDivElement>(null);
 
   const reloadChats = () => api<ChatSummary[]>("/chats").then(setChats).catch(() => {});
@@ -146,6 +160,11 @@ export default function ChatView() {
           <div className="row muted" style={{ fontSize: 13, borderBottom: "1px solid var(--grid)", paddingBottom: 8, marginBottom: 8 }}>
             In study: <Link href={`/studies?id=${chat.study_id}&tab=chats`}>
               {studyName ?? "open the study"}</Link>
+            {readOnly ? <span> · shared by {chat.owner_id} (read-only)</span> : (
+              <label className="row" style={{ gap: 4, marginLeft: "auto" }}
+                     title="Everyone the study is shared with can read this chat; only you write in it">
+                <input type="checkbox" checked={!!chat.shared} onChange={(e) => setShared(e.target.checked)} />
+                Share with the study&apos;s members</label>)}
           </div>
         )}
         {blocked && (
@@ -178,7 +197,7 @@ export default function ChatView() {
               {running ? <span>{TOOL_LABEL[running.name] ?? running.name}…</span> : <span>考えています…</span>}
             </div>
           )}
-          {chat?.status === "waiting_approval" && chat.pending && (
+          {chat?.status === "waiting_approval" && chat.pending && !readOnly && (
             <ApprovalCard preview={chat.pending.preview} call={chat.pending.calls[0]} onDecide={decide} />
           )}
           {(error || chat?.status === "error") && (
@@ -187,14 +206,14 @@ export default function ChatView() {
           <div ref={bottom} />
         </div>
 
-        <div className="chat-composer">
+        {!readOnly && <div className="chat-composer">
           <textarea value={text} rows={2} placeholder={locked ? "Waiting for the assistant…" : "メッセージを入力（Enterで送信、Shift+Enterで改行）"}
                     onChange={(e) => setText(e.target.value)} disabled={locked}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
                     }} />
           <button className="primary" disabled={locked || !text.trim()} onClick={() => send()}>Send</button>
-        </div>
+        </div>}
         {chat && (
           <div className="muted num" style={{ fontSize: 11, marginTop: 4 }}>
             {chat.model} · tokens in {fmt(chat.usage?.input_tokens ?? 0)} / out {fmt(chat.usage?.output_tokens ?? 0)}

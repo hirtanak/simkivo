@@ -29,6 +29,8 @@ export class MockApi {
       pricing_usd_per_mtok: { input: 0, output: 0 } }] };
   maxRuns = 1000;
   servers: Json[] = [];
+  role = "member";
+  users: Json[] = [];
   members: Record<string, Json[]> = {};
   authConfig: Json = { password: true, oidc: null };
   disks: Json[] = [];
@@ -76,7 +78,13 @@ export class MockApi {
     let g: RegExpMatchArray | null;
 
     if (path === "/events") return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": ok\n\n" });
-    if (path === "/auth/me") return ok({ user: "tester" });
+    if (path === "/auth/me") return ok({ user: "tester", role: this.role });
+    if (path === "/admin/users" && method === "GET") return ok(this.users);
+    if ((g = m(/^\/admin\/users\/(\w+)$/)) && method === "PATCH") {
+      const u = this.users.find((x) => x.id === g![1])!;
+      u.role = body.role;
+      return ok({ id: u.id, role: u.role });
+    }
     if (path === "/auth/config") return ok(this.authConfig);
     if (path === "/products") return ok(products);
     if (path === "/clusters") return ok([
@@ -202,6 +210,11 @@ export class MockApi {
     }
     if (path === "/chat/config") return ok(this.chatConfig);
     if (path === "/chats" && method === "GET") return ok(this.chats);
+    if ((g = m(/^\/chats\/(\w+)$/)) && method === "PATCH") {
+      const c = this.chats.find((x) => x.id === g![1])!;
+      Object.assign(c, body);
+      return ok(c);
+    }
     if ((g = m(/^\/chats\/(\w+)$/))) return ok({ ...this.chats.find((c) => c.id === g![1]) });
     return ok({ detail: `mock: no handler for ${method} ${path}` }, 404);
   }

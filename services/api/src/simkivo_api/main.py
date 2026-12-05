@@ -109,6 +109,14 @@ class TrialCreate(BaseModel):
     array: bool = True  # several designs as one job array where the cluster allows it
 
 
+class UserRole(BaseModel):
+    role: str = Field(pattern="^(admin|member)$")
+
+
+class ChatShare(BaseModel):
+    shared: bool
+
+
 class StudyMember(BaseModel):
     type: str = Field(pattern="^(user|group)$")
     principal: str = Field(min_length=1, max_length=200)
@@ -218,6 +226,8 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         app.state.autostop.start()
         app.state.auth = Auth(db, load_secret(data_dir))
         app.state.studies.groups_of = app.state.auth.groups
+        app.state.studies.users_in = app.state.auth.users_in
+        broker.readers = app.state.studies.readers
         chats.groups_of = app.state.auth.groups
         # SIMKIVO_AUTH: password | oidc | both (default: both when OIDC is configured)
         oidc_settings = OIDCSettings.from_env()
@@ -715,6 +725,36 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         return _study_call(_studies(request).set_members, user, study_id,
                            [m.model_dump() for m in body.members])
 
+    def require_admin(request: Request, user: UserDep) -> str:
+        u = request.app.state.auth.get_user(user)
+        if u is None or u.role != "admin":
+            raise HTTPException(403, "administrators only")
+        return user
+
+    AdminDep = Annotated[str, Depends(require_admin)]
+
+    @app.get("/api/admin/users")
+    def admin_users(request: Request, _: AdminDep) -> list[dict]:
+        auth = request.app.state.auth
+        out = []
+        for name in auth.list_users():
+            u = auth.get_user(name)
+            out.append({"id": u.id, "name": u.display_name or u.id, "email": u.email, "role": u.role,
+                        "sso": bool(u.oidc_subject), "password": bool(u.password_hash),
+                        "groups": sorted(auth.groups(u.id))})
+        return out
+
+    @app.patch("/api/admin/users/{name}")
+    def admin_set_role(name: str, body: UserRole, request: Request, admin: AdminDep) -> dict:
+        if name == admin and body.role != "admin":
+            raise HTTPException(422, "you cannot take away your own administrator role")
+        try:
+            u = request.app.state.auth.update_user(name, role=body.role)
+        except KeyError as e:
+            raise HTTPException(404, "user not found") from e
+        logging.getLogger(__name__).info("%s made %s %s", admin, name, body.role)
+        return {"id": u.id, "role": u.role}
+
     @app.get("/api/directory")
     def directory(request: Request) -> dict:
         """Users and groups a study can be shared with (names only)."""
@@ -796,7 +836,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     def study_chats(study_id: str, request: Request, user: UserDep) -> list[dict]:
         _study_call(_studies(request).get, user, study_id)
         return [{k: v for k, v in c.to_dict().items() if k != "messages"}
-                for c in request.app.state.chats.store.list(user, study_id=study_id)]
+                for c in request.app.state.chats.store.list(user, study_id=study_id, with_shared=True)]
 
     @app.post("/api/studies/{study_id}/chats", status_code=201)
     def create_study_chat(study_id: str, request: Request, user: UserDep,
@@ -807,12 +847,27 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     # --- chat ---------------------------------------------------------------------------
 
     def get_chat(chat_id: str, request: Request, user: UserDep):
+        """A chat the user may read: their own, or a shared chat of a study they may read."""
         chat = request.app.state.chats.store.get(chat_id)
+        if chat is not None and chat.owner_id != user and chat.shared and chat.study_id:
+            try:
+                _studies(request).get(user, chat.study_id)
+                return chat
+            except KeyError:
+                pass
         if chat is None or chat.owner_id != user:
             raise HTTPException(404, "chat not found")
         return chat
 
     ChatDep = Annotated[ChatSession, Depends(get_chat)]
+
+    def own_chat(chat: ChatDep, user: UserDep):
+        """Writing (messages, approvals, sharing, delete): the chat's owner only."""
+        if chat.owner_id != user:
+            raise HTTPException(403, f"this chat belongs to {chat.owner_id}; it is shared read-only")
+        return chat
+
+    OwnChatDep = Annotated[ChatSession, Depends(own_chat)]
 
     def _new_chat(request: Request, user: str, body: ChatCreate | None,
                   study_id: str | None = None) -> dict:
@@ -865,14 +920,21 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     def read_chat(chat: ChatDep) -> dict:
         return chat.to_dict()
 
+    @app.patch("/api/chats/{chat_id}")
+    def share_chat(body: ChatShare, request: Request, chat: OwnChatDep) -> dict:
+        """Open a study chat to the study's readers (read-only for them), or close it again."""
+        if body.shared and not chat.study_id:
+            raise HTTPException(422, "only a chat in a study can be shared (with the study's readers)")
+        return request.app.state.chats.store.update(chat.id, shared=body.shared).to_dict()
+
     @app.delete("/api/chats/{chat_id}", status_code=204)
-    def delete_chat(request: Request, chat: ChatDep) -> None:
+    def delete_chat(request: Request, chat: OwnChatDep) -> None:
         if request.app.state.chats.busy(chat.id):
             raise HTTPException(409, "the assistant is still working")
         request.app.state.chats.store.delete(chat.id)
 
     @app.post("/api/chats/{chat_id}/messages", status_code=202)
-    async def post_message(body: ChatMessageIn, request: Request, chat: ChatDep) -> dict:
+    async def post_message(body: ChatMessageIn, request: Request, chat: OwnChatDep) -> dict:
         try:
             request.app.state.chats.send(chat, body.text)
         except RuntimeError as e:
@@ -880,7 +942,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         return {"accepted": True}
 
     @app.post("/api/chats/{chat_id}/decision", status_code=202)
-    async def decide(body: ChatDecision, request: Request, chat: ChatDep) -> dict:
+    async def decide(body: ChatDecision, request: Request, chat: OwnChatDep) -> dict:
         try:
             request.app.state.chats.decide(chat, body.approved, body.note)
         except RuntimeError as e:

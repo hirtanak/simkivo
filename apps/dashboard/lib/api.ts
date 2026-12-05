@@ -275,6 +275,9 @@ export interface Chat {
   usage: { input_tokens?: number; output_tokens?: number; cost_usd?: number };
   updated_at: string;
   study_id: string | null;
+  owner_id?: string;
+  /** a study chat its owner opened to the study's readers (read-only for them) */
+  shared?: boolean;
   /** LLM provider kind the chat is bound to: ollama (local) | anthropic (Claude API, online) */
   provider: string;
 }
@@ -389,5 +392,5 @@ export function useChat(id: string | null) {
     });
   }, [id]);
 
-  return { chat, running, error, setError };
+  return { chat, running, error, setError, setChat };
 }

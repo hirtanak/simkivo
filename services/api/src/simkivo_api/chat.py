@@ -761,7 +761,9 @@ class ChatService:
     def _emit(self, chat_id: str, **event: Any) -> None:
         chat = self.store.get(chat_id)
         self.broker.publish({"type": "chat", "chat_id": chat_id, "event": event,
-                             "owner": chat.owner_id if chat else None})
+                             "owner": chat.owner_id if chat else None,
+                             # a shared study chat: also to the study's readers
+                             "study_id": chat.study_id if chat and chat.shared else None})
 
     def _append(self, chat: ChatSession, msg: dict, **fields: Any) -> ChatSession:
         msg = {"id": uuid.uuid4().hex[:10], "ts": _now(), **msg}

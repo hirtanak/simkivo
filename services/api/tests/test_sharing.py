@@ -75,3 +75,42 @@ def test_a_group_editor_adds_trials_that_count_in_the_study(make_client, tmp_pat
     assert bob.delete(f"/api/studies/{sid}").status_code == 403
     d = owner.get("/api/directory").json()
     assert {"id": BOB, "name": BOB} in d["users"] and d["groups"] == ["cfd-team"]
+
+
+def test_a_study_chat_is_private_until_its_owner_shares_it_read_only(make_client, tmp_path):
+    owner, bob, st, _, _ = setup(make_client, tmp_path)
+    sid = st["id"]
+    owner.put(f"/api/studies/{sid}/members", json={"members": [{"type": "user", "principal": BOB, "role": "editor"}]})
+    chat = owner.post(f"/api/studies/{sid}/chats").json()
+    assert bob.get(f"/api/studies/{sid}/chats").json() == []  # private by default
+    assert bob.get(f"/api/chats/{chat['id']}").status_code == 404
+
+    r = owner.patch(f"/api/chats/{chat['id']}", json={"shared": True})
+    assert r.status_code == 200 and r.json()["shared"] is True
+    listed = bob.get(f"/api/studies/{sid}/chats").json()
+    assert [(c["id"], c["owner_id"]) for c in listed] == [(chat["id"], "tester")]
+    assert bob.get(f"/api/chats/{chat['id']}").status_code == 200
+    # read-only for everyone but its owner, even an editor of the study
+    assert bob.post(f"/api/chats/{chat['id']}/messages", json={"text": "hi"}).status_code == 403
+    assert bob.patch(f"/api/chats/{chat['id']}", json={"shared": False}).status_code == 403
+    assert bob.delete(f"/api/chats/{chat['id']}").status_code == 403
+    assert bob.get("/api/chats").json() == []  # not in their own chat list
+
+    owner.put(f"/api/studies/{sid}/members", json={"members": []})  # study unshared: chat gone too
+    assert bob.get(f"/api/chats/{chat['id']}").status_code == 404
+    solo = owner.post("/api/chats").json()
+    assert owner.patch(f"/api/chats/{solo['id']}", json={"shared": True}).status_code == 422
+
+
+def test_only_admins_see_and_change_users(make_client, tmp_path):
+    owner, bob, *_ = setup(make_client, tmp_path)
+    assert owner.get("/api/admin/users").status_code == 403
+    owner.app.state.auth.update_user("tester", role="admin")
+    users = owner.get("/api/admin/users").json()
+    assert {u["id"]: u["role"] for u in users} == {"tester": "admin", BOB: "member"}
+    assert users[0]["password"] is True and users[0]["sso"] is False
+    assert bob.patch("/api/admin/users/tester", json={"role": "member"}).status_code == 403  # a member
+    assert owner.patch("/api/admin/users/tester", json={"role": "member"}).status_code == 422  # not oneself
+    assert owner.patch("/api/admin/users/nobody", json={"role": "admin"}).status_code == 404
+    assert owner.patch(f"/api/admin/users/{BOB}", json={"role": "admin"}).json() == {"id": BOB, "role": "admin"}
+    assert bob.get("/api/admin/users").status_code == 200

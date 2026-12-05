@@ -169,6 +169,7 @@ class Studies:
     def __init__(self, db: Database, runner: Any) -> None:
         self.db, self.runner = db, runner
         self.groups_of: Callable[[str], set[str]] = lambda _user: set()  # set by the app
+        self.users_in: Callable[[str], set[str]] = lambda _group: set()  # set by the app
 
     # studies ----------------------------------------------------------------------------
 
@@ -299,6 +300,17 @@ class Studies:
                      if (m.principal_type == "user" and m.principal == user)
                      or (m.principal_type == "group" and m.principal in groups)}
         return "editor" if "editor" in roles else "viewer" if "viewer" in roles else None
+
+    def readers(self, study_id: str) -> set[str]:
+        """Everyone who may read the study: its owner and the users and groups it is shared with."""
+        with self.db.session() as s:
+            st = s.get(Study, study_id)
+            if st is None:
+                return set()
+            out = {st.owner_id}
+            for m in s.scalars(select(StudyMember).where(StudyMember.study_id == study_id)):
+                out |= {m.principal} if m.principal_type == "user" else self.users_in(m.principal)
+        return out
 
     def get(self, owner: str, study_id: str, need: str = "read") -> Study:
         """The study if the user may `need` (read | edit | owner) it. Not shared at all looks

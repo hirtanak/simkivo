@@ -163,3 +163,31 @@ def test_a_product_needs_its_solver_on_the_cluster(make_client):
         r = client.post("/api/runs", json={"product": "crashbox", "cluster": "dev",
                                            "params": {"thickness": 1.8}})
         assert r.status_code == 201
+
+
+def test_events_of_a_shared_study_reach_its_readers():
+    import asyncio
+
+    from simkivo_api.events import Broker
+
+    async def main():
+        b = Broker()
+        b.readers = lambda sid: {"alice", "bob"} if sid == "s1" else {"carol"}
+        got = {u: [] for u in ("bob", "dave")}
+
+        async def listen(u):
+            async for chunk in b.stream(owner=u, heartbeat=5):
+                if chunk.startswith("data:"):
+                    got[u].append(chunk)
+        tasks = [asyncio.create_task(listen(u)) for u in got]
+        await asyncio.sleep(0.01)
+        b.publish({"type": "run", "run": {"id": "r1", "owner_id": "alice", "study_id": "s1"}})
+        b.publish({"type": "run", "run": {"id": "r2", "owner_id": "alice", "study_id": "s2"}})
+        b.publish({"type": "run", "run": {"id": "r3", "owner_id": "alice", "study_id": None}})
+        await asyncio.sleep(0.01)
+        for t in tasks:
+            t.cancel()
+        return got
+    got = asyncio.run(main())
+    assert len(got["bob"]) == 1 and '"r1"' in got["bob"][0]
+    assert got["dave"] == []

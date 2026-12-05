@@ -11,7 +11,9 @@ import html
 import json
 import math
 import random
+import re
 from collections import Counter, defaultdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -103,7 +105,12 @@ PATTERN = {"F": ("fully specified", "完全指定"), "M": ("key condition missin
            "C": ("changed mid-way", "途中変更"), "E": ("injected fault", "障害注入")}
 
 UI = {
-    "title": ("LLM bench report", "LLM ベンチ レポート"),
+    "title": ("Conversational CAE Benchmark", "会話型 CAE ベンチマーク"),
+    "question": ("Can an LLM run a verified simulation from a conversation?",
+                 "LLM は会話から検証済みの解析を完遂できるか"),
+    "speed": ("Speed: LLM time, latency and tokens", "速度：LLM の時間・待ち時間・トークン"),
+    "matrix": ("Passes per case and model (out of the repetitions)", "ケース・モデル別の合格数（反復のうち）"),
+    "all_trials": ("Every trial (click to open)", "全試行の一覧（クリックで開く）"),
     "exec": ("Executive summary", "概要（エグゼクティブサマリー）"),
     "scope": ("Scope and language", "対象と言語"),
     "method": ("How a trial works", "試行の進め方"),
@@ -146,6 +153,59 @@ def _count(items) -> dict[str, int]:
     for i in items:
         c[i.split(":")[0]] += 1
     return dict(sorted(c.items(), key=lambda kv: -kv[1]))
+
+
+def timing(transcript: list[dict]) -> dict[str, Any]:
+    """Wall time of a trial split by who was working, from the message timestamps: the model
+    (assistant message - previous message), tools incl. solver runs and cluster queueing (tool
+    result - previous), and the scripted user incl. its judge (user message - previous)."""
+    llm: list[float] = []
+    tool = user = 0.0
+    prev = None
+    for m in transcript:
+        if not m.get("ts"):
+            continue
+        ts = datetime.fromisoformat(m["ts"]).timestamp()
+        if prev is not None:
+            dt = max(ts - prev, 0.0)
+            if m["role"] == "assistant":
+                llm.append(dt)
+            elif m["role"] == "tool":
+                tool += dt
+            elif m["role"] == "user":
+                user += dt
+        prev = ts
+    return {"llm_s": sum(llm), "llm_calls": len(llm), "latencies": llm, "tool_s": tool, "user_s": user}
+
+
+def _pct(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    v = sorted(values)
+    return v[min(len(v) - 1, round(q * (len(v) - 1)))]
+
+
+def speed(ts: list[dict]) -> dict[str, Any] | None:
+    tm = [timing(tr["transcript"]) for tr in ts if tr.get("transcript")]
+    if not tm:
+        return None
+    lat = [x for t_ in tm for x in t_["latencies"]]
+    if not lat:  # records without message timestamps
+        return None
+    llm = sum(t_["llm_s"] for t_ in tm)
+    out = sum((tr["usage"] or {}).get("output_tokens", 0) for tr in ts)
+    inp = sum((tr["usage"] or {}).get("input_tokens", 0) for tr in ts)
+    n, passed = len(tm), sum(tr["score"]["passed"] for tr in ts)
+    return {
+        "llm_calls_per_trial": round(sum(t_["llm_calls"] for t_ in tm) / n, 1),
+        "latency_p50_s": round(_pct(lat, 0.5), 2), "latency_p90_s": round(_pct(lat, 0.9), 2),
+        "llm_s_per_trial": round(llm / n, 1),
+        "tool_s_per_trial": round(sum(t_["tool_s"] for t_ in tm) / n, 1),
+        "user_s_per_trial": round(sum(t_["user_s"] for t_ in tm) / n, 1),
+        "input_tokens_per_trial": round(inp / len(ts)), "output_tokens_per_trial": round(out / len(ts)),
+        "output_tok_per_s": round(out / llm, 1) if llm else None,
+        "output_tokens_per_pass": round(out / passed) if passed else None,
+    }
 
 
 def summarize(trials: list[dict]) -> dict[str, Any]:
@@ -191,6 +251,7 @@ def summarize(trials: list[dict]) -> dict[str, Any]:
             "mean_seconds": round(sum(tr["seconds"] for tr in ts) / len(ts), 1),
             "tokens_in": sum((tr["usage"] or {}).get("input_tokens", 0) for tr in ts),
             "tokens_out": sum((tr["usage"] or {}).get("output_tokens", 0) for tr in ts),
+            "speed": speed(ts),
         }
     return out
 
@@ -325,9 +386,121 @@ def _check_text(name: str, lang: str) -> str:
     return CHECK.get(base, ("", ""))[0 if lang == "en" else 1]
 
 
+def subtitle(manifest: dict, lang: str) -> str:
+    en = lang == "en"
+    langs = manifest["selection"]["langs"]
+    names = {"en": ("English", "英語"), "ja": ("Japanese", "日本語")}
+    cases = ", ".join(f"{c} ({v['title']})" for c, v in manifest["cases"].items())
+    dial = (" and ".join(names[x][0] for x in langs) if en else "・".join(names[x][1] for x in langs))
+    solver = manifest.get("solvers", {}).get("openfoam", "")
+    if en:
+        return (f"{t('question', lang)} Suite {manifest['suite']['id']} {manifest['suite']['version']}: {cases}; "
+                f"OpenFOAM {solver} through the Simkivo chat tools; dialogues evaluated in {dial}.")
+    return (f"{t('question', lang)}。スイート {manifest['suite']['id']} {manifest['suite']['version']}：{cases}。"
+            f"Simkivo の Chat のツールで OpenFOAM {solver} を実行。評価した会話は{dial}。")
+
+
+SPEED_COLS = [("llm_calls_per_trial", "LLM calls / trial", "LLM 呼び出し / 試行"),
+              ("latency_p50_s", "latency p50 (s)", "待ち時間 p50（s）"),
+              ("latency_p90_s", "latency p90 (s)", "待ち時間 p90（s）"),
+              ("llm_s_per_trial", "LLM time / trial (s)", "LLM 時間 / 試行（s）"),
+              ("tool_s_per_trial", "tools & solver / trial (s)", "ツール・解析 / 試行（s）"),
+              ("input_tokens_per_trial", "input tokens / trial", "入力トークン / 試行"),
+              ("output_tokens_per_trial", "output tokens / trial", "出力トークン / 試行"),
+              ("output_tok_per_s", "effective output tok/s", "実効出力速度（tok/s）"),
+              ("output_tokens_per_pass", "output tokens / pass", "出力トークン / 合格")]
+
+SPEED_NOTES = {
+    "en": [("Effective output speed = output tokens ÷ LLM time. LLM time is measured from the conversation's "
+           "message timestamps (previous message → the model's answer), so it includes reading the prompt, "
+           "thinking/reasoning tokens, queueing and network: it is the speed a user feels, not the raw decoding speed."),
+           ("Output tokens include thinking/reasoning tokens (Claude effort medium, OpenAI reasoning medium, local "
+           "models' own thinking)."),
+           ("The three local models ran one after another on one Mac Studio (M5 Max, 128 GB, Ollama), alternating with "
+           "the scripted user's judge (gpt-oss:120b): for the qwen models a model swap (load) can fall into the LLM "
+           "time; gpt-oss:120b is the judge itself and never swaps. The four cloud models ran at the same time on "
+           "their providers' APIs."),
+           ("Only per-trial token totals were recorded, so per-call speed is not available; tools & solver time "
+           "includes the simulation runs and cluster queueing.")],
+    "ja": [("実効出力速度 = 出力トークン ÷ LLM 時間。LLM 時間は会話のメッセージ時刻（直前のメッセージ → モデルの応答）から"
+           "測るので、入力の処理・思考（推論）トークン・待ち行列・ネットワークを含む。生成そのものの速度ではなく、利用者が体感する速さ。"),
+           "出力トークンには思考・推論のトークンを含む（Claude は effort medium、OpenAI は reasoning medium、ローカルは各モデルの思考）。",
+           ("ローカルの 3 モデルは 1 台の Mac Studio（M5 Max、128 GB、Ollama）で順番に動き、ユーザー役の判定（gpt-oss:120b）と"
+           "交互に呼ばれた。qwen 系ではモデルの入れ替え（読み込み）が LLM 時間に入ることがある。gpt-oss:120b は判定と同じモデルなので"
+           "入れ替えがない。クラウドの 4 モデルは各社の API で同時に動いた。"),
+           ("トークンは試行ごとの合計しか記録していないため、呼び出しごとの速度は出せない。ツール・解析の時間には解析の実行と"
+           "クラスタの待ちを含む。")],
+}
+
+
+def bar_svg(rows: list[tuple[str, float | None, str]], unit: str, width: int = 680) -> str:
+    """Horizontal bars, one per model, value written at the end of the bar."""
+    rows = [r for r in rows if r[1] is not None]
+    if not rows:
+        return ""
+    top = max(v for _, v, _ in rows) or 1
+    lw, bh, gap = 230, 18, 8
+    h = len(rows) * (bh + gap) + 10
+    parts = [f'<svg viewBox="0 0 {width} {h}" class="bars" role="img">']
+    for i, (name, v, col) in enumerate(rows):
+        y = 5 + i * (bh + gap)
+        w = (width - lw - 70) * v / top
+        parts.append(f'<text x="{lw - 6}" y="{y + bh / 2}" text-anchor="end" dominant-baseline="middle">{html.escape(name)}</text>')
+        parts.append(f'<rect x="{lw}" y="{y}" width="{w:.1f}" height="{bh}" fill="{col}"/>')
+        parts.append(f'<text x="{lw + w + 5:.1f}" y="{y + bh / 2}" dominant-baseline="middle">{v:g} {html.escape(unit)}</text>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+STACK_COLORS = ["#0072B2", "#E69F00", "#999999"]
+
+
+def stacked_svg(rows: list[tuple[str, list[float]]], parts_titles: list[str], width: int = 680) -> str:
+    """Horizontal stacked bars (seconds per trial), with a legend of the parts."""
+    if not rows:
+        return ""
+    top = max(sum(v) for _, v in rows) or 1
+    lw, bh, gap = 230, 18, 8
+    h = len(rows) * (bh + gap) + 34
+    out = [f'<svg viewBox="0 0 {width} {h}" class="bars" role="img">']
+    for i, (name, vals) in enumerate(rows):
+        y = 5 + i * (bh + gap)
+        x = lw
+        out.append(f'<text x="{lw - 6}" y="{y + bh / 2}" text-anchor="end" dominant-baseline="middle">{html.escape(name)}</text>')
+        for j, v in enumerate(vals):
+            w = (width - lw - 70) * v / top
+            out.append(f'<rect x="{x:.1f}" y="{y}" width="{w:.1f}" height="{bh}" fill="{STACK_COLORS[j]}"><title>{v:.0f} s</title></rect>')
+            x += w
+        out.append(f'<text x="{x + 5:.1f}" y="{y + bh / 2}" dominant-baseline="middle">{sum(vals):.0f} s</text>')
+    ly = h - 14
+    for j, title in enumerate(parts_titles):
+        lx = lw + j * 150
+        out.append(f'<rect x="{lx}" y="{ly - 6}" width="12" height="12" fill="{STACK_COLORS[j]}"/>'
+                   f'<text x="{lx + 16}" y="{ly}" dominant-baseline="middle">{html.escape(title)}</text>')
+    out.append("</svg>")
+    return "".join(out)
+
+
+def matrix(trials: list[dict]) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """Rows case/pattern/utterance/lang, columns models, cells 'passed/repetitions'."""
+    models = sorted({tr["model"] for tr in trials})
+    cells: dict[tuple, dict[str, list[bool]]] = defaultdict(lambda: defaultdict(list))
+    for tr in trials:
+        cells[(tr["case"], tr["pattern"], tr["utterance"], tr["lang"])][tr["model"]].append(tr["score"]["passed"])
+    rows = []
+    for key in sorted(cells):
+        rows.append(("/".join(key), [f"{sum(cells[key][m])}/{len(cells[key][m])}" if cells[key][m] else "–"
+                                     for m in models]))
+    return models, rows
+
+
+def short(model: str) -> str:
+    return model.split(":", 1)[1] if ":" in model else model
+
+
 def markdown(manifest: dict, summary: dict, trials: list[dict], oracle: dict | None, lang: str = "en") -> str:
     en = lang == "en"
-    L = [f"# {t('title', lang)}: {manifest['suite']['id']} {manifest['suite']['version']}", "",
+    L = [f"# {t('title', lang)}", "", f"*{subtitle(manifest, lang)}*", "",
          (f"- run `{manifest.get('run', '')}`, {manifest.get('started', '')} – {manifest.get('updated', '')}, "
          f"cluster {manifest['cluster']}, Simkivo {manifest['simkivo']['version']} ({manifest['simkivo'].get('commit')}), "
          f"judge {manifest['judge'].get('model')}"),
@@ -365,6 +538,13 @@ def markdown(manifest: dict, summary: dict, trials: list[dict], oracle: dict | N
         f"{p} {PATTERN.get(p, ('', ''))[0 if en else 1]}" for p in pats) + " |", "|---" * (len(pats) + 1) + "|"]
     for m, s in summary.items():
         L.append(f"| {m} | " + " | ".join(_fmt(s["by_pattern"].get(p), " %") for p in pats) + " |")
+    if any(s.get("speed") for s in summary.values()):
+        L += ["", f"## {t('speed', lang)}", "", "| model | " + " | ".join(c[1 if en else 2] for c in SPEED_COLS) + " |",
+              "|---" * (len(SPEED_COLS) + 1) + "|"]
+        for m, s in summary.items():
+            sp = s.get("speed") or {}
+            L.append(f"| {m} | " + " | ".join(_fmt(sp.get(c[0])) for c in SPEED_COLS) + " |")
+        L += [""] + [f"- {x}" for x in SPEED_NOTES[lang]]
     L += ["", f"## {t('failures', lang)}", ""]
     for m, s in summary.items():
         L.append(f"- **{m}**: gate " + (", ".join(f"{k} {v}" for k, v in s["gate_failures"].items()) or "–")
@@ -389,6 +569,10 @@ def markdown(manifest: dict, summary: dict, trials: list[dict], oracle: dict | N
         for row in oracle.get("rows", []):
             L.append(f"| {row['case']} | {row['pattern']} | {row['quantity']} | {row['value']:.6g} | "
                      f"{row['reference']:.6g} | {'yes' if row['ok'] else 'NO'} |")
+    models, mrows = matrix(trials)
+    L += ["", f"## {t('matrix', lang)}", "", "| case / pattern / utterance / lang | " + " | ".join(short(m) for m in models) + " |",
+          "|---" * (len(models) + 1) + "|"]
+    L += [f"| {k} | " + " | ".join(v) + " |" for k, v in mrows]
     L += ["", f"## {t('trials', lang)}", "", "| model | trial | result | gate failures | must failures | end | s | USD |",
           "|---|---|---|---|---|---|---|---|"]
     for tr in trials:
@@ -419,11 +603,43 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .pass { color: #009E73; font-weight: 600; } .fail { color: #D55E00; font-weight: 600; }
 dl dt { font-weight: 600; margin-top: 6px; } dl dd { margin: 0 0 0 16px; color: var(--muted); }
 .wrap { overflow-x: auto; }
-@media print { figure { break-inside: avoid; } h2 { break-after: avoid; } }
+.subtitle { font-size: 14px; color: var(--muted); margin-top: -6px; }
+.bars { width: 100%; max-width: 760px; height: auto; } .bars text { fill: var(--fg); font-size: 11px; }
+.notes { font-size: 12px; color: var(--muted); }
+details summary { cursor: pointer; font-weight: 600; margin: 8px 0; }
+table.matrix td, table.matrix th { text-align: center; } table.matrix td:first-child { text-align: left; }
+@media print {
+  @page { size: A4; margin: 12mm 10mm; }
+  body { font-size: 9.5pt; max-width: none; padding: 0; }
+  h1 { font-size: 16pt; } h2 { font-size: 12.5pt; break-after: avoid; }
+  .wrap { overflow: visible; }
+  table { table-layout: fixed; width: 100%; font-size: 8pt; }
+  th, td { padding: 2px 4px; overflow-wrap: anywhere; word-break: normal; }
+  thead { display: table-header-group; } tr { break-inside: avoid; }
+  th:first-child, td:first-child { width: 24%; }
+  table.legend th:first-child, table.legend td:first-child { width: 5%; }
+  table.legend th:nth-child(2), table.legend td:nth-child(2) { width: 24%; }
+  figure, .charts, table.legend, svg { break-inside: avoid; }
+  .charts { flex-wrap: nowrap; } figure { flex: 1 1 0; }
+  details { display: none; }
+  a { color: inherit; text-decoration: none; }
+}
 """
 
 
+def _theads(doc: str) -> str:
+    """The first row of every table (its <th> cells) becomes a <thead>: repeated on each printed page."""
+    def fix(m: re.Match) -> str:
+        return f"{m.group(1)}<thead><tr>{m.group(2)}</tr></thead><tbody>{m.group(3)}</tbody></table>"
+    return re.sub(r"(<table[^>]*>(?:<caption>.*?</caption>)?)<tr>((?:<th[^>]*>.*?</th>)+)</tr>(.*?)</table>",
+                  fix, doc, flags=re.DOTALL)
+
+
 def page(manifest: dict, summary: dict, trials: list[dict], oracle: dict | None, lang: str = "en") -> str:
+    return _theads(_page(manifest, summary, trials, oracle, lang))
+
+
+def _page(manifest: dict, summary: dict, trials: list[dict], oracle: dict | None, lang: str = "en") -> str:
     en = lang == "en"
     e = html.escape
     titles = {a: _axis_title(a, lang) for a in AXES}
@@ -506,10 +722,36 @@ def page(manifest: dict, summary: dict, trials: list[dict], oracle: dict | None,
         return ("<div class=wrap><table><tr>" + "".join(f"<th>{e(c)}</th>" for c in cells[0]) + "</tr>"
                 + "".join("<tr>" + "".join(f"<td>{e(c)}</td>" for c in r) + "</tr>" for r in cells[1:]) + "</table></div>")
 
+    speed_html = ""
+    if any(s.get("speed") for s in summary.values()):
+        colors = {m: PALETTE[j % len(PALETTE)] for j, m in enumerate(summary)}
+        sp = {m: s["speed"] for m, s in summary.items() if s.get("speed")}
+        tps = bar_svg([(m, v["output_tok_per_s"], colors[m]) for m, v in sp.items()], "tok/s")
+        lat = bar_svg([(m, v["latency_p50_s"], colors[m]) for m, v in sp.items()], "s")
+        parts = ["LLM", "tools & solver" if en else "ツール・解析", "scripted user" if en else "ユーザー役"]
+        stack = stacked_svg([(m, [v["llm_s_per_trial"], v["tool_s_per_trial"], v["user_s_per_trial"]])
+                             for m, v in sp.items()], parts)
+        head = "".join(f"<th>{e(c[1 if en else 2])}</th>" for c in SPEED_COLS)
+        rows = "".join(f"<tr><td><span class=sw style='background:{colors[m]}'></span> {e(m)}</td>"
+                       + "".join(f"<td class=num>{_fmt(v.get(c[0]))}</td>" for c in SPEED_COLS) + "</tr>"
+                       for m, v in sp.items())
+        speed_html = (
+            f"<figure><figcaption>{'Effective output speed (output tokens ÷ LLM time)' if en else '実効出力速度（出力トークン ÷ LLM 時間）'}</figcaption>{tps}</figure>"
+            f"<figure><figcaption>{'Median latency per LLM call' if en else 'LLM 呼び出し 1 回の待ち時間（中央値）'}</figcaption>{lat}</figure>"
+            f"<figure><figcaption>{'Where a trial spends its time (mean seconds per trial)' if en else '1 試行の時間の内訳（平均秒）'}</figcaption>{stack}</figure>"
+            f"<div class=wrap><table><tr><th>{t('model', lang)}</th>{head}</tr>{rows}</table></div>"
+            "<ul class=notes>" + "".join(f"<li>{e(x)}</li>" for x in SPEED_NOTES[lang]) + "</ul>")
+    models, mrows = matrix(trials)
+    matrix_html = ("<div class=wrap><table class=matrix><tr><th>case / pattern / utterance / lang</th>"
+                   + "".join(f"<th>{e(short(m))}</th>" for m in models) + "</tr>"
+                   + "".join(f"<tr><td>{e(k)}</td>" + "".join(
+                       f"<td class={'pass' if c.split('/')[0] == c.split('/')[-1] else 'fail' if c.startswith('0/') else ''}>{e(c)}</td>"
+                       for c in v) + "</tr>" for k, v in mrows) + "</table></div>")
     other = "report.ja.html" if en else "report.en.html"
     return f"""<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{t('title', lang)}</title><style>{CSS}</style></head><body>
-<h1>{t('title', lang)}: {e(manifest['suite']['id'])} {e(manifest['suite']['version'])}</h1>
+<h1>{t('title', lang)}</h1>
+<p class=subtitle>{e(subtitle(manifest, lang))}</p>
 <p class=meta>run {e(manifest.get('run', ''))} · {e(manifest.get('started', ''))} – {e(manifest.get('updated', ''))} · cluster {e(manifest['cluster'])}
 · Simkivo {e(manifest['simkivo']['version'])} ({e(str(manifest['simkivo'].get('commit')))}) · judge {e(str(manifest['judge'].get('model')))}
 · <a href="{other}">{'日本語版' if en else 'English version'}</a></p>
@@ -520,11 +762,13 @@ def page(manifest: dict, summary: dict, trials: list[dict], oracle: dict | None,
 <h2>{t('radar', lang)}</h2>{charts}
 <h2>{t('rates', lang)}</h2>{rates}
 <h2>{t('axes', lang)}</h2>{axes_tbl}
+{f"<h2>{t('speed', lang)}</h2>{speed_html}" if speed_html else ""}
 <h2>{t('failures', lang)}</h2>{fails}
 <h2>{t('glossary', lang)}</h2>{gl}
 {f"<h2>{t('cost', lang)}</h2>{mdtable(est_md)}" if est_md else ""}
 {f"<h2>{t('oracle', lang)}</h2>{mdtable(oracle_md)}" if oracle_md else ""}
-<h2>{t('trials', lang)}</h2><div class=wrap><table><tr><th>{t('model', lang)}</th><th>trial</th><th>result</th><th>gate</th><th>must</th><th>end</th><th>s</th></tr>{trial_rows}</table></div>
+<h2>{t('matrix', lang)}</h2>{matrix_html}
+<details><summary>{t('all_trials', lang)}</summary><div class=wrap><table><tr><th>{t('model', lang)}</th><th>trial</th><th>result</th><th>gate</th><th>must</th><th>end</th><th>s</th></tr>{trial_rows}</table></div></details>
 </body></html>
 """
 

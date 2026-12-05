@@ -214,3 +214,17 @@ def test_reaction_moment_next_to_the_reaction_force():
     rec["reports"][0]["results"].append({"quantity": "固定端の反力モーメント", "value": 150, "unit": "N·m",
                                          "run_id": "r1"})
     assert not failed(rec)
+
+
+def test_speed_from_message_times():
+    from simkivo_bench.report import speed, timing
+    tr = [{"role": "user", "ts": "2026-12-05T00:00:00+00:00"},
+          {"role": "assistant", "ts": "2026-12-05T00:00:02+00:00"},
+          {"role": "tool", "ts": "2026-12-05T00:01:42+00:00"},
+          {"role": "assistant", "ts": "2026-12-05T00:01:46+00:00"},
+          {"role": "user", "ts": "2026-12-05T00:01:49+00:00"}]
+    tm = timing(tr)
+    assert (tm["llm_s"], tm["llm_calls"], tm["tool_s"], tm["user_s"]) == (6.0, 2, 100.0, 3.0)
+    sp = speed([{"transcript": tr, "usage": {"output_tokens": 600, "input_tokens": 9000},
+                 "score": {"passed": True}}])
+    assert sp["output_tok_per_s"] == 100.0 and sp["latency_p90_s"] == 4.0 and sp["output_tokens_per_pass"] == 600

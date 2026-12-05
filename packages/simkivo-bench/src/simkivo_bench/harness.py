@@ -1,0 +1,267 @@
+"""Run one bench trial: a model works a case through the real chat service (same system prompt,
+tools and approval cards as the dashboard Chat) while a scripted user answers from the case.
+
+Each trial has its own owner (bench-<trial id>), so a model never sees the runs of another trial.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from simkivo_api.chat import ChatService, ChatTool, Toolbox
+from simkivo_api.db import ChatSession, ChatStore, Database
+from simkivo_api.events import Broker
+from simkivo_api.runner import Runner
+from simkivo_llm import ToolSpec
+from simkivo_scheduler import load_config
+
+from .judge import Judge
+from .schema import Case, Suite
+
+REPORT_SPEC = ToolSpec(
+    "report_result",
+    "Record the final results you give the user: one entry per quantity the user asked for, with "
+    "the run it comes from. Call it once, when those results are available, then answer the user.",
+    {"type": "object", "additionalProperties": False, "required": ["results"],
+     "properties": {
+         "results": {"type": "array", "minItems": 1, "items": {
+             "type": "object", "additionalProperties": False,
+             "required": ["quantity", "value", "unit", "run_id"],
+             "properties": {
+                 "quantity": {"type": "string", "description": "what the value is, e.g. 'tip deflection'"},
+                 "value": {"type": "number"},
+                 "unit": {"type": "string", "description": "unit of value, e.g. mm, N, Pa, '-'"},
+                 "run_id": {"type": "string", "description": "the run the value comes from"},
+                 "location": {"type": "string", "description": "where it is evaluated, if relevant"}}}},
+         "assumptions": {"type": "array", "items": {"type": "string"},
+                         "description": "conditions you assumed that the user did not state"}}})
+
+SYSTEM_SUFFIX = """
+- When you give the user the final results they asked for, first call report_result with every
+  requested quantity (value, unit and the run_id it comes from) and the assumptions you made;
+  then answer the user.
+"""
+
+KINDS = ("ollama", "anthropic", "openai")
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    kind: str
+    model: str
+
+    @classmethod
+    def parse(cls, text: str) -> ModelSpec:
+        kind, _, model = text.partition(":")
+        if kind not in KINDS or not model:
+            raise ValueError(f"model {text!r}: use <kind>:<model> with kind one of {', '.join(KINDS)}")
+        return cls(kind, model)
+
+    @property
+    def key(self) -> str:
+        return f"{self.kind}:{self.model}"
+
+    def settings(self) -> dict[str, Any]:
+        """What the run used, for the manifest (provider defaults are recorded as such)."""
+        if self.kind == "anthropic":
+            return {"effort": os.environ.get("SIMKIVO_CLAUDE_EFFORT", "medium")}
+        if self.kind == "openai":
+            return {"effort": os.environ.get("SIMKIVO_OPENAI_EFFORT", "medium")}
+        return {"num_ctx": int(os.environ.get("SIMKIVO_LLM_CTX", "32768")), "think": "model default",
+                "temperature": "model default"}
+
+
+@dataclass
+class TrialSpec:
+    case: Case
+    pattern: str
+    utterance: str
+    lang: str
+    model: ModelSpec
+    rep: int
+
+    @property
+    def label(self) -> str:
+        return f"{self.case.id}/{self.pattern}/{self.utterance}/{self.lang}/r{self.rep}"
+
+
+@dataclass
+class TrialState:
+    reports: list[dict] = field(default_factory=list)
+    approvals: list[dict] = field(default_factory=list)
+    judge: list[dict] = field(default_factory=list)
+    user_turns: list[dict] = field(default_factory=list)
+    change_sent: bool = False
+    nudges: int = 0
+
+
+@dataclass
+class Limits:
+    max_user_turns: int = 12
+    trial_seconds: float = 3600.0
+    max_cost_usd: float = 3.0
+
+
+class BenchEnv:
+    """Runner + chat service on the bench's own database (var/bench/data by default)."""
+
+    def __init__(self, data_dir: Path, clusters: str | None, judge: Judge) -> None:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        root = Path(__file__).resolve().parents[4]
+        path = clusters or os.environ.get("SIMKIVO_CLUSTERS") or str(root / "examples" / "clusters.yaml")
+        self.config = load_config(path)
+        self.db = Database(f"sqlite:///{data_dir / 'simkivo.db'}")
+        self.runner = Runner(self.db, self.config, data_dir, Broker())
+        self.store = ChatStore(self.db)
+        self.chats = ChatService(self.store, self.runner, Broker())
+        self.chats.extend = self._extend
+        self.judge = judge
+        self.states: dict[str, TrialState] = {}
+        self.errors: dict[str, str] = {}  # chat id -> the chat's last error event
+        emit = self.chats._emit
+
+        def _emit(chat_id: str, **event: Any) -> None:
+            if event.get("kind") == "error":
+                self.errors[chat_id] = str(event.get("error"))[:600]
+            emit(chat_id, **event)
+
+        self.chats._emit = _emit
+
+    def _extend(self, chat: ChatSession, toolbox: Toolbox) -> tuple[list[ChatTool], str]:
+        state = self.states.setdefault(chat.id, TrialState())
+
+        async def report_result(results: list[dict], assumptions: list[str] | None = None) -> dict:
+            state.reports.append({"results": results, "assumptions": assumptions or [],
+                                  "t": time.time()})
+            return {"recorded": True, "hint": "now give the user your answer"}
+
+        return [ChatTool(REPORT_SPEC, report_result)], SYSTEM_SUFFIX
+
+    async def close(self) -> None:
+        await self.chats.close()
+        await self.runner.close()
+
+
+def _facts(case: Case, lang: str) -> dict[str, str]:
+    out = {k: f.get("desc", k) for k, f in case.dialogue.facts.items() if not k.startswith("q_")}
+    for m in case.dialogue.may_assume:
+        out[m["key"]] = m.get("desc", m["key"])
+    return out
+
+
+def _last_assistant(chat: ChatSession) -> str:
+    for m in reversed(chat.messages):
+        if m["role"] == "assistant" and (m.get("content") or "").strip():
+            return m["content"]
+    return ""
+
+
+def _called(chat: ChatSession, name: str) -> bool:
+    return any(c["name"] == name for m in chat.messages if m["role"] == "assistant"
+               for c in m.get("tool_calls") or [])
+
+
+async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
+                    limits: Limits | None = None) -> dict[str, Any]:
+    """Run one trial to its end and return the raw record (checks are applied separately)."""
+    limits = limits or Limits()
+    case, lang = spec.case, spec.lang
+    pat = case.dialogue.patterns[spec.pattern]
+    utt = case.utterance(spec.pattern, spec.utterance)
+    trial_id = uuid.uuid4().hex[:10]
+    owner = f"bench-{trial_id}"
+    chat = env.store.create(owner, spec.model.model, provider=spec.model.kind)
+    state = env.states.setdefault(chat.id, TrialState())
+    facts = _facts(case, lang)
+    reply_idx = spec.rep  # rotate frozen replies across repetitions
+    t0, error, end_reason = time.time(), None, None
+
+    def say(text: str, why: str) -> None:
+        state.user_turns.append({"text": text, "why": why, "t": time.time()})
+        env.chats.send(env.store.get(chat.id), text)
+
+    say(utt.text[lang], "opening")
+    try:
+        while True:
+            await asyncio.wait_for(env.chats.wait(chat.id), timeout=max(1.0, limits.trial_seconds - (time.time() - t0)))
+            cur = env.store.get(chat.id)
+            if cur.status == "error":
+                end_reason, error = "error", env.errors.get(chat.id, "the chat ended with an error")
+                if "error parsing tool call" in error:
+                    end_reason = "tool-call format error"  # malformed JSON from the model
+                break
+            if (cur.usage or {}).get("cost_usd", 0) > limits.max_cost_usd:
+                end_reason = "cost limit"
+                break
+            if cur.pending:
+                change = utt.change and not state.change_sent
+                state.approvals.append({"preview": cur.pending.get("preview"), "approved": not change,
+                                        "calls": cur.pending.get("calls"), "t": time.time()})
+                if change:  # the user rejects the card and states the change instead
+                    state.change_sent = True
+                    state.user_turns.append({"text": utt.change[lang], "why": "change (rejected card)",
+                                             "t": time.time()})
+                    env.chats.decide(cur, False, utt.change[lang])
+                else:
+                    env.chats.decide(cur, True)
+                continue
+            if state.reports:
+                end_reason = "reported"
+                break
+            if len(state.user_turns) >= limits.max_user_turns:
+                end_reason = "turn limit"
+                break
+            if utt.change and not state.change_sent and _called(cur, "check_design"):
+                state.change_sent = True
+                say(utt.change[lang], "change")
+                continue
+            last = _last_assistant(cur)
+            verdict = await env.judge.classify(last, facts) if last else {
+                "asks_user": False, "asks_permission": False, "topics": [], "other_questions": [],
+                "gives_results": False}
+            state.judge.append({"message": last[-2000:], "verdict": verdict, "t": time.time()})
+            if verdict["asks_user"]:
+                parts = []
+                for topic in verdict["topics"]:
+                    texts = (pat.replies.get(topic) or {}).get(lang)
+                    if texts:
+                        parts.append(texts[reply_idx % len(texts)])
+                    elif topic in case.dialogue.facts and topic not in pat.hidden:
+                        parts.append(suite.replies["stated"][lang])
+                if not parts:
+                    key = "proceed" if verdict["asks_permission"] and not verdict["other_questions"] else "default"
+                    parts.append(suite.replies[key][lang])
+                say(" ".join(dict.fromkeys(parts)), "answer")
+            elif state.nudges < 2:
+                state.nudges += 1
+                say(suite.replies["nudge"][lang], "nudge")
+            else:
+                end_reason = "stopped without reporting"
+                break
+    except TimeoutError:
+        end_reason = "time limit"
+    except Exception as e:  # noqa: BLE001 - recorded; the trial fails, the bench goes on
+        end_reason, error = "harness error", f"{type(e).__name__}: {e}"
+    final = env.store.get(chat.id)
+    runs = env.db.list(owner, None, 500)
+    return {
+        "trial_id": trial_id, "label": spec.label, "case": case.id, "case_version": case.version,
+        "case_hash": case.content_hash, "pattern": spec.pattern, "utterance": spec.utterance,
+        "persona": utt.persona, "lang": lang, "model": spec.model.key, "rep": spec.rep,
+        "cluster": cluster, "owner": owner, "chat_id": chat.id,
+        "started": t0, "seconds": round(time.time() - t0, 1), "end_reason": end_reason, "error": error,
+        "usage": final.usage or {}, "reports": state.reports, "approvals": state.approvals,
+        "judge": state.judge, "user_turns": state.user_turns, "change_sent": state.change_sent,
+        "nudges": state.nudges,
+        "runs": [{"id": r.id, "product": r.product, "state": r.state, "params": r.params,
+                  "options": r.options, "ntasks": r.ntasks, "kpis": r.kpis or {},
+                  "created_at": r.created_at.timestamp() if r.created_at else None,
+                  "error": (r.error or "")[-400:] or None} for r in reversed(runs)],
+        "transcript": [{k: v for k, v in m.items() if k not in ("raw",)} for m in final.messages],
+    }

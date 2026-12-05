@@ -18,6 +18,7 @@ Issues = "https://github.com/hirtanak/simkivo/issues"
 
 [project.optional-dependencies]
 anthropic = ["anthropic>=2.16"]
+openai = ["openai>=2.0"]
 
 [project.scripts]
 simkivo-llm = "simkivo_llm.cli:main"

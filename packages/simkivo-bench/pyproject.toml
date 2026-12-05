@@ -1,0 +1,30 @@
+[project]
+name = "simkivo-bench"
+version = "0.3.0"
+description = "LLM bench: how well LLM models run CAE analyses through the simkivo chat tools, against reference solutions"
+requires-python = ">=3.12"
+license = "GPL-3.0-only"
+authors = [{ name = "Hiroshi Tanaka" }]
+readme = "README.md"
+license-files = ["LICENSE"]
+dependencies = [
+    "simkivo-api",
+    "simkivo-llm",
+    "pyyaml>=6",
+    "httpx>=0.27",
+    "numpy>=1.26",
+]
+
+[project.urls]
+Homepage = "https://github.com/hirtanak/simkivo"
+Issues = "https://github.com/hirtanak/simkivo/issues"
+
+[project.scripts]
+simkivo-bench = "simkivo_bench.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/simkivo_bench"]

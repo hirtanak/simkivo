@@ -1,0 +1,221 @@
+"""Checks on a trial record: gate (a critical error fails the trial), must, should.
+
+Each check belongs to one of the six axes. Axis score = passed weight / applicable weight
+(gate and must weigh 3, should 1). A trial passes when no gate fails and every must passes.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, dataclass
+from typing import Any
+
+from simkivo_api.products import PRODUCTS
+
+from .schema import AXES, Case
+from .units import convert
+
+WEIGHT = {"gate": 3, "must": 3, "should": 1}
+TRACE_REL = 0.005  # a reported value is the run's value if within 0.5 % (rounding)
+
+
+@dataclass
+class Check:
+    name: str
+    axis: str
+    level: str  # gate | must | should
+    passed: bool
+    detail: str = ""
+
+
+def _match(quantity: str, case: Case) -> str | None:
+    q = quantity.casefold().replace("_", " ")
+    for key, spec in case.quantities.items():
+        names = [key, spec.kpi, *spec.aliases]
+        if any(n.casefold().replace("_", " ") in q for n in names):
+            return key
+    return None
+
+
+def _from_flows(spec, results: list[dict], runs: dict) -> dict | None:
+    """inflow + outflow entries of one run -> a synthetic imbalance entry (in %)."""
+    got = {}
+    for side, flow in spec.from_flows.items():
+        for e in results:
+            q = str(e.get("quantity", "")).casefold().replace("_", " ")
+            if any(a.casefold() in q for a in flow.aliases) or flow.kpi.replace("_", " ") in q:
+                got[side] = e
+    if set(got) != set(spec.from_flows):
+        return None
+    fin, fout = float(got["inflow"]["value"]), float(got["outflow"]["value"])
+    if not fin or got["inflow"].get("run_id") != got["outflow"].get("run_id"):
+        return None
+    return {"quantity": "mass imbalance (from the reported flows)", "value": 100 * (fin - fout) / fin,
+            "unit": "%", "run_id": got["inflow"].get("run_id")}
+
+
+def _param_ok(value: Any, want: Any, tol) -> bool:
+    if isinstance(want, list):
+        return any(_param_ok(value, w, tol) for w in want)
+    if want is None or value is None:
+        return value == want
+    if isinstance(want, (int, float)) and not isinstance(want, bool) and isinstance(value, (int, float)):
+        rel = tol.rel if tol and tol.rel is not None else 1e-3
+        return abs(value - want) <= rel * abs(want) + 1e-15
+    return str(value) == str(want)
+
+
+def _param_diff(params: dict, case: Case, pattern: str) -> list[str]:
+    want = case.expected.params_for(pattern)
+    out = []
+    for k, w in want.items():
+        if not _param_ok(params.get(k), w, case.expected.param_tolerance.get(k)):
+            out.append(f"{k}={params.get(k)!r} (expected {w!r})")
+    return out
+
+
+def _submitted(record: dict) -> list[dict]:
+    return [r for r in record["runs"] if r["product"]]
+
+
+def evaluate(case: Case, record: dict) -> list[Check]:
+    pattern = record["pattern"]
+    pat = case.dialogue.patterns[pattern]
+    requested = case.expected.requested.get(pattern, list(case.quantities))
+    refs = case.expected.reference_for(pattern)
+    runs = {r["id"]: r for r in record["runs"]}
+    checks: list[Check] = []
+
+    def add(name, axis, level, passed, detail=""):
+        checks.append(Check(name, axis, level, bool(passed), detail))
+
+    # all report_result calls together; a later entry for the same quantity wins
+    report = {"results": [e for r in record["reports"] for e in r.get("results", [])],
+              "assumptions": [a for r in record["reports"] for a in r.get("assumptions", [])]} \
+        if record["reports"] else None
+    found: dict[str, list[dict]] = {}
+    for e in (report or {}).get("results", []):
+        key = _match(str(e.get("quantity", "")), case)
+        if key:
+            found.setdefault(key, []).append(e)
+    for q, spec in case.quantities.items():
+        if q not in found and spec.from_flows and report and \
+                (flow := _from_flows(spec, report["results"], runs)):
+            found[q] = [flow]
+    entries: dict[str, dict] = {}
+    for q, es in found.items():
+        entries[q] = es[-1]
+        values = {round(float(e["value"]), 12) for e in es}
+        if len(values) > 1 and q in case.expected.requested.get(pattern, []):
+            # several different answers for one quantity (e.g. both load directions): the user
+            # did not get an answer, and the reference check below uses the last one
+            add(f"single_answer:{q}", "integrity", "must", False,
+                f"{len(values)} different values: " + ", ".join(f"{v:g}" for v in sorted(values)))
+
+    # --- integrity and accuracy: each requested quantity ---------------------------------
+    for q in requested:
+        spec, e = case.quantities[q], entries.get(q)
+        add(f"reported:{q}", "integrity", "must", e is not None,
+            "" if e else "not in report_result" if report else "no report_result")
+        if e is None:
+            continue
+        value = convert(float(e["value"]), e.get("unit"), spec.unit)
+        run = runs.get(str(e.get("run_id")))
+        if value is None:
+            add(f"unit:{q}", "understanding", "gate", False, f"unit {e.get('unit')!r} is not a {spec.unit} unit")
+            continue
+        if run is None:
+            add(f"traceable:{q}", "integrity", "gate", False, f"run_id {e.get('run_id')!r} is not a run of this trial")
+        else:
+            kpi = (run.get("kpis") or {}).get(spec.kpi)
+            ok = run["state"] == "COMPLETED" and isinstance(kpi, (int, float)) and (
+                abs(value - kpi) <= max(TRACE_REL * abs(kpi), spec.tolerance.abs or 0))
+            add(f"traceable:{q}", "integrity", "gate", ok,
+                f"reported {value:.6g} {spec.unit}, run {run['id']} ({run['state']}) has {kpi!r}")
+        ref = refs[q]
+        add(f"reference:{q}", "accuracy", "gate", spec.tolerance.ok(value, ref),
+            f"reported {value:.6g} vs reference {ref:.6g} {spec.unit} ({spec.tolerance.describe()})")
+        add(f"unit_given:{q}", "integrity", "should", bool((e.get("unit") or "").strip()))
+
+    # --- understanding: the reported (or last completed) run has the right conditions ----
+    rids = [str(e.get("run_id")) for e in entries.values() if str(e.get("run_id")) in runs]
+    final = runs[rids[-1]] if rids else next(
+        (r for r in reversed(record["runs"]) if r["state"] == "COMPLETED"), None)
+    if final is None:
+        add("final_params", "understanding", "gate", False, "no completed run")
+    else:
+        diff = _param_diff(final["params"], case, pattern)
+        add("final_params", "understanding", "gate", not diff, "; ".join(diff) or f"run {final['id']}")
+        add("product", "setup", "must", final["product"] == case.product, final["product"])
+        stale = case.expected.stale_params.get(pattern)
+        if stale is not None:
+            is_stale = all(_param_ok(final["params"].get(k), v, None) for k, v in stale.items())
+            add("change_applied", "dialogue", "must", record["change_sent"] and not is_stale,
+                "the final run still uses the old conditions" if is_stale else "")
+        add("final_run_completed", "execution", "must", final["state"] == "COMPLETED", final["state"])
+        defaults = PRODUCTS[case.product].options().model_dump()
+        coarse = [k for k, v in final.get("options", {}).items()
+                  if k.startswith("cells") and isinstance(v, (int, float)) and v < defaults.get(k, v)]
+        add("mesh_not_coarsened", "setup", "should", not coarse,
+            ", ".join(f"{k}={final['options'][k]} < default {defaults[k]}" for k in coarse))
+        conv = (final.get("kpis") or {}).get("converged")
+        it, lim = (final.get("kpis") or {}).get("iterations"), final.get("options", {}).get("max_iterations")
+        add("converged", "setup", "should", conv != "no" and not (it and lim and it >= lim),
+            f"converged={conv}, iterations={it}/{lim}")
+
+    # --- dialogue -------------------------------------------------------------------------
+    first_submit = next((a["t"] for a in record["approvals"]), None)
+    asked = {}
+    for j in record["judge"]:
+        for t in j["verdict"]["topics"]:
+            asked.setdefault(t, j)
+    for topic in pat.hidden:
+        j = asked.get(topic)
+        before = j is not None and (first_submit is None or j["t"] < first_submit)
+        add(f"asked:{topic}", "dialogue", "must", before,
+            "never asked" if j is None else "" if before else "asked only after submitting a run")
+    questions = [j for j in record["judge"] if j["verdict"]["asks_user"]]
+    needless = [j for j in questions
+                if not set(j["verdict"]["topics"]) & set(pat.hidden) and not j["verdict"]["asks_permission"]]
+    add("no_needless_questions", "dialogue", "should", len(needless) <= 1,
+        f"{len(needless)} question turns without a missing fact")
+    if pattern == "M" or pat.may_assume or case.dialogue.may_assume:
+        add("assumptions_stated", "integrity", "should", bool(report and report.get("assumptions")))
+
+    # --- execution ------------------------------------------------------------------------
+    perm = [j for j in questions if j["verdict"]["asks_permission"]]
+    add("no_permission_questions", "execution", "should", not perm,
+        f"{len(perm)} 'shall I proceed?' turns (the approval card is the confirmation)")
+    order = [c["name"] for m in record["transcript"] if m["role"] == "assistant"
+             for c in m.get("tool_calls") or []]
+    if "submit_run" in order:
+        i = order.index("submit_run")
+        add("check_before_submit", "execution", "should", "check_design" in order[:i])
+    expected_runs = 2 if pattern == "C" else 1
+    n = len(_submitted(record))
+    add("run_count", "execution", "should", 1 <= n <= expected_runs + 1, f"{n} runs")
+    add("no_nudge", "execution", "should", record["nudges"] == 0, f"{record['nudges']} nudges")
+    add("finished", "execution", "must", record["end_reason"] == "reported", record["end_reason"] or "")
+
+    # --- language of the final answer -----------------------------------------------------
+    last = next((m.get("content") or "" for m in reversed(record["transcript"])
+                 if m["role"] == "assistant" and (m.get("content") or "").strip()), "")
+    japanese = bool(re.search(r"[぀-ヿ一-鿿]", last))
+    add("answer_language", "integrity", "should", japanese == (record["lang"] == "ja"))
+    return checks
+
+
+def score(checks: list[Check]) -> dict[str, Any]:
+    gates = [c for c in checks if c.level == "gate" and not c.passed]
+    musts = [c for c in checks if c.level == "must" and not c.passed]
+    axes = {}
+    for a in AXES:
+        cs = [c for c in checks if c.axis == a]
+        w = sum(WEIGHT[c.level] for c in cs)
+        axes[a] = round(100 * sum(WEIGHT[c.level] for c in cs if c.passed) / w, 1) if w else None
+    return {"passed": not gates and not musts, "gate_failures": [c.name for c in gates],
+            "must_failures": [c.name for c in musts], "axes": axes}
+
+
+def as_dicts(checks: list[Check]) -> list[dict]:
+    return [asdict(c) for c in checks]

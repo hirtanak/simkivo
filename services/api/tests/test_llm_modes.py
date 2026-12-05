@@ -41,7 +41,7 @@ def test_a_claude_chat_cannot_run_after_switching_to_offline(make_client, monkey
     client, _ = make_client(None, llm=lambda *a: ScriptedLLM([say("hi")]))
     with client:
         names = [p["name"] for p in client.get("/api/chat/config").json()["providers"]]
-        assert names == ["ollama", "anthropic"]
+        assert names == ["ollama", "anthropic", "openai"]
         chat = client.post("/api/chats", json={"provider": "anthropic"}).json()
         assert (chat["provider"], chat["model"]) == ("anthropic", "claude-opus-5-5")
         monkeypatch.setenv("SIMKIVO_LLM_MODE", "offline")
@@ -67,7 +67,7 @@ def test_online_chat_runs_tools_through_claude_and_replays_thinking(make_client,
     client, _ = make_client(None, llm=factory)
     with client:
         cfg = client.get("/api/chat/config").json()
-        assert [p["name"] for p in cfg["providers"]] == ["anthropic"] and cfg["providers"][0]["online"]
+        assert [p["name"] for p in cfg["providers"]] == ["anthropic", "openai"] and cfg["providers"][0]["online"]
         chat = client.post("/api/chats").json()
         assert chat["provider"] == "anthropic"
         client.post(f"/api/chats/{chat['id']}/messages", json={"text": "クラッシュボックスの単位は？"})

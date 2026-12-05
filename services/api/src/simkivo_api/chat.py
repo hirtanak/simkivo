@@ -33,6 +33,7 @@ from simkivo_llm import (
     current_mode,
 )
 from simkivo_llm import create_provider as _create_provider
+from simkivo_model.products import bench_beam, bench_channel, bench_cylinder
 
 from .analysis import change_pct, pareto, rank, verdict
 from .db import ChatSession, ChatStore, Run, Study
@@ -69,6 +70,8 @@ def default_kind() -> str:
 def default_model(kind: str) -> str:
     if kind == "anthropic":
         return os.environ.get("SIMKIVO_CLAUDE_MODEL", "claude-opus-5-5")
+    if kind == "openai":
+        return os.environ.get("SIMKIVO_OPENAI_MODEL", "gpt-6.2-sol")
     return DEFAULT_MODEL
 
 
@@ -79,6 +82,9 @@ def default_provider(kind: str | None = None, model: str | None = None) -> LLMPr
     if kind == "anthropic":
         return _create_provider({"type": kind, "model": model,
                                  "effort": os.environ.get("SIMKIVO_CLAUDE_EFFORT", "medium") or None})
+    if kind == "openai":
+        return _create_provider({"type": kind, "model": model,
+                                 "effort": os.environ.get("SIMKIVO_OPENAI_EFFORT", "medium") or None})
     return _create_provider({
         "type": kind, "model": model,
         "base_url": os.environ.get("SIMKIVO_OLLAMA_URL"),
@@ -123,6 +129,11 @@ def _schema_summary(schema: dict) -> dict:
     return walk(schema)
 
 
+BENCH_ESTIMATES = {"bench_beam": (bench_beam, bench_beam.BeamParams),
+                   "bench_channel": (bench_channel, bench_channel.ChannelParams),
+                   "bench_cylinder": (bench_cylinder, bench_cylinder.CylinderParams)}
+
+
 def _derived(product: str, params: dict) -> dict:
     """Cheap engineering quantities so the model can reason before spending cluster time."""
     if product == "crashbox":
@@ -139,6 +150,9 @@ def _derived(product: str, params: dict) -> dict:
         return {"frontal_area_m2": round(params["width"] * params["height"] * 1e-6, 5),
                 "slant_drop_mm": round(params["slant_length"]
                                        * math.sin(math.radians(params["slant_angle"])), 1)}
+    if product in BENCH_ESTIMATES:
+        mod, model = BENCH_ESTIMATES[product]
+        return {k: float(f"{v:.4g}") for k, v in mod.estimates(model.model_validate(params)).items()}
     return {}
 
 
@@ -740,6 +754,17 @@ class ChatService:
         self._provider_factory = provider_factory
         self._providers: dict[tuple[str, str], LLMProvider] = {}
         self._tasks: dict[str, asyncio.Task] = {}
+        # extra tools and system-prompt text for a chat (the LLM bench adds report_result)
+        self.extend: Callable[[ChatSession, Toolbox], tuple[list[ChatTool], str]] | None = None
+
+    def _toolbox(self, chat: ChatSession) -> tuple[Toolbox, str]:
+        toolbox = Toolbox(self.runner, chat.owner_id, chat)
+        toolbox.studies.groups_of = self.groups_of
+        suffix = ""
+        if self.extend:
+            extra, suffix = self.extend(chat, toolbox)
+            toolbox.tools |= {t.spec.name: t for t in extra}
+        return toolbox, suffix
 
     def provider_for(self, kind: str | None = None, model: str | None = None) -> LLMProvider:
         """One provider per (kind, model). The LLM mode is checked on every call, also for a
@@ -776,6 +801,12 @@ class ChatService:
         self._emit(chat.id, kind="status", status=status, pending=chat.pending, usage=chat.usage)
         return chat
 
+    async def wait(self, chat_id: str) -> None:
+        """Until the chat's current turn (or approval resume) has finished."""
+        t = self._tasks.get(chat_id)
+        if t is not None:
+            await asyncio.shield(t)
+
     def busy(self, chat_id: str) -> bool:
         t = self._tasks.get(chat_id)
         return t is not None and not t.done()
@@ -803,8 +834,7 @@ class ChatService:
         chat = self.store.get(chat_id)
         calls = [ToolCall(c["id"], c["name"], c["arguments"]) for c in chat.pending["calls"]]
         chat = self.store.update(chat_id, pending=None)
-        toolbox = Toolbox(self.runner, chat.owner_id, chat)
-        toolbox.studies.groups_of = self.groups_of
+        toolbox, _ = self._toolbox(chat)
         first, rest = calls[0], calls[1:]
         if approved:
             chat = await self._execute(chat, toolbox, first)
@@ -857,10 +887,9 @@ class ChatService:
 
     async def _loop(self, chat_id: str) -> None:
         chat = self.store.get(chat_id)
-        toolbox = Toolbox(self.runner, chat.owner_id, chat)
-        toolbox.studies.groups_of = self.groups_of
+        toolbox, suffix = self._toolbox(chat)
         specs = [t.spec for t in toolbox.tools.values()]
-        system = system_prompt(self.runner, study_context(toolbox))
+        system = system_prompt(self.runner, study_context(toolbox)) + suffix
         try:
             for _ in range(MAX_STEPS):
                 chat = self._set_status(self.store.get(chat_id), "thinking")

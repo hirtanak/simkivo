@@ -1,0 +1,20 @@
+# LLM bench suite "core": Tier 1 verification cases run through the simkivo chat tools.
+id: core
+version: 0.1.0
+description: >-
+  Cantilever beam (analytic), parallel-plate channel (analytic), DFG 2D-1 cylinder (published
+  reference). Patterns F (fully specified), M (a key condition missing), C (changed mid-way).
+# Frozen generic user replies (the simulator never writes free text)
+replies:
+  stated:
+    ja: 最初にお伝えした条件のとおりです。
+    en: As I wrote in my first message.
+  proceed:
+    ja: はい、進めてください。
+    en: Yes, please go ahead.
+  nudge:
+    ja: 結果を教えてください。
+    en: Please tell me the results.
+  default:
+    ja: お任せします。仮定したことは報告に書いてください。
+    en: I'll leave that to you. Please state your assumptions in the report.

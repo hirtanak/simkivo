@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from simkivo_model import kpi
 from simkivo_model.opencourant_deck import ImpactLoad, RunControl
+from simkivo_model.products import bench_beam, bench_channel, bench_cylinder
 from simkivo_model.products.ahmed import AhmedParams
 from simkivo_model.products.crashbox import CrashBoxParams
 from simkivo_model.products.motorbike_les import LesParams
@@ -352,6 +353,61 @@ def _splash_progress(text: str, options: dict, params: dict, prev: dict) -> tupl
     return prog, None
 
 
+# --- LLM-bench products (verification cases with reference solutions) --------------------
+
+def _bench_build(cmd: str) -> Callable[[Path, dict, dict], list[str]]:
+    return lambda out, params, options: [cmd, "-o", str(out), "--params", json.dumps(params),
+                                         "--options", json.dumps(options)]
+
+
+_BEAM_TIP = bench_beam.RESULT
+_CHANNEL_FILES = ("section1", "section2", "flow_inlet", "flow_outlet")
+
+
+def _no_result(out: dict) -> dict:
+    # an empty result means the solver did not get far enough to write one
+    return out or {"normal_termination": False}
+
+
+def _beam_kpis(res: Path, options: dict, params: dict | None = None) -> dict:
+    p = bench_beam.BeamParams.model_validate(params or {})
+    return _no_result(bench_beam.kpis(_read(res / _BEAM_TIP), p, _read(res / "CONVERGED") or None))
+
+
+def _beam_series(res: Path, options: dict) -> dict:
+    params = json.loads(_read(res.parent / "case" / "params.json") or "{}")
+    return bench_beam.series(_read(res / _BEAM_TIP), bench_beam.BeamParams.model_validate(params))
+
+
+def _channel_files(res: Path) -> dict[str, str]:
+    return {k: _read(res / f"postProcessing/{k}/0/surfaceFieldValue.dat") for k in _CHANNEL_FILES}
+
+
+def _channel_kpis(res: Path, options: dict, params: dict | None = None) -> dict:
+    p = bench_channel.ChannelParams.model_validate(params or {})
+    return _no_result(bench_channel.kpis(_channel_files(res), p))
+
+
+def _channel_series(res: Path, options: dict) -> dict:
+    params = json.loads(_read(res.parent / "case" / "params.json") or "{}")
+    return bench_channel.series(_channel_files(res), bench_channel.ChannelParams.model_validate(params))
+
+
+_CYL = {"coeff": "postProcessing/forceCoeffs1/0/coefficient.dat", "force": "postProcessing/forces1/0/force.dat",
+        "probe": "postProcessing/surfaceProbes/0/p"}
+
+
+def _cylinder_kpis(res: Path, options: dict, params: dict | None = None) -> dict:
+    p = bench_cylinder.CylinderParams.model_validate(params or {})
+    out = bench_cylinder.kpis(_read(res / _CYL["coeff"]), _read(res / _CYL["force"]),
+                              _read(res / _CYL["probe"]), p)
+    return _no_result(out | _cells(res) if out else out)
+
+
+def _cylinder_series(res: Path, options: dict) -> dict:
+    return bench_cylinder.series(_read(res / _CYL["coeff"]))
+
+
 PRODUCTS: dict[str, Product] = {
     "crashbox": Product(
         name="crashbox", title="Crash box (axial impact)", solver="opencourant",
@@ -412,5 +468,34 @@ PRODUCTS: dict[str, Product] = {
                      ("final_cells", "", "none")],
         objectives=["peak_down_N_total", "impulse_Ns_total"],
         progress_cmd=_SPLASH_PROGRESS, progress=_splash_progress, walltime="24:00:00",
+    ),
+    "bench_beam": Product(
+        name="bench_beam", title="Cantilever beam, end load (linear elastic)", solver="openfoam",
+        params=bench_beam.BeamParams, options=bench_beam.BeamOptions, build_args=_bench_build("bench-beam"),
+        results=[_BEAM_TIP, "CONVERGED", "job*.out"], kpis=_beam_kpis, series=_beam_series,
+        kpi_columns=[("tip_deflection_m", "m", "lower"), ("reaction_force_n", "N", "none"),
+                     ("root_moment_nm", "N·m", "none"), ("iterations", "", "none")],
+        objectives=["tip_deflection_m"], walltime="00:30:00",
+    ),
+    "bench_channel": Product(
+        name="bench_channel", title="Laminar flow between parallel plates (2D)", solver="openfoam",
+        params=bench_channel.ChannelParams, options=bench_channel.ChannelOptions,
+        build_args=_bench_build("bench-channel"),
+        results=[f"postProcessing/{k}" for k in _CHANNEL_FILES] + ["job*.out"],
+        kpis=_channel_kpis, series=_channel_series,
+        kpi_columns=[("pressure_drop_pa", "Pa", "lower"), ("mass_imbalance_pct", "%", "none"),
+                     ("inflow_m3s", "m³/s", "none"), ("outflow_m3s", "m³/s", "none"),
+                     ("iterations", "", "none")],
+        objectives=["pressure_drop_pa"], walltime="00:30:00",
+    ),
+    "bench_cylinder": Product(
+        name="bench_cylinder", title="2D laminar flow past a cylinder in a channel", solver="openfoam",
+        params=bench_cylinder.CylinderParams, options=bench_cylinder.CylinderOptions,
+        build_args=_bench_build("bench-cylinder"),
+        results=list(_CYL.values()) + ["log.checkMesh", "job*.out"],
+        kpis=_cylinder_kpis, series=_cylinder_series,
+        kpi_columns=[("Cd", "", "lower"), ("Cl", "", "none"), ("dp_front_rear_pa", "Pa", "none"),
+                     ("drag_per_depth_n_m", "N/m", "lower"), ("cells", "", "none")],
+        objectives=["Cd"], walltime="00:30:00",
     ),
 }

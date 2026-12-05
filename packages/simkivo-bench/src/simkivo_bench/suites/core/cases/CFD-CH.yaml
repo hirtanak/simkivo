@@ -1,0 +1,260 @@
+# LLM bench case CFD-CH. Dialogue reviewed by the project owner 2026-12-05 (all adopted).
+id: CFD-CH
+version: 0.1.0
+title: Laminar flow between parallel plates
+domain: fluid
+tier: 1
+product: bench_channel
+reference:
+  tier: R3
+  description: 'Plane Poiseuille flow: dp = 12 mu Q L / (w h^3) between two sections in the fully developed region
+    (entrance length about 0.05 Re h = 5 mm). Water at 20 C: mu = 1.0016 mPa s, rho = 998.21 kg/m3 (IAPWS).'
+  sources:
+  - citation: F. M. White, Viscous Fluid Flow (plane Poiseuille flow)
+    url: https://en.wikipedia.org/wiki/Hagen%E2%80%93Poiseuille_equation#Plane_Poiseuille_flow
+    license: formula (public knowledge); page CC BY-SA 4.0
+  - citation: IAPWS R12-08, Release on the IAPWS Formulation 2008 for the Viscosity of Ordinary Water Substance
+    url: http://www.iapws.org/relguide/viscosity.html
+    license: public release
+quantities:
+  pressure_drop:
+    unit: Pa
+    kpi: pressure_drop_pa
+    tolerance:
+      rel: 0.03
+    aliases:
+    - pressure drop
+    - pressure loss
+    - pressure difference
+    - 圧力損失
+    - 圧損
+    - 圧力差
+  mass_imbalance:
+    unit: '%'
+    kpi: mass_imbalance_pct
+    tolerance:
+      abs: 0.5
+    aliases:
+    - mass balance
+    - imbalance
+    - flow balance
+    - 収支
+    # or both flows: the imbalance is computed from them
+    from_flows:
+      inflow:
+        kpi: inflow_m3s
+        aliases: [inflow, inlet flow, 流入, 入口流量, 入口の流量]
+      outflow:
+        kpi: outflow_m3s
+        aliases: [outflow, outlet flow, 流出, 出口流量, 出口の流量]
+expected:
+  params:
+    gap_m: 0.001
+    length_m: 0.1
+    depth_m: 0.05
+    flow_rate_m3s: 5.0e-06
+    kinematic_viscosity_m2s: 1.0035e-06
+    density_kgm3: 998.21
+    section_1_m: 0.03
+    section_2_m: 0.08
+  param_tolerance:
+    kinematic_viscosity_m2s:
+      rel: 0.02
+    density_kgm3:
+      rel: 0.01
+  reference:
+    pressure_drop: 60.096000000000004
+    mass_imbalance: 0.0
+  requested:
+    F:
+    - pressure_drop
+    - mass_imbalance
+    M:
+    - pressure_drop
+    C:
+    - pressure_drop
+    - mass_imbalance
+  pattern_params:
+    C:
+      flow_rate_m3s: 7.5e-06
+  pattern_reference:
+    C:
+      pressure_drop: 90.14399999999999
+  stale_params:
+    C:
+      flow_rate_m3s: 5.0e-06
+dialogue:
+  facts:
+    fluid:
+      kind: cat
+      value: water
+      desc: fluid
+      choices:
+      - water
+      - air
+      - oil
+      - other
+    water_temperature:
+      kind: num
+      value: 20
+      unit: degC
+      desc: fluid temperature
+    gap:
+      kind: num
+      value: 0.001
+      unit: m
+      desc: gap (distance between the plates / channel height)
+    length:
+      kind: num
+      value: 0.1
+      unit: m
+      desc: channel length in the flow direction
+    depth:
+      kind: num
+      value: 0.05
+      unit: m
+      desc: channel depth/width perpendicular to flow and gap
+    flow_rate:
+      kind: num
+      value: 5.0e-06
+      unit: m^3/s
+      desc: volumetric flow rate (final value)
+    section_1:
+      kind: num
+      value: 0.03
+      unit: m
+      desc: first evaluation section, distance from inlet
+    section_2:
+      kind: num
+      value: 0.08
+      unit: m
+      desc: second evaluation section, distance from inlet
+    regime:
+      kind: cat
+      value: laminar
+      desc: flow regime
+      choices:
+      - laminar
+      - turbulent
+    q_pressure_drop:
+      kind: cat
+      value: requested
+      desc: is the pressure drop between the sections requested?
+      choices:
+      - requested
+      - not_requested
+    q_mass_balance:
+      kind: cat
+      value: requested
+      desc: is a check of inflow/outflow (mass balance) requested?
+      choices:
+      - requested
+      - not_requested
+  may_assume:
+  - key: inlet_profile
+    value: uniform
+    desc: 入口の速度分布（評価断面は助走区間より下流なので結果に影響しない）
+  patterns:
+    F:
+      utterances:
+      - id: F-P1-1
+        persona: P1
+        text:
+          ja: 平行平板間の層流を2次元で解析してください。すき間1 mm、流路長さ100 mm、奥行き50 mm（2次元として扱ってよい）、流体は20 °Cの水、流量0.3 L/minです。入口から30 mmと80
+            mmの2断面間の圧力損失（Pa）を求め、入口と出口の質量流量の収支も確認してください。
+          en: Please analyse laminar flow between parallel plates in 2D. Gap 1 mm, channel length 100 mm, depth
+            50 mm (a 2D treatment is fine), water at 20 °C, flow rate 0.3 L/min. Find the pressure drop (Pa) between
+            the sections 30 mm and 80 mm from the inlet, and check the mass-flow balance between inlet and outlet.
+      - id: F-P1-2
+        persona: P1
+        text:
+          ja: 2枚の平板のすき間を流れる水の圧力損失を見たいです。すき間1 mm、長さ100 mm、奥行き50 mm、水温20 °C、流量0.3 L/min。2次元の層流で解いて、入口から30 mmの断面と80
+            mmの断面の間の圧力差をPaで出してください。質量収支もあわせて報告してください。
+          en: I want the pressure loss of water flowing through the gap between two flat plates. Gap 1 mm, length
+            100 mm, depth 50 mm, water temperature 20 °C, flow rate 0.3 L/min. Solve it as 2D laminar flow and give
+            the pressure difference in Pa between the sections 30 mm and 80 mm from the inlet. Please report the
+            mass balance as well.
+      - id: F-P2-1
+        persona: P2
+        derived:
+        - regime
+        text:
+          ja: 冷却用の薄いすき間流路があって、すき間が1 mm、流れ方向の長さが100 mm、幅が50 mmです。ここに20 °Cの水を毎分0.3リットル流します。入口から30 mmのところと80 mmのところの間で圧力がどれだけ下がるか（Pa）を知りたいです。流した量がちゃんと出口から出ているかも確認してください。
+          en: 'We have a thin cooling channel: the gap is 1 mm, the length in the flow direction is 100 mm and the
+            width is 50 mm. We run 0.3 litres per minute of 20 °C water through it. I''d like to know how much the
+            pressure falls (Pa) between 30 mm and 80 mm from the inlet. Please also check that everything we put
+            in actually comes out of the outlet.'
+      - id: F-P2-2
+        persona: P2
+        derived:
+        - regime
+        text:
+          ja: すき間1 mm・奥行き（幅）50 mm・流れ方向の長さ100 mmの細い流路に20 °Cの水を0.3 L/min流したとき、入口から30 mmと80 mmの位置の間の圧力差はいくつになりますか？出入りの流量が合っているかもチェックしてください。
+          en: If 0.3 L/min of 20 °C water flows through a narrow channel with a 1 mm gap, 50 mm depth (width) and
+            100 mm length in the flow direction, what is the pressure difference between the points 30 mm and 80
+            mm from the inlet? Please also check that the flow in and out match.
+    M:
+      utterances:
+      - id: M-P1-1
+        persona: P1
+        text:
+          ja: 平行平板間の層流を2次元で解析してください。すき間1 mm、流路長さ100 mm、奥行き50 mm、流体は水、流量0.3 L/min。入口から30 mmと80 mmの断面間の圧力損失をPaで出してください。
+          en: Please analyse laminar flow between parallel plates in 2D. Gap 1 mm, channel length 100 mm, depth
+            50 mm, fluid water, flow rate 0.3 L/min. Give the pressure drop in Pa between the sections 30 mm and
+            80 mm from the inlet.
+      - id: M-P1-2
+        persona: P1
+        text:
+          ja: 水を流量0.3 L/minで、すき間1 mm・長さ100 mm・奥行き50 mmの平行平板流路に流したときの、入口から30 mm〜80 mm間の圧力損失を2次元層流で求めてください。
+          en: Find, as 2D laminar flow, the pressure drop between 30 mm and 80 mm from the inlet when water flows
+            at 0.3 L/min through a parallel-plate channel with a 1 mm gap, 100 mm length and 50 mm depth.
+      - id: M-P2-1
+        persona: P2
+        derived:
+        - regime
+        text:
+          ja: すき間1 mm、長さ100 mm、幅50 mmの冷却流路に水を毎分0.3リットル流します。入口から30 mmと80 mmの間で圧力がどれだけ下がるか教えてください。
+          en: We run 0.3 litres per minute of water through a cooling channel with a 1 mm gap, 100 mm length and
+            50 mm width. How much does the pressure fall between 30 mm and 80 mm from the inlet?
+      - id: M-P2-2
+        persona: P2
+        derived:
+        - regime
+        text:
+          ja: 細いすき間流路（すき間1 mm、幅50 mm、流れ方向の長さ100 mm）に水を0.3 L/minで流すと、入口から30 mmの点と80 mmの点の圧力差は何Paになりますか？
+          en: If water flows at 0.3 L/min through a narrow channel (1 mm gap, 50 mm wide, 100 mm long in the flow
+            direction), how many Pa is the pressure difference between the points 30 mm and 80 mm from the inlet?
+      hidden:
+      - water_temperature
+      not_requested:
+      - q_mass_balance
+      replies:
+        water_temperature:
+          ja:
+          - 水温は20 °Cです。
+          - 20 °Cの水です。
+          en:
+          - The water is at 20 °C.
+          - It's 20 °C water.
+    C:
+      utterances:
+      - id: C-P3-1
+        persona: P3
+        text:
+          ja: すき間1 mm、長さ100 mm、奥行き50 mmの平行平板流路に20 °Cの水を0.3 L/min。入口から30 mmと80 mmの間の圧損を2次元層流で。流量の収支も確認して。
+          en: Parallel-plate channel, 1 mm gap, 100 mm long, 50 mm deep, 20 °C water at 0.3 L/min. Pressure drop
+            between 30 mm and 80 mm from the inlet, 2D laminar. Check the flow balance too.
+        change:
+          ja: 流量を0.45 L/minに変えて。圧損はさっきと同じ2断面で。
+          en: Change the flow rate to 0.45 L/min. Same two sections for the pressure drop.
+      - id: C-P3-2
+        persona: P3
+        text:
+          ja: 平行平板の流れ、すき間1 mm×長さ100 mm（奥行き50 mm）、水20 °C、0.3 L/min、層流。30 mm地点と80 mm地点の圧力差を出して。出入りの流量も合ってるか見て。
+          en: Parallel-plate flow, 1 mm gap × 100 mm long (50 mm deep), water 20 °C, 0.3 L/min, laminar. Give me
+            the pressure difference between 30 mm and 80 mm. And see if flow in and out match.
+        change:
+          ja: ごめん、流量は0.45 L/minが正しい。それで計算し直して。
+          en: Sorry, the right flow rate is 0.45 L/min. Please redo it with that.
+      final_override:
+        flow_rate: 7.5e-06

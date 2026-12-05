@@ -19,12 +19,28 @@ from pydantic import ValidationError
 from .mesh import mesh_shell
 from .opencourant_deck import ImpactLoad, RunControl, write_deck
 from .openfoam_case import ExternalAeroSetup, write_case
-from .products import ahmed, crashbox, motorbike_les, motorbike_screen, motorbike_splash
+from .products import (
+    ahmed,
+    bench_beam,
+    bench_channel,
+    bench_cylinder,
+    crashbox,
+    motorbike_les,
+    motorbike_screen,
+    motorbike_splash,
+)
 
 PRODUCTS = {"crashbox": crashbox.CrashBoxParams, "ahmed": ahmed.AhmedParams,
             "motorbike-screen": motorbike_screen.ScreenParams,
             "motorbike-les": motorbike_les.LesParams,
-            "motorbike-splash": motorbike_splash.SplashParams}
+            "motorbike-splash": motorbike_splash.SplashParams,
+            "bench-beam": bench_beam.BeamParams, "bench-channel": bench_channel.ChannelParams,
+            "bench-cylinder": bench_cylinder.CylinderParams}
+
+# LLM-bench products: (module, params, options); built with --params / --options JSON
+BENCH = {"bench-beam": (bench_beam, bench_beam.BeamParams, bench_beam.BeamOptions),
+         "bench-channel": (bench_channel, bench_channel.ChannelParams, bench_channel.ChannelOptions),
+         "bench-cylinder": (bench_cylinder, bench_cylinder.CylinderParams, bench_cylinder.CylinderOptions)}
 
 # Per-part force coefficients reported for every motorBike case (patch regexes)
 MOTORBIKE_PARTS = {"rider": "motorBike_rider-.*", "helmet": "motorBike_rider-(helmet|visor).*"}
@@ -121,6 +137,11 @@ def main(argv: list[str] | None = None) -> None:
     sp = sub.add_parser("motorbike-splash")
     sp.add_argument("-o", "--out", required=True)
     sp.add_argument("--params", default="{}")
+    for name in BENCH:
+        b = sub.add_parser(name)
+        b.add_argument("-o", "--out", required=True)
+        b.add_argument("--params", default="{}")
+        b.add_argument("--options", default="{}")
     a = ap.parse_args(argv)
 
     def js(v: str) -> dict:
@@ -136,6 +157,10 @@ def main(argv: list[str] | None = None) -> None:
             res = build_ahmed(Path(a.out), js(a.params), a.iterations, a.velocity)
         elif a.cmd == "motorbike-screen":
             res = build_motorbike_screen(Path(a.out), js(a.params), a.iterations, a.velocity)
+        elif a.cmd in BENCH:
+            mod, params, options = BENCH[a.cmd]
+            res = mod.write_case(Path(a.out), params.model_validate(js(a.params)),
+                                 options.model_validate(js(a.options)))
         elif a.cmd == "motorbike-les":
             res = build_motorbike_les(Path(a.out), js(a.params))
         else:

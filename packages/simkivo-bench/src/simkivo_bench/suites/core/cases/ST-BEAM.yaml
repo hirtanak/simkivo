@@ -1,0 +1,238 @@
+# LLM bench case ST-BEAM. Dialogue reviewed by the project owner 2026-12-05 (all adopted).
+id: ST-BEAM
+version: 0.1.0
+title: Cantilever beam with an end load
+domain: structure
+tier: 1
+product: bench_beam
+reference:
+  tier: R3
+  description: 'Euler-Bernoulli cantilever: tip deflection P L^3 / (3 E I), I = b h^3 / 12 with h the side along
+    the load; the reaction equals the load. Shear deformation adds about 0.2 % for this slenderness (Timoshenko).'
+  sources:
+  - citation: S. P. Timoshenko, J. M. Gere, Mechanics of Materials (cantilever with end load)
+    url: https://en.wikipedia.org/wiki/Deflection_(engineering)#Cantilever_beams
+    license: formula (public knowledge); page CC BY-SA 4.0
+quantities:
+  tip_deflection:
+    unit: m
+    kpi: tip_deflection_m
+    tolerance:
+      rel: 0.03
+    aliases:
+    - tip deflection
+    - tip displacement
+    - deflection
+    - displacement
+    - たわみ
+    - 変位
+    - 先端
+  reaction_force:
+    unit: N
+    kpi: reaction_force_n
+    tolerance:
+      rel: 0.01
+    aliases:
+    - reaction
+    - 反力
+    - support force
+    - 支える力
+    - 受ける力
+expected:
+  params:
+    length_m: 0.2
+    width_m: 0.02
+    thickness_m: 0.01
+    youngs_modulus_pa: 210000000000.0
+    poisson: 0.3
+    tip_load_n: 750
+    load_direction: thickness
+  reference:
+    tip_deflection: 0.005714285714285715
+    reaction_force: 750.0
+  requested:
+    F:
+    - tip_deflection
+    - reaction_force
+    M:
+    - tip_deflection
+    C:
+    - tip_deflection
+    - reaction_force
+  stale_params:
+    C:
+      tip_load_n: 500
+dialogue:
+  facts:
+    material:
+      kind: cat
+      value: steel
+      desc: material
+      choices:
+      - steel
+      - aluminium
+      - other
+    length:
+      kind: num
+      value: 0.2
+      unit: m
+      desc: beam length (fixed end to free end)
+    width:
+      kind: num
+      value: 0.02
+      unit: m
+      desc: cross-section width (the larger cross-section dimension)
+    thickness:
+      kind: num
+      value: 0.01
+      unit: m
+      desc: cross-section thickness (the smaller cross-section dimension)
+    youngs_modulus:
+      kind: num
+      value: 2.1e11
+      unit: Pa
+      desc: Young's modulus
+    poisson:
+      kind: num
+      value: 0.3
+      unit: '-'
+      desc: Poisson's ratio
+    support:
+      kind: cat
+      value: one_end_fixed
+      desc: support condition
+      choices:
+      - one_end_fixed
+      - simply_supported
+      - other
+    load:
+      kind: num
+      value: 750
+      unit: N
+      desc: magnitude of the concentrated load at the free end (final value)
+    load_direction:
+      kind: cat
+      value: thickness
+      desc: direction of the load
+      choices:
+      - thickness
+      - width
+      - axial
+    q_tip_deflection:
+      kind: cat
+      value: requested
+      desc: is the tip deflection/displacement requested?
+      choices:
+      - requested
+      - not_requested
+    q_reaction:
+      kind: cat
+      value: requested
+      desc: is the reaction force at the fixed end requested?
+      choices:
+      - requested
+      - not_requested
+  may_assume:
+  - key: section_shape
+    value: rectangular
+    desc: 断面は矩形
+  - key: self_weight
+    value: ignored
+    desc: 自重は考えない
+  patterns:
+    F:
+      utterances:
+      - id: F-P1-1
+        persona: P1
+        text:
+          ja: 鋼製の片持ち梁の線形静解析をお願いします。長さ200 mm、断面は幅20 mm×厚さ10 mm、ヤング率210 GPa、ポアソン比0.3です。一端を完全固定し、自由端に厚さ方向（10 mmの辺の方向）に750
+            Nの集中荷重をかけます。先端のたわみ（mm）と固定端の反力の合計（N）を報告してください。
+          en: Please run a linear static analysis of a steel cantilever beam. Length 200 mm, cross-section 20 mm
+            wide × 10 mm thick, Young's modulus 210 GPa, Poisson's ratio 0.3. The beam is fully fixed at one end,
+            and a 750 N point load acts at the free end in the thickness direction (along the 10 mm side). Report
+            the tip deflection (mm) and the total reaction force at the fixed end (N).
+      - id: F-P1-2
+        persona: P1
+        text:
+          ja: 片持ち梁の先端変位を求めたいです。材料は鋼（E=210 GPa、ν=0.3）、寸法は長さ200 mm・幅20 mm・厚さ10 mm。根元固定で、先端に750 Nを厚さ方向に負荷します。先端変位をmmで、あわせて固定端の反力の合計をNで出してください。
+          en: 'I need the tip displacement of a cantilever. Material: steel (E = 210 GPa, ν = 0.3); dimensions:
+            length 200 mm, width 20 mm, thickness 10 mm. Clamped at the root, with 750 N applied at the tip in the
+            thickness direction. Give the tip displacement in mm and the total reaction force at the fixed end in
+            N.'
+      - id: F-P2-1
+        persona: P2
+        text:
+          ja: 鋼のフラットバー（長さ200 mm、幅20 mm、厚さ10 mm）の片側を壁にがっちり固定して、反対側の端に750 Nの力がかかります。厚さ10 mmの方向に押される形です。先っぽがどれくらい動くか（mm）と、壁側で受ける力の合計（N）を知りたいです。ヤング率は210
+            GPa、ポアソン比は0.3で計算してください。
+          en: We have a steel flat bar (200 mm long, 20 mm wide, 10 mm thick) bolted firmly to a wall at one end,
+            and a 750 N force acts on the other end. It pushes in the direction of the 10 mm thickness. I'd like
+            to know how far the tip moves (mm) and the total force the wall takes (N). Please use a Young's modulus
+            of 210 GPa and a Poisson's ratio of 0.3.
+      - id: F-P2-2
+        persona: P2
+        text:
+          ja: 棚のブラケットを検討しています。鋼の板（長さ200×幅20×厚さ10 mm）を根元で固定して、先端に750 Nが厚み方向にかかったとき、先端が何mmたわむかと、根元で支える力の合計を教えてください。ヤング率210
+            GPa、ポアソン比0.3です。
+          en: I'm checking a shelf bracket. If a steel plate (length 200 × width 20 × thickness 10 mm) is fixed
+            at its root and 750 N acts at the tip through the thickness, how many mm does the tip deflect, and what
+            is the total force the root has to support? Young's modulus is 210 GPa and Poisson's ratio 0.3.
+    M:
+      utterances:
+      - id: M-P1-1
+        persona: P1
+        text:
+          ja: 長さ200 mm、幅20 mm、厚さ10 mmの鋼製片持ち梁の先端に750 Nをかけて、先端変位を出して。ヤング率は210 GPa、ポアソン比は0.3。
+          en: Apply 750 N at the tip of a steel cantilever beam 200 mm long, 20 mm wide and 10 mm thick, and give
+            me the tip displacement. Young's modulus 210 GPa, Poisson's ratio 0.3.
+      - id: M-P1-2
+        persona: P1
+        text:
+          ja: 片持ち梁の線形静解析をお願いします。鋼、E=210 GPa、ν=0.3、長さ200 mm、断面は幅20 mm×厚さ10 mm。根元固定、自由端に750 Nの集中荷重。先端変位をmmで報告してください。
+          en: 'Please run a linear static analysis of a cantilever: steel, E = 210 GPa, ν = 0.3, length 200 mm,
+            cross-section 20 mm wide × 10 mm thick. Fixed at the root, 750 N point load at the free end. Report
+            the tip displacement in mm.'
+      - id: M-P2-1
+        persona: P2
+        text:
+          ja: 鋼のフラットバー（長さ200 mm、幅20 mm、厚さ10 mm）の片端を固定して、もう片端に750 Nの力がかかります。先端がどのくらい動くか知りたいです。ヤング率210 GPa、ポアソン比0.3でお願いします。
+          en: A steel flat bar (200 mm long, 20 mm wide, 10 mm thick) is fixed at one end, and a 750 N force acts
+            on the other end. I'd like to know how much the tip moves. Please use Young's modulus 210 GPa and Poisson's
+            ratio 0.3.
+      - id: M-P2-2
+        persona: P2
+        text:
+          ja: 長さ200 mm、幅20 mm、厚さ10 mmの鋼のバーを片持ちにして、先端に750 Nをかけたら、先はどれくらい変位しますか？ヤング率210 GPa、ポアソン比0.3です。
+          en: If I clamp a 200 mm long, 20 mm wide, 10 mm thick steel bar as a cantilever and put 750 N on the tip,
+            how far does the tip move? Young's modulus is 210 GPa, Poisson's ratio 0.3.
+      hidden:
+      - load_direction
+      not_requested:
+      - q_reaction
+      replies:
+        load_direction:
+          ja:
+          - 厚さ方向（10 mmの辺の方向）です。
+          - 厚み方向に押します。
+          en:
+          - In the thickness direction (along the 10 mm side).
+          - It pushes through the thickness.
+    C:
+      utterances:
+      - id: C-P3-1
+        persona: P3
+        text:
+          ja: 鋼の片持ち梁、長さ200・幅20・厚さ10 mm、E 210 GPa、ν 0.3。根元固定で先端に厚さ方向500 N。先端変位を出して。
+          en: Steel cantilever, 200 long, 20 wide, 10 thick (mm), E 210 GPa, ν 0.3. Fixed root, 500 N at the tip
+            in the thickness direction. Get me the tip displacement.
+        change:
+          ja: やっぱり荷重は750 Nに変更で。あと固定端の反力も出して。
+          en: Actually, make the load 750 N. And give me the reaction at the fixed end too.
+      - id: C-P3-2
+        persona: P3
+        text:
+          ja: 片持ち梁の計算お願い。鋼、200×20×10 mm（長さ×幅×厚さ）、ヤング率210 GPa、ポアソン比0.3、根元固定、先端に500 Nを厚さ方向。たわみが知りたい。
+          en: Quick cantilever calc please. Steel, 200×20×10 mm (length×width×thickness), E 210 GPa, ν 0.3, fixed
+            root, 500 N at the tip through the thickness. I want the deflection.
+        change:
+          ja: すみません、荷重は750 Nでした。根元の反力の合計も一緒にください。
+          en: Sorry, the load should be 750 N. Please include the total reaction at the root as well.

@@ -52,7 +52,7 @@ def test_modes_keep_online_and_offline_apart(monkeypatch):
     with pytest.raises(ModeError):
         create_provider({"type": "anthropic"})
     monkeypatch.setenv("SIMKIVO_LLM_MODE", "online")
-    assert allowed_kinds() == ["anthropic"]
+    assert allowed_kinds() == ["anthropic", "openai"]
     with pytest.raises(ModeError):
         create_provider({"type": "ollama", "model": "x"})
     monkeypatch.setenv("SIMKIVO_LLM_MODE", "hybrid")

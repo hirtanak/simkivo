@@ -240,3 +240,37 @@ def test_empty_answer_is_retried_not_ended(make_client):
         answers = [m["content"] for m in c["messages"] if m["role"] == "assistant"]
         assert answers == ["ここまでの結果です"]  # the empty reply is not kept
         assert "empty" in llm.seen[1][-1].content  # the retry asked the model to continue
+
+
+def test_extension_adds_tools_and_system_text(make_client):
+    """ChatService.extend (used by the LLM bench) adds tools and system-prompt text per chat."""
+    from simkivo_api.chat import ChatTool
+    from simkivo_llm import ToolSpec
+
+    seen = {}
+
+    def step(msgs):
+        return call("note", text="hi")
+
+    llm = ScriptedLLM([step, lambda msgs: say("done " + msgs[-1].content)])
+    orig = llm.chat
+
+    async def chat(messages, tools=None, system=None, **options):
+        seen["tools"], seen["system"] = [t.name for t in tools], system
+        return await orig(messages, tools, system, **options)
+
+    llm.chat = chat
+    client, _ = make_client(None, llm=lambda *a: llm)
+    with client:
+        async def note(text):
+            return {"noted": text}
+
+        client.app.state.chats.extend = lambda chat, toolbox: (
+            [ChatTool(ToolSpec("note", "Take a note", {"type": "object", "properties": {"text": {"type": "string"}}}),
+                      note)], "\n- EXTRA RULE\n")
+        chat_ = client.post("/api/chats").json()
+        client.post(f"/api/chats/{chat_['id']}/messages", json={"text": "go"})
+        c = wait_chat(client, chat_["id"], {"idle", "error"})
+        assert "note" in seen["tools"] and "get_product" in seen["tools"]
+        assert seen["system"].endswith("\n- EXTRA RULE\n")
+        assert c["messages"][-1]["content"] == 'done {"noted": "hi"}'

@@ -24,7 +24,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Claude API for the chat assistant (SIMKIVO_LLM_MODE=online or hybrid); offline installs omit it
-online = ["simkivo-llm[anthropic]"]
+online = ["simkivo-llm[anthropic,openai]"]
 
 [project.urls]
 Homepage = "https://github.com/hirtanak/simkivo"

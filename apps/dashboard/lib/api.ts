@@ -301,7 +301,7 @@ export interface Chat {
   owner_id?: string;
   /** a study chat its owner opened to the study's readers (read-only for them) */
   shared?: boolean;
-  /** LLM provider kind the chat is bound to: ollama (local) | anthropic (Claude API, online) */
+  /** LLM provider kind the chat is bound to: ollama (local) | anthropic (Claude API, online) | openai (OpenAI API, online) */
   provider: string;
 }
 export type ChatSummary = Omit<Chat, "messages">;

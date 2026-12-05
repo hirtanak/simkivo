@@ -2,8 +2,8 @@
 
 Online and offline providers are kept apart by `SIMKIVO_LLM_MODE`:
 
-- `offline` (default): local providers only (Ollama). An online provider (the Claude API) is never
-  constructed, and its SDK is never imported, so no conversation leaves the site.
+- `offline` (default): local providers only (Ollama). An online provider (the Claude or OpenAI API) is
+  never constructed, and its SDK is never imported, so no conversation leaves the site.
 - `online`: online providers only.
 - `hybrid`: both; each chat chooses one when it is created.
 
@@ -88,6 +88,15 @@ def _anthropic(cfg: dict[str, Any]) -> LLMProvider:
                              effort=cfg.get("effort", "medium"),
                              max_tokens=cfg.get("max_tokens", 16000),
                              timeout=cfg.get("timeout", 600.0), client=cfg.get("client"))
+
+
+@register("openai", online=True)
+def _openai(cfg: dict[str, Any]) -> LLMProvider:
+    from .openai import DEFAULT_MODEL, OpenAIProvider
+
+    return OpenAIProvider(model=cfg.get("model") or DEFAULT_MODEL, effort=cfg.get("effort", "medium"),
+                          max_tokens=cfg.get("max_tokens", 16000),
+                          timeout=cfg.get("timeout", 600.0), client=cfg.get("client"))
 
 
 @register("openai_compat")

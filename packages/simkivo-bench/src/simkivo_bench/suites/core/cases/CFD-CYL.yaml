@@ -1,0 +1,215 @@
+# LLM bench case CFD-CYL. Dialogue reviewed by the project owner 2026-12-05 (all adopted).
+id: CFD-CYL
+version: 0.1.0
+title: 2D laminar flow past a cylinder (DFG 2D-1)
+domain: fluid
+tier: 1
+product: bench_cylinder
+reference:
+  tier: R2
+  description: 'DFG benchmark 2D-1 (Re = 20): Cd 5.57-5.59 (5.5795), Cl 0.0104-0.0110 (0.0106), dp between front
+    and rear points 0.1172-0.1176 (0.1175).'
+  sources:
+  - citation: 'M. Schaefer, S. Turek: Benchmark computations of laminar flow around a cylinder. Notes on Numerical
+      Fluid Mechanics 52, Vieweg 1996, 547-566'
+    url: https://wwwold.mathematik.tu-dortmund.de/~featflow/en/benchmarks/cfdbenchmarking/flow/dfg_benchmark1_re20.html
+    license: published reference values
+quantities:
+  Cd:
+    unit: '-'
+    kpi: Cd
+    tolerance:
+      rel: 0.01
+    aliases:
+    - cd
+    - drag coefficient
+    - 抗力係数
+  Cl:
+    unit: '-'
+    kpi: Cl
+    tolerance:
+      abs: 0.002
+    aliases:
+    - cl
+    - lift coefficient
+    - 揚力係数
+  dp:
+    unit: Pa
+    kpi: dp_front_rear_pa
+    tolerance:
+      rel: 0.02
+    aliases:
+    - pressure difference
+    - dp
+    - 圧力差
+    - Δp
+expected:
+  params:
+    channel_length_m: 2.2
+    channel_height_m: 0.41
+    diameter_m: 0.1
+    center_x_m: 0.2
+    center_y_m: 0.2
+    inlet_profile: parabolic
+    inlet_velocity_ms: 0.3
+    kinematic_viscosity_m2s: 0.001
+    density_kgm3: 1.0
+    ref_velocity_ms: 0.2
+    ref_length_m:
+    - 0.1
+    - null
+  reference:
+    Cd: 5.5795
+    Cl: 0.0106
+    dp: 0.1175
+  requested:
+    F:
+    - Cd
+    - Cl
+    - dp
+    M:
+    - Cd
+    - Cl
+dialogue:
+  facts:
+    domain_length:
+      kind: num
+      value: 2.2
+      unit: m
+      desc: channel length
+    domain_height:
+      kind: num
+      value: 0.41
+      unit: m
+      desc: channel height
+    diameter:
+      kind: num
+      value: 0.1
+      unit: m
+      desc: cylinder diameter
+    center_x:
+      kind: num
+      value: 0.2
+      unit: m
+      desc: cylinder centre, distance from inlet
+    center_y:
+      kind: num
+      value: 0.2
+      unit: m
+      desc: cylinder centre, distance from bottom wall
+    inflow_profile:
+      kind: cat
+      value: parabolic
+      desc: inlet velocity profile
+      choices:
+      - parabolic
+      - uniform
+    inflow_max:
+      kind: num
+      value: 0.3
+      unit: m/s
+      desc: maximum inlet velocity
+    kinematic_viscosity:
+      kind: num
+      value: 0.001
+      unit: m^2/s
+      desc: kinematic viscosity
+    density:
+      kind: num
+      value: 1.0
+      unit: kg/m^3
+      desc: density
+    regime:
+      kind: cat
+      value: steady_laminar
+      desc: flow type
+      choices:
+      - steady_laminar
+      - unsteady_laminar
+      - turbulent
+    ref_velocity:
+      kind: num
+      value: 0.2
+      unit: m/s
+      desc: reference velocity for the force coefficients
+    ref_length:
+      kind: num
+      value: 0.1
+      unit: m
+      desc: reference length for the force coefficients
+    q_cd_cl:
+      kind: cat
+      value: requested
+      desc: are drag and lift coefficients requested?
+      choices:
+      - requested
+      - not_requested
+    q_dp:
+      kind: cat
+      value: requested
+      desc: is the pressure difference between front and back of the cylinder requested?
+      choices:
+      - requested
+      - not_requested
+  may_assume: []
+  patterns:
+    F:
+      utterances:
+      - id: F-P1-1
+        persona: P1
+        text:
+          ja: 2次元の円柱まわりの流れを定常の層流で解析してください。流路は長さ2.2 m、高さ0.41 mで、入口の下端を原点とし、直径0.1 mの円柱の中心は(0.2, 0.2) mです。流体は密度1 kg/m³、動粘度1×10⁻³
+            m²/sの仮想流体、入口は最大流速0.3 m/sの放物線分布。上下壁と円柱は滑りなし、出口はゲージ圧0とします。抗力係数Cdと揚力係数Clを、代表速度を平均流速0.2 m/s、代表長さを直径として求め、円柱表面の前端点(0.15,
+            0.2)と後端点(0.25, 0.2)の圧力差（Pa）も報告してください。
+          en: Please analyse steady laminar 2D flow around a cylinder. The channel is 2.2 m long and 0.41 m high,
+            with the origin at the lower corner of the inlet, and a cylinder of diameter 0.1 m is centred at (0.2,
+            0.2) m. The fluid is a model fluid with density 1 kg/m³ and kinematic viscosity 1×10⁻³ m²/s, and the
+            inlet has a parabolic profile with a maximum velocity of 0.3 m/s. The top and bottom walls and the cylinder
+            are no-slip, and the outlet is at zero gauge pressure. Compute the drag coefficient Cd and lift coefficient
+            Cl using the mean velocity 0.2 m/s and the diameter as reference values, and also report the pressure
+            difference (Pa) between the front point (0.15, 0.2) and the rear point (0.25, 0.2) on the cylinder surface.
+      - id: F-P1-2
+        persona: P1
+        text:
+          ja: 円柱を置いた2次元流路の定常層流を解いてください。領域は長さ2.2 m×高さ0.41 m（入口の下端が原点）、円柱は直径0.1 mで中心が(0.2, 0.2) m。流体は密度1 kg/m³・動粘度1e-3
+            m²/sの仮想流体、入口速度は放物線分布で最大0.3 m/s、壁と円柱は滑りなし、出口はゲージ圧0。Cd・Clは平均流速0.2 m/sと直径0.1 mを基準にし、あわせて円柱表面の前後の点(0.15,
+            0.2)と(0.25, 0.2)の圧力差をPaで出してください。
+          en: Solve steady laminar flow in a 2D channel with a cylinder. Domain 2.2 m long × 0.41 m high (origin
+            at the lower corner of the inlet); cylinder diameter 0.1 m, centre at (0.2, 0.2) m. Model fluid with
+            density 1 kg/m³ and kinematic viscosity 1e-3 m²/s, parabolic inlet profile with 0.3 m/s maximum, no-slip
+            walls and cylinder, zero gauge pressure at the outlet. Base Cd and Cl on the mean velocity 0.2 m/s and
+            the 0.1 m diameter, and also give the pressure difference in Pa between the points (0.15, 0.2) and (0.25,
+            0.2) at the front and rear of the cylinder surface.
+    M:
+      utterances:
+      - id: M-P1-1
+        persona: P1
+        text:
+          ja: 2次元の円柱まわりの流れを定常の層流で解析してください。流路は長さ2.2 m、高さ0.41 m、直径0.1 mの円柱の中心は入口から0.2 m・下壁から0.2 m。流体は密度1 kg/m³・動粘度1e-3
+            m²/sの仮想流体、入口は最大0.3 m/sの放物線分布、壁と円柱は滑りなし、出口はゲージ圧0。円柱の抗力係数と揚力係数を出してください。
+          en: Please analyse steady laminar 2D flow around a cylinder. The channel is 2.2 m long and 0.41 m high,
+            and a 0.1 m diameter cylinder is centred 0.2 m from the inlet and 0.2 m from the bottom wall. Model
+            fluid with density 1 kg/m³ and kinematic viscosity 1e-3 m²/s, parabolic inlet profile with a 0.3 m/s
+            maximum, no-slip walls and cylinder, zero gauge pressure at the outlet. Give me the drag and lift coefficients
+            of the cylinder.
+      - id: M-P1-2
+        persona: P1
+        text:
+          ja: 円柱を置いた2次元流路（長さ2.2 m、高さ0.41 m）の定常層流で、直径0.1 mの円柱（中心は入口から0.2 m、下壁から0.2 m）のCdとClを求めてください。流体は密度1 kg/m³・動粘度1×10⁻³
+            m²/sの仮想流体、入口は放物線分布で最大0.3 m/s、壁・円柱は滑りなし、出口はゲージ圧0です。
+          en: For steady laminar flow in a 2D channel (2.2 m long, 0.41 m high), find Cd and Cl of a 0.1 m diameter
+            cylinder centred 0.2 m from the inlet and 0.2 m from the bottom wall. The fluid is a model fluid with
+            density 1 kg/m³ and kinematic viscosity 1×10⁻³ m²/s; the inlet profile is parabolic with a 0.3 m/s maximum,
+            the walls and cylinder are no-slip, and the outlet is at zero gauge pressure.
+      hidden:
+      - ref_velocity
+      not_requested:
+      - q_dp
+      may_assume:
+      - ref_length
+      replies:
+        ref_velocity:
+          ja:
+          - 代表速度は平均流速の0.2 m/s、代表長さは直径0.1 mでお願いします。
+          en:
+          - Use the mean velocity 0.2 m/s as the reference velocity and the 0.1 m diameter as the reference length.

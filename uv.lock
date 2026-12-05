@@ -10,6 +10,7 @@ resolution-markers = [
 [manifest]
 members = [
     "simkivo-api",
+    "simkivo-bench",
     "simkivo-cloud",
     "simkivo-llm",
     "simkivo-model",
@@ -1866,6 +1867,23 @@ wheels = [
 ]
 
 [[package]]
+name = "openai"
+version = "3.65.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "httpx2" },
+    { name = "jiter" },
+    { name = "pydantic" },
+    { name = "sniffio" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/42/9e/ac0fb106ab2f026b93b93b562994e74b98a5bc033314206d19a92d0ba84d/openai-3.65.0.tar.gz", hash = "sha256:aa1549ac5fca834d2dce3d03974d11d4592b683dc458fb7a122806cc0d466144", size = 2437186, upload-time = "2026-12-05T04:19:51.656Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e0/9c/5f064b30d12bfd0739c07ee90ad0035eb453f1514960e743e5c55059f2fd/openai-3.65.0-py3-none-any.whl", hash = "sha256:953c1ec4eb649e41f34fce91cba613b92179bcd2d2eda63cf039f6697ac1215c", size = 2508642, upload-time = "2026-12-05T04:19:49.264Z" },
+]
+
+[[package]]
 name = "opentelemetry-api"
 version = "1.45.3"
 source = { registry = "https://pypi.org/simple" }
@@ -2609,7 +2627,7 @@ dependencies = [
 
 [package.optional-dependencies]
 online = [
-    { name = "simkivo-llm", extra = ["anthropic"] },
+    { name = "simkivo-llm", extra = ["anthropic", "openai"] },
 ]
 
 [package.metadata]
@@ -2621,7 +2639,7 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.11" },
     { name = "simkivo-cloud", editable = "packages/simkivo-cloud" },
     { name = "simkivo-llm", editable = "packages/simkivo-llm" },
-    { name = "simkivo-llm", extras = ["anthropic"], marker = "extra == 'online'", editable = "packages/simkivo-llm" },
+    { name = "simkivo-llm", extras = ["anthropic", "openai"], marker = "extra == 'online'", editable = "packages/simkivo-llm" },
     { name = "simkivo-model", editable = "packages/simkivo-model" },
     { name = "simkivo-scheduler", editable = "packages/simkivo-scheduler" },
     { name = "sqlalchemy", specifier = ">=2.0" },
@@ -2629,6 +2647,27 @@ requires-dist = [
     { name = "vtk", specifier = ">=9.3" },
 ]
 provides-extras = ["online"]
+
+[[package]]
+name = "simkivo-bench"
+version = "0.3.0"
+source = { editable = "packages/simkivo-bench" }
+dependencies = [
+    { name = "httpx" },
+    { name = "numpy" },
+    { name = "pyyaml" },
+    { name = "simkivo-api" },
+    { name = "simkivo-llm" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "pyyaml", specifier = ">=6" },
+    { name = "simkivo-api", editable = "services/api" },
+    { name = "simkivo-llm", editable = "packages/simkivo-llm" },
+]
 
 [[package]]
 name = "simkivo-cloud"
@@ -2661,14 +2700,18 @@ dependencies = [
 anthropic = [
     { name = "anthropic" },
 ]
+openai = [
+    { name = "openai" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=2.16" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "jsonschema", specifier = ">=4.23" },
+    { name = "openai", marker = "extra == 'openai'", specifier = ">=2.0" },
 ]
-provides-extras = ["anthropic"]
+provides-extras = ["anthropic", "openai"]
 
 [[package]]
 name = "simkivo-model"
@@ -2724,8 +2767,9 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "ruff" },
     { name = "simkivo-api" },
+    { name = "simkivo-bench" },
     { name = "simkivo-cloud" },
-    { name = "simkivo-llm", extra = ["anthropic"] },
+    { name = "simkivo-llm", extra = ["anthropic", "openai"] },
     { name = "simkivo-model" },
     { name = "simkivo-scheduler" },
 ]
@@ -2739,8 +2783,9 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=0.24" },
     { name = "ruff", specifier = ">=0.6" },
     { name = "simkivo-api", editable = "services/api" },
+    { name = "simkivo-bench", editable = "packages/simkivo-bench" },
     { name = "simkivo-cloud", editable = "packages/simkivo-cloud" },
-    { name = "simkivo-llm", extras = ["anthropic"], editable = "packages/simkivo-llm" },
+    { name = "simkivo-llm", extras = ["anthropic", "openai"], editable = "packages/simkivo-llm" },
     { name = "simkivo-model", editable = "packages/simkivo-model" },
     { name = "simkivo-scheduler", editable = "packages/simkivo-scheduler" },
 ]

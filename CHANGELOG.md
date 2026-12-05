@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 — (in development)
+## 0.3.0 — job arrays, Bayesian optimisation, single sign-on and sharing
 
 **English**
 
@@ -9,6 +9,7 @@
 - **Single sign-on (OpenID Connect)**: Authorization Code with PKCE against any OIDC provider (tested with Keycloak), ID tokens verified (signature from the provider's keys, issuer, audience, expiry, nonce); sign-in limited by email domain or group; admin role from groups or `simkivo-api user role`; existing users linked by an email an administrator sets (`simkivo-api user email`). `SIMKIVO_AUTH` = both (default with OIDC) | oidc | password. The login page shows **Sign in with …**.
 - **Sharing studies**: the owner shares a study with users or groups (from the identity provider at sign-in, or `simkivo-api user groups`) as viewer (trials, runs, results, charts, 3D, ranking) or editor (also adds trials and retries runs, which count in the study's budget). Only the owner changes the budget, sharing, or deletes the study; only a run's owner deletes it. Shared studies appear in the list with who shared them; the Studies page has a **Share** panel and hides what the user's role does not allow. The chat assistant reads shared studies too. A study not shared with a user stays invisible to them (404).
 - **Shared chats, live updates, users page**: chats stay private; the owner of a study's chat can share it with the study's readers, who read it (and its approval cards) without writing in it. Run updates of a shared study, and of its shared chats, reach everyone who may read it live. Administrators get a **Users** page (sign-in methods, groups, roles; API `/api/admin/users`).
+- **Upgrading from 0.2.2**: the API upgrades the database when it starts (users' details and groups, study members, shared chats; the old file is kept as `simkivo.db.bak-0008`). **Every existing user becomes a member**: make yourself an administrator with `simkivo-api user role NAME admin` (the Users page and future administrator-only settings need it). Nothing is shared until a study's owner shares it. Single sign-on stays off until `SIMKIVO_OIDC_*` is set (docs/SETUP.md). Trials of several designs now go as job arrays by default; clusters whose scheduler cannot run arrays can set `job_arrays: false`.
 
 **日本語**
 
@@ -17,6 +18,7 @@
 - **シングルサインオン（OpenID Connect）**：任意の OIDC の ID 基盤に Authorization Code + PKCE でログイン（Keycloak で確認）。ID トークンを検証（ID 基盤の公開鍵による署名、発行者、宛先、期限、nonce）。メールのドメインやグループでログインできる人を絞る。管理者はグループか `simkivo-api user role` で決める。既存のユーザーとは、管理者が設定したメール（`simkivo-api user email`）で紐づける。`SIMKIVO_AUTH` = both（OIDC 設定時の既定）| oidc | password。ログイン画面に **Sign in with …** を表示する。
 - **スタディの共有**：所有者が、ユーザーまたはグループ（ログイン時に ID 基盤から、または `simkivo-api user groups`）にスタディを共有する。閲覧者（試行、ラン、結果、グラフ、3D、ランキング）と編集者（試行の追加とランの再投入もでき、そのランはスタディの予算に数える）。予算の変更・共有・スタディの削除は所有者だけ、ランの削除はランの所有者だけ。共有されたスタディは一覧に共有した人と共に表示し、Studies 画面に **Share** パネルを置き、役割で許されない操作は隠す。Chat のアシスタントも共有されたスタディを読める。共有されていないスタディは見えない（404）。
 - **会話の共有、ライブ更新、ユーザー画面**：会話は既定で個人のもの。スタディの会話は、その所有者がスタディの閲覧者に共有でき、共有相手は読めるが書けない（承認もできない）。共有されたスタディのランの更新と共有された会話は、読める人全員にライブで届く。管理者には **Users** 画面（ログイン方法、グループ、役割。API `/api/admin/users`）。
+- **0.2.2 からの更新**：API は起動時にデータベースを更新する（ユーザーの情報、グループ、スタディの共有、会話の共有のテーブルを追加。元のファイルは `simkivo.db.bak-0008` として残す）。**既存のユーザーはすべて member になる**ので、`simkivo-api user role 名前 admin` で自分を管理者にする（Users 画面などに必要）。スタディは所有者が共有するまで共有されない。シングルサインオンは `SIMKIVO_OIDC_*` を設定するまで無効（docs/SETUP.ja.md）。複数の案がある試行は既定でジョブ配列になる。配列を使えないスケジューラのクラスタは `job_arrays: false` を設定する。
 
 ## 0.2.2 — cluster lifecycle and CycleCloud buttons
 

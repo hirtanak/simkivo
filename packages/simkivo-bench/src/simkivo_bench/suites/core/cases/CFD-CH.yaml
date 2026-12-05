@@ -29,6 +29,9 @@ quantities:
     - 圧力損失
     - 圧損
     - 圧力差
+    - 圧力低下
+    - 圧力降下
+    - 差圧
   mass_imbalance:
     unit: '%'
     kpi: mass_imbalance_pct
@@ -39,6 +42,8 @@ quantities:
     - imbalance
     - flow balance
     - 収支
+    - 不均衡
+    - 不一致
     from_flows:
       inflow:
         kpi: inflow_m3s

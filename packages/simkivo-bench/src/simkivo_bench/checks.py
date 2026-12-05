@@ -113,10 +113,28 @@ def evaluate(case: Case, record: dict) -> list[Check]:
         key = _match(str(e.get("quantity", "")), case)
         if key:
             found.setdefault(key, []).append(e)
+    # an entry named by a formula ("p(30 mm) - p(80 mm)") still counts when its unit fits exactly
+    # one requested, unreported quantity and it is the only such entry
+    requested_now = case.expected.requested.get(pattern, list(case.quantities))
+    loose = [e for e in (report or {}).get("results", []) if not _match(str(e.get("quantity", "")), case)]
+    for q in requested_now:
+        spec = case.quantities[q]
+        if q in found or spec.unit in ("-", "%"):
+            continue
+        same = [r for r in requested_now if r not in found and case.quantities[r].unit == spec.unit]
+        fits = [e for e in loose if convert(1.0, e.get("unit"), spec.unit) is not None]
+        if len(same) == 1 and len(fits) == 1:
+            found[q] = fits
     for q, spec in case.quantities.items():
         if q not in found and spec.from_flows and report and \
                 (flow := _from_flows(spec, report["results"], runs)):
             found[q] = [flow]
+    for q, es in found.items():
+        # "reaction moment" also names the reaction: entries in a unit of another kind are a
+        # different quantity when some entry has the right kind of unit
+        right = [e for e in es if convert(1.0, e.get("unit"), case.quantities[q].unit) is not None]
+        if right:
+            found[q] = right
     entries: dict[str, dict] = {}
     for q, es in found.items():
         entries[q] = es[-1]

@@ -186,3 +186,31 @@ def test_mass_balance_as_two_flows():
                        {"quantity": "outflow_rate", "value": 5e-6, "unit": "m³/s", "run_id": "r1"}],
            "assumptions": []}
     assert not failed(_record(CH, "F", params, kpis, rep), CH)
+
+
+@pytest.mark.parametrize("text,key", [
+    ("圧力低下（30 mm断面 − 80 mm断面）", "pressure_drop"), ("圧力降下 (30-80mm)", "pressure_drop"),
+    ("質量流量の不均衡率", "mass_imbalance"), ("質量収支の不一致 (mass imbalance)", "mass_imbalance"),
+    ("入口体積流量", None)])
+def test_phrasings_seen_in_runs(text, key):
+    from simkivo_bench.checks import _match
+    assert _match(text, CH) == key
+
+
+def test_formula_named_value_matches_by_unit_only_when_unambiguous():
+    params = CH.expected.params_for("M")
+    kpis = {"pressure_drop_pa": 59.8, "mass_imbalance_pct": 0.0}
+    one = {"results": [{"quantity": "p(30 mm) − p(80 mm)", "value": 59.8, "unit": "Pa", "run_id": "r1"}],
+           "assumptions": ["水温 20 °C"]}
+    assert "reported:pressure_drop" not in failed(_record(CH, "M", params, kpis, one), CH)
+    two = {"results": [{"quantity": "入口30mm断面での圧力", "value": 83.8, "unit": "Pa", "run_id": "r1"},
+                       {"quantity": "入口80mm断面での圧力", "value": 24.0, "unit": "Pa", "run_id": "r1"}],
+           "assumptions": ["水温 20 °C"]}
+    assert "reported:pressure_drop" in failed(_record(CH, "M", params, kpis, two), CH)
+
+
+def test_reaction_moment_next_to_the_reaction_force():
+    rec = _beam_ok("C")
+    rec["reports"][0]["results"].append({"quantity": "固定端の反力モーメント", "value": 150, "unit": "N·m",
+                                         "run_id": "r1"})
+    assert not failed(rec)

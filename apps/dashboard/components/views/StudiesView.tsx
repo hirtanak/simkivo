@@ -18,7 +18,8 @@ export default function StudiesView() {
   const router = useRouter();
   const studyId = params.get("id");
   const products = useJson<Product[]>("/products");
-  const { runs, reload: reloadRuns } = useRuns();
+  // the selected study's runs, whoever ran them (shared studies), else the user's own
+  const { runs, reload: reloadRuns } = useRuns(studyId);
   const [studies, setStudies] = useState<Study[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");

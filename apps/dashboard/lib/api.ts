@@ -9,6 +9,7 @@ export type RunState =
 
 export interface Run {
   id: string;
+  owner_id?: string;
   label: string;
   product: string;
   params: Record<string, unknown>;
@@ -175,12 +176,24 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /** Live run list: initial fetch + SSE updates, with polling as a fallback. */
-export function useRuns(): { runs: Run[] | null; error: string | null; reload: () => void } {
+let mePromise: Promise<string | null> | null = null;
+/** The signed-in user's name (asked once per page load). */
+export function whoAmI(): Promise<string | null> {
+  mePromise ??= api<{ user: string }>("/auth/me").then((r) => r.user).catch(() => null);
+  return mePromise;
+}
+
+/** Live run list: the user's own runs, or with studyId every run of that study (also others'
+ * runs when the study is shared). Initial fetch + SSE updates, with polling as a fallback. */
+export function useRuns(studyId?: string | null): { runs: Run[] | null; error: string | null; reload: () => void } {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [me, setMe] = useState<string | null>(null);
+  useEffect(() => { if (!studyId) whoAmI().then(setMe); }, [studyId]);
   const reload = useCallback(() => {
-    api<Run[]>("/runs").then((r) => { setRuns(r); setError(null); }).catch((e) => setError(String(e)));
-  }, []);
+    api<Run[]>(studyId ? `/runs?study_id=${studyId}` : "/runs")
+      .then((r) => { setRuns(r); setError(null); }).catch((e) => setError(String(e)));
+  }, [studyId]);
 
   useEffect(() => {
     reload();
@@ -189,8 +202,11 @@ export function useRuns(): { runs: Run[] | null; error: string | null; reload: (
         if (!prev) return prev;
         if (ev.type === "deleted") return prev.filter((r) => r.id !== ev.id);
         if (ev.type !== "run") return prev;
-        const i = prev.findIndex((r) => r.id === (ev.run as Run).id);
-        if (i < 0) return [ev.run as Run, ...prev];
+        const run = ev.run as Run;
+        const i = prev.findIndex((r) => r.id === run.id);
+        // updates of shared studies' runs reach every reader: keep to this list's runs
+        const belongs = studyId ? run.study_id === studyId : !me || run.owner_id === me;
+        if (i < 0) return belongs ? [run, ...prev] : prev;
         const next = prev.slice();
         next[i] = ev.run as Run;
         return next;
@@ -198,21 +214,28 @@ export function useRuns(): { runs: Run[] | null; error: string | null; reload: (
     });
     const poll = setInterval(reload, 30000);
     return () => { unsubscribe(); clearInterval(poll); };
-  }, [reload]);
+  }, [reload, studyId, me]);
 
   return { runs, error, reload };
 }
 
 /** Single run kept fresh through the same event stream. */
 export function useRun(id: string): { run: Run | null; error: string | null } {
-  const { runs, error } = useRuns();
-  const [single, setSingle] = useState<Run | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  // its own fetch and events: the run may be someone else's in a study shared with the user
+  const [run, setRun] = useState<Run | null>(null);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api<Run>(`/runs/${id}`).then(setSingle).catch((e) => setErr(String(e)));
+    setRun(null);
+    const load = () => api<Run>(`/runs/${id}`).then((r) => { setRun(r); setError(null); })
+      .catch((e) => setError(String(e)));
+    load();
+    const unsubscribe = subscribe((ev) => {
+      if (ev.type === "run" && (ev.run as Run).id === id) setRun(ev.run as Run);
+    });
+    const poll = setInterval(load, 30000);
+    return () => { unsubscribe(); clearInterval(poll); };
   }, [id]);
-  const fromList = runs?.find((r) => r.id === id) ?? null;
-  return { run: fromList ?? single, error: err ?? error };
+  return { run, error };
 }
 
 export function useJson<T>(path: string | null): { data: T | null; error: string | null } {

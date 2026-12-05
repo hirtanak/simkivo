@@ -126,6 +126,7 @@ class Auth:
             if u is None:
                 raise KeyError(name)
             s.delete(u)
+            s.query(UserGroup).filter(UserGroup.user_id == name).delete()
             s.commit()
 
     def login_oidc(self, ident) -> User:

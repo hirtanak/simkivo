@@ -114,3 +114,11 @@ def test_only_admins_see_and_change_users(make_client, tmp_path):
     assert owner.patch("/api/admin/users/nobody", json={"role": "admin"}).status_code == 404
     assert owner.patch(f"/api/admin/users/{BOB}", json={"role": "admin"}).json() == {"id": BOB, "role": "admin"}
     assert bob.get("/api/admin/users").status_code == 200
+
+
+def test_deleting_a_user_removes_their_groups(make_client, tmp_path):
+    owner, *_ = setup(make_client, tmp_path)
+    auth = owner.app.state.auth
+    auth.set_groups(BOB, {"cfd-team"})
+    auth.delete_user(BOB)
+    assert auth.users_in("cfd-team") == set() and auth.directory()["groups"] == []

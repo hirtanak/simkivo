@@ -8,6 +8,8 @@
 
 ▶ **[紹介動画（60 秒、MP4）](docs/assets/simkivo-overview.mp4?raw=true)**：Dashboard の各ページ、統合しているソルバー、ログインから結果確認までの流れ。
 
+▶ **[v0.1.0 から v0.4.0 までの新機能（30 秒、MP4）](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**：設計スタディ、Azure CycleCloud、ベイズ最適化とジョブ配列、シングルサインオンと共有、LLM ベンチ（日本語の字幕付き）。
+
 **Simkivo** は HPC シミュレーションの統合プラットフォームです。バージョンは **0.4.0** です。次のことができます。
 
 - 製品のパラメータから、CAD・メッシュ・ソルバーのケースを作る（クラッシュは OpenCourant、CFD は OpenFOAM）

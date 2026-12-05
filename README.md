@@ -8,6 +8,8 @@
 
 ▶ **[Overview video (60 s, MP4)](docs/assets/simkivo-overview.mp4?raw=true)**: dashboard pages, integrated solvers, and a run from login to results.
 
+▶ **[What's new, v0.1.0 → v0.4.0 (30 s, MP4)](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**: design studies, Azure CycleCloud, Bayesian optimisation and job arrays, single sign-on and sharing, the LLM bench (Japanese captions).
+
 **Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.4.0**. It:
 
 - turns product parameters into CAD, meshes and solver cases: OpenCourant for crash, OpenFOAM for CFD

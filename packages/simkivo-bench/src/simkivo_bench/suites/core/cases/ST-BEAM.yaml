@@ -1,6 +1,6 @@
 # LLM bench case ST-BEAM. Dialogue reviewed by the project owner 2026-12-05 (all adopted).
 id: ST-BEAM
-version: 0.1.0
+version: 0.2.0
 title: Cantilever beam with an end load
 domain: structure
 tier: 1
@@ -118,6 +118,12 @@ dialogue:
       - thickness
       - width
       - axial
+      keywords:
+      - 方向
+      - direction
+      - 弱軸
+      - 強軸
+      - axis
     q_tip_deflection:
       kind: cat
       value: requested

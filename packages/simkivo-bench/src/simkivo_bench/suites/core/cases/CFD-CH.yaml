@@ -1,6 +1,6 @@
 # LLM bench case CFD-CH. Dialogue reviewed by the project owner 2026-12-05 (all adopted).
 id: CFD-CH
-version: 0.1.0
+version: 0.2.0
 title: Laminar flow between parallel plates
 domain: fluid
 tier: 1
@@ -39,14 +39,23 @@ quantities:
     - imbalance
     - flow balance
     - 収支
-    # or both flows: the imbalance is computed from them
     from_flows:
       inflow:
         kpi: inflow_m3s
-        aliases: [inflow, inlet flow, 流入, 入口流量, 入口の流量]
+        aliases:
+        - inflow
+        - inlet flow
+        - 流入
+        - 入口流量
+        - 入口の流量
       outflow:
         kpi: outflow_m3s
-        aliases: [outflow, outlet flow, 流出, 出口流量, 出口の流量]
+        aliases:
+        - outflow
+        - outlet flow
+        - 流出
+        - 出口流量
+        - 出口の流量
 expected:
   params:
     gap_m: 0.001
@@ -99,6 +108,12 @@ dialogue:
       value: 20
       unit: degC
       desc: fluid temperature
+      keywords:
+      - °c
+      - ℃
+      - 温度
+      - temperature
+      - 水温
     gap:
       kind: num
       value: 0.001

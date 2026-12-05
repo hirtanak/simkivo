@@ -15,6 +15,9 @@ dependencies = [
     "numpy>=1.26",
 ]
 
+[project.optional-dependencies]
+pdf = ["playwright>=1.50"]  # PDF reports (needs Chrome or Playwright's Chromium)
+
 [project.urls]
 Homepage = "https://github.com/hirtanak/simkivo"
 Issues = "https://github.com/hirtanak/simkivo/issues"

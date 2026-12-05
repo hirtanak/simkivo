@@ -3,8 +3,14 @@
     simkivo-bench list
     simkivo-bench oracle --cluster dev-slurm
     simkivo-bench run --models ollama:qwen3.5:35b-a3b-q4_K_M,anthropic:claude-haiku-5-5 \\
-        --cases ST-BEAM --patterns M --langs ja --repeat 1 --cluster dev-slurm
-    simkivo-bench report var/bench/reports/<id>
+        --langs ja --repeat 3 --out var/bench/reports/r1 [--budget anthropic=100,openai=100]
+    simkivo-bench run --resume var/bench/reports/r1 [--add-langs en] [--budget ...]
+    simkivo-bench status var/bench/reports/r1
+    simkivo-bench report var/bench/reports/r1        # re-evaluate with the current checks
+
+A run directory keeps its plan (plan.json), one line per finished trial (progress.jsonl),
+transcripts, events (pauses) and the estimate, so it can always be resumed: trials stopped by
+the environment (no credit, network, server) do not count and run again on resume.
 
 Cloud models need SIMKIVO_LLM_MODE=hybrid (or online) and their API keys in the environment.
 """
@@ -18,6 +24,7 @@ import os
 import subprocess
 import sys
 import time
+from collections import defaultdict
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -25,6 +32,7 @@ from typing import Any
 
 from simkivo_llm import allowed, current_mode
 
+from . import estimate
 from .checks import Check, as_dicts, evaluate, score
 from .harness import BenchEnv, Limits, ModelSpec, TrialSpec, run_trial
 from .judge import Judge
@@ -32,6 +40,8 @@ from .report import write_bundle
 from .schema import Case, load_suite
 
 ROOT = Path(__file__).resolve().parents[4]
+RETRY_WAIT_S = 120
+RETRIES = 3
 
 
 def _commit() -> str | None:
@@ -40,6 +50,10 @@ def _commit() -> str | None:
                               capture_output=True, text=True, check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 # --- oracle ------------------------------------------------------------------------------
@@ -80,14 +94,63 @@ async def oracle(env: BenchEnv, suite, cluster: str, cases: list[str]) -> dict:
                          "value": value if isinstance(value, (int, float)) else float("nan"),
                          "reference": refs[q], "unit": spec.unit, "tolerance": spec.tolerance.model_dump(),
                          "ok": ok, "run_id": run.id, "state": run.state, "options": run.options})
-    return {"cluster": cluster, "date": datetime.now(UTC).isoformat(timespec="seconds"),
-            "ok": all(r["ok"] for r in rows), "rows": rows}
+    return {"cluster": cluster, "date": _now(), "ok": all(r["ok"] for r in rows), "rows": rows}
 
 
-# --- run ---------------------------------------------------------------------------------
+# --- the run directory -------------------------------------------------------------------
 
-def plan(suite, models: list[ModelSpec], cases: list[str], patterns: list[str] | None,
-         langs: list[str], utterances: int | None, repeat: int) -> list[TrialSpec]:
+class RunDir:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "transcripts").mkdir(exist_ok=True)
+
+    @property
+    def plan(self) -> dict:
+        return json.loads((self.path / "plan.json").read_text())
+
+    def save_plan(self, plan: dict) -> None:
+        (self.path / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=1))
+
+    def progress(self) -> list[dict]:
+        f = self.path / "progress.jsonl"
+        return [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
+
+    def done(self) -> list[dict]:
+        out = [t for t in self.progress() if t.get("status", "done") == "done"]
+        for t in out:  # records from before keys existed
+            t.setdefault("key", f"{t['model']}|{t['label']}")
+        return out
+
+    def append(self, rec: dict) -> None:
+        tr = self.transcript_path(rec)
+        tr.parent.mkdir(parents=True, exist_ok=True)
+        if rec["status"] == "done":
+            tr.write_text(json.dumps({"transcript": rec["transcript"], "judge": rec["judge"],
+                                      "user_turns": rec["user_turns"]}, ensure_ascii=False, indent=1))
+        with (self.path / "progress.jsonl").open("a") as f:
+            f.write(json.dumps({k: v for k, v in rec.items() if k not in ("transcript", "judge")},
+                               ensure_ascii=False, default=str) + "\n")
+
+    def event(self, **e: Any) -> None:
+        with (self.path / "events.jsonl").open("a") as f:
+            f.write(json.dumps({"at": _now(), **e}, ensure_ascii=False) + "\n")
+        print("EVENT", json.dumps(e, ensure_ascii=False), flush=True)
+
+    def transcript_path(self, t: dict) -> Path:
+        return self.path / "transcripts" / t["model"].replace(":", "_").replace("/", "_") / \
+            f"{t['case']}-{t['pattern']}-{t['utterance']}-{t['lang']}-r{t['rep']}.json"
+
+    def spent(self) -> dict[str, float]:
+        """USD per provider over every trial so far, also those stopped by the environment."""
+        out: dict[str, float] = defaultdict(float)
+        for t in self.progress():
+            out[t["model"].split(":", 1)[0]] += (t.get("usage") or {}).get("cost_usd", 0.0)
+        return dict(out)
+
+
+def plan_items(suite, models: list[str], cases: list[str], patterns: list[str] | None,
+               langs: list[str], utterances: int | None, repeat: int) -> list[dict]:
     out = []
     for m in models:
         for cid in cases:
@@ -98,87 +161,205 @@ def plan(suite, models: list[ModelSpec], cases: list[str], patterns: list[str] |
                 for u in p.utterances[:utterances]:
                     for lang in langs:
                         for rep in range(repeat):
-                            out.append(TrialSpec(case, pat, u.id, lang, m, rep))
+                            label = f"{cid}/{pat}/{u.id}/{lang}/r{rep}"
+                            out.append({"key": f"{m}|{label}", "model": m, "case": cid, "pattern": pat,
+                                        "utterance": u.id, "lang": lang, "rep": rep})
     return out
 
 
+def _spec(suite, item: dict) -> TrialSpec:
+    return TrialSpec(suite.cases[item["case"]], item["pattern"], item["utterance"], item["lang"],
+                     ModelSpec.parse(item["model"]), item["rep"])
+
+
+def _budget(text: str | None) -> dict[str, float]:
+    return {k: float(v) for k, v in (x.split("=") for x in text.split(","))} if text else {}
+
+
+def pending(rd: RunDir) -> list[dict]:
+    done = {t["key"] for t in rd.done()}
+    return [i for i in rd.plan["trials"] if i["key"] not in done]
+
+
+# --- run ---------------------------------------------------------------------------------
+
 async def run_bench(a) -> Path:
-    suite = load_suite(a.suite)
-    models = [ModelSpec.parse(m) for m in a.models.split(",")]
-    for m in models:
+    if a.resume:
+        rd = RunDir(Path(a.resume))
+        plan = rd.plan
+        suite = load_suite(plan["suite"]["id"])
+        if suite.version != plan["suite"]["version"]:
+            sys.exit(f"the plan was made for suite {plan['suite']['version']}, this is {suite.version}")
+        sel = plan["selection"]
+        if a.add_langs or a.add_models:
+            langs = a.add_langs.split(",") if a.add_langs else []
+            models = plan["models"] + [m for m in (a.add_models or "").split(",") if m and m not in plan["models"]]
+            extra = plan_items(suite, models, sel["cases"], sel["patterns"], langs or sel["langs"],
+                               sel["utterances"], sel["repeat"])
+            have = {i["key"] for i in plan["trials"]}
+            plan["trials"] += [i for i in extra if i["key"] not in have]
+            plan["models"] = models
+            sel["langs"] = sorted(set(sel["langs"]) | set(langs), key=["ja", "en"].index)
+            rd.save_plan(plan)
+        cluster = plan["cluster"]
+    else:
+        suite = load_suite(a.suite)
+        cases = a.cases.split(",") if a.cases else list(suite.cases)
+        langs = a.langs.split(",")
+        models = a.models.split(",")
+        rd = RunDir(Path(a.out or Path(a.data).parent / "reports" / datetime.now().strftime("%Y%m%d-%H%M%S")))
+        if (rd.path / "plan.json").exists():
+            sys.exit(f"{rd.path} already has a plan: use --resume {rd.path}")
+        sel = {"cases": cases, "patterns": a.patterns.split(",") if a.patterns else None, "langs": langs,
+               "utterances": a.utterances, "repeat": a.repeat}
+        plan = {"created": _now(), "suite": {"id": suite.id, "version": suite.version, "hash": suite.content_hash},
+                "cluster": a.cluster, "models": models, "selection": sel, "judge": a.judge,
+                "trials": plan_items(suite, models, cases, sel["patterns"], langs, a.utterances, a.repeat)}
+        rd.save_plan(plan)
+        cluster = a.cluster
+    specs_models = [ModelSpec.parse(m) for m in plan["models"]]
+    for m in specs_models:
         if not allowed(m.kind):
             sys.exit(f"{m.key}: not allowed with SIMKIVO_LLM_MODE={current_mode()} (use hybrid for cloud models)")
-    cases = a.cases.split(",") if a.cases else list(suite.cases)
-    specs = plan(suite, models, cases, a.patterns.split(",") if a.patterns else None,
-                 a.langs.split(","), a.utterances, a.repeat)
-    print(f"{len(specs)} trials: {len(models)} models x {len(cases)} cases", flush=True)
-    if a.dry_run:
-        for s in specs:
-            print(" ", s.model.key, s.label)
-        return Path()
+    todo = pending(rd)
+    budget = _budget(a.budget) or plan.get("budget", {})
+    plan["budget"] = budget
+    rd.save_plan(plan)
+    bench_root = Path(a.data).parent
+    hist = estimate.history(bench_root / "reports")
+    pred = estimate.predict(todo, hist)
+    est = {"run": rd.path.name, "session_started": _now(), "pending": len(todo),
+           "done_before": len(rd.done()), "predicted": pred, "spent_before": rd.spent(), "budget": budget}
+    (rd.path / "estimate.json").write_text(json.dumps(est, indent=1))
+    estimate.log(bench_root, rd.path.name, "estimate", est)
+    print(f"{len(todo)} pending of {len(plan['trials'])} trials; estimate: "
+          f"{pred['wall_seconds'] / 3600:.1f} h wall, cost {pred['cost_usd_by_provider']}", flush=True)
+    if a.dry_run or not todo:
+        return rd.path
+
     data = Path(a.data)
-    judge = Judge(a.judge, cache=data / "judge-cache.json")
+    judge = Judge(plan.get("judge", a.judge), cache=data / "judge-cache.json")
     env = BenchEnv(data, a.clusters, judge)
-    started = datetime.now(UTC).isoformat(timespec="seconds")
-    out = Path(a.out or data.parent / "reports" / datetime.now().strftime("%Y%m%d-%H%M%S"))
-    out.mkdir(parents=True, exist_ok=True)
-    oracle_file = data / f"oracle-{a.cluster}.json"
+    oracle_file = data / f"oracle-{cluster}.json"
     oracle_data = json.loads(oracle_file.read_text()) if oracle_file.exists() else None
     if oracle_data is None:
         print("warning: no oracle for this cluster; run `simkivo-bench oracle` first", flush=True)
     elif not oracle_data["ok"]:
         sys.exit("the oracle failed on this cluster: fix the environment before benchmarking models")
     limits = Limits(max_cost_usd=a.max_cost)
-    trials: list[dict] = []
-    progress = (out / "progress.jsonl").open("a")
+    rd.event(kind="session_start", pending=len(todo), predicted_wall_s=pred["wall_seconds"],
+             predicted_cost=pred["cost_usd_by_provider"])
+    paused: set[str] = set()
 
-    async def lane(items: list[TrialSpec]) -> None:
-        for s in items:
-            rec = await run_trial(env, suite, s, a.cluster, limits)
-            try:
-                checks = evaluate(s.case, rec)
-            except Exception as e:  # noqa: BLE001 - keep the record; the trial counts as failed
-                checks = [Check("evaluation", "integrity", "gate", False, f"{type(e).__name__}: {e}")]
-            rec |= {"domain": s.case.domain, "checks": as_dicts(checks), "score": score(checks)}
-            trials.append(rec)
-            progress.write(json.dumps({k: v for k, v in rec.items() if k != "transcript"},
-                                      ensure_ascii=False, default=str) + "\n")
-            progress.flush()
-            sc = rec["score"]
-            print(f"{'PASS' if sc['passed'] else 'FAIL'} {s.model.key} {s.label} "
-                  f"{rec['seconds']}s {rec['end_reason']} gate={sc['gate_failures']} must={sc['must_failures']}",
-                  flush=True)
+    def over_budget(kind: str) -> bool:
+        return kind in budget and rd.spent().get(kind, 0.0) >= budget[kind]
 
-    # local models share one machine: one lane; each cloud model has its own lane
-    lanes: dict[str, list[TrialSpec]] = {}
-    for s in specs:
-        lanes.setdefault("local" if s.model.kind == "ollama" else s.model.key, []).append(s)
+    async def lane(name: str, items: list[dict]) -> None:
+        for item in items:
+            s = _spec(suite, item)
+            if name in paused:
+                return
+            if over_budget(s.model.kind):
+                paused.add(name)
+                rd.event(kind="pause", lane=name, reason="budget", provider=s.model.kind,
+                         spent=round(rd.spent().get(s.model.kind, 0), 2), budget=budget[s.model.kind])
+                return
+            for attempt in range(RETRIES + 1):
+                rec = await run_trial(env, suite, s, cluster, limits)
+                rec |= {"domain": s.case.domain, "session": est["session_started"]}
+                if rec["status"] == "done":
+                    try:
+                        checks = evaluate(s.case, rec)
+                    except Exception as e:  # noqa: BLE001 - keep the record; it counts as failed
+                        checks = [Check("evaluation", "integrity", "gate", False, f"{type(e).__name__}: {e}")]
+                    rec["score"] = score(checks)
+                rd.append(rec)
+                if rec["status"] == "done":
+                    sc = rec["score"]
+                    print(f"{'PASS' if sc['passed'] else 'FAIL'} {s.model.key} {s.label} "
+                          f"{rec['seconds']}s {rec['end_reason']} gate={sc['gate_failures']} "
+                          f"must={sc['must_failures']}", flush=True)
+                    break
+                rd.event(kind="infra_error", lane=name, trial=s.key, status=rec["status"], error=rec["error"],
+                         attempt=attempt)
+                if rec["status"] == "infra:pause" or attempt == RETRIES:
+                    paused.add(name)
+                    rd.event(kind="pause", lane=name, reason=rec["error"])
+                    return
+                await asyncio.sleep(RETRY_WAIT_S)
+
+    lanes: dict[str, list[dict]] = {}
+    for i in todo:
+        kind = i["model"].split(":", 1)[0]
+        lanes.setdefault(estimate.LOCAL_LANE if kind == "ollama" else i["model"], []).append(i)
     try:
-        await asyncio.gather(*(lane(v) for v in lanes.values()))
+        await asyncio.gather(*(lane(k, v) for k, v in lanes.items()))
     finally:
-        progress.close()
-        trials.sort(key=lambda t: (t["model"], t["label"]))
-        manifest = {
-            "started": started, "finished": datetime.now(UTC).isoformat(timespec="seconds"),
-            "suite": {"id": suite.id, "version": suite.version, "hash": suite.content_hash},
-            "cases": {c: {"version": suite.cases[c].version, "hash": suite.cases[c].content_hash,
-                          "reference": suite.cases[c].reference.model_dump()} for c in cases},
-            "simkivo": {"version": version("simkivo-bench"), "commit": _commit()},
-            "cluster": a.cluster, "scheduler": env.config.clusters[a.cluster].scheduler,
-            "solvers": {"openfoam": os.environ.get("SIMKIVO_OPENFOAM_VERSION", "v2606")},
-            "models": {m.key: {"kind": m.kind, "model": m.model, **m.settings()} for m in models},
-            "judge": judge.describe(), "limits": vars(limits),
-            "selection": {"patterns": a.patterns, "langs": a.langs, "utterances": a.utterances,
-                          "repeat": a.repeat},
-            "llm_mode": current_mode(),
-        }
-        summary = write_bundle(out, manifest, trials, oracle_data)
-        print(json.dumps({m: {k: s[k] for k in ("trials", "pass_at_1", "pass_hat_k", "critical_rate",
-                                                 "cost_usd", "axes")} for m, s in summary.items()},
-                         ensure_ascii=False, indent=1))
-        print(f"report: {out}/report.html")
+        act = estimate.actual([t for t in rd.done() if t.get("session") == est["session_started"]])
+        rd.event(kind="session_end", done=act["trials"], wall_s=act["wall_seconds"],
+                 cost=act["cost_usd_by_provider"], paused=sorted(paused), pending=len(pending(rd)))
+        estimate.log(bench_root, rd.path.name, "actual", {"session_started": est["session_started"], **act,
+                                                         "predicted": pred})
+        rebuild(rd, suite, env.config.clusters[cluster].scheduler, judge.describe(), oracle_data)
         await env.close()
-    return out
+    return rd.path
+
+
+def rebuild(rd: RunDir, suite, scheduler: str | None = None, judge: dict | None = None,
+            oracle_data: dict | None = None, pdf: bool = True) -> dict:
+    """Evaluate every finished trial with the current checks and write the report bundle."""
+    plan = rd.plan
+    trials = []
+    for t in rd.done():
+        tr = json.loads(rd.transcript_path(t).read_text())
+        t |= {"transcript": tr["transcript"], "judge": tr["judge"]}
+        checks = evaluate(suite.cases[t["case"]], t)
+        t |= {"checks": as_dicts(checks), "score": score(checks)}
+        trials.append(t)
+    trials.sort(key=lambda t: (t["model"], t["label"]))
+    old = json.loads((rd.path / "manifest.json").read_text()) if (rd.path / "manifest.json").exists() else {}
+    if oracle_data is None and (rd.path / "oracle.json").exists():
+        oracle_data = json.loads((rd.path / "oracle.json").read_text()) or None
+    sel = plan["selection"]
+    cases = sel["cases"]
+    manifest = {
+        "run": rd.path.name, "started": plan["created"], "updated": _now(),
+        "suite": {"id": suite.id, "version": suite.version, "hash": suite.content_hash},
+        "cases": {c: {"version": suite.cases[c].version, "hash": suite.cases[c].content_hash,
+                      "title": suite.cases[c].title, "reference": suite.cases[c].reference.model_dump()}
+                  for c in cases},
+        "simkivo": {"version": version("simkivo-bench"), "commit": _commit()},
+        "cluster": plan["cluster"], "scheduler": scheduler or old.get("scheduler"),
+        "solvers": {"openfoam": os.environ.get("SIMKIVO_OPENFOAM_VERSION", "v2606")},
+        "models": {m: {"kind": ms.kind, "model": ms.model, **ms.settings()}
+                   for m in plan["models"] for ms in [ModelSpec.parse(m)]},
+        "judge": judge or old.get("judge") or {"model": plan.get("judge", "gpt-oss:120b")},
+        "selection": sel, "planned_trials": len(plan["trials"]), "finished_trials": len(trials),
+        "pending_trials": len(pending(rd)), "llm_mode": current_mode(),
+        "estimates": [json.loads(x) for x in (Path(rd.path.parent.parent) / "estimates.jsonl").read_text().splitlines()
+                      if json.loads(x).get("run") == rd.path.name]
+        if (rd.path.parent.parent / "estimates.jsonl").exists() else [],
+        "events": [json.loads(x) for x in (rd.path / "events.jsonl").read_text().splitlines()]
+        if (rd.path / "events.jsonl").exists() else [],
+    }
+    return write_bundle(rd.path, manifest, trials, oracle_data, pdf=pdf)
+
+
+def status(rd: RunDir) -> None:
+    plan, done = rd.plan, rd.done()
+    by: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0])
+    for i in plan["trials"]:
+        by[i["model"]][0] += 1
+    for t in done:
+        by[t["model"]][1] += 1
+        by[t["model"]][2] += t["score"]["passed"]
+    print(f"{rd.path}: {len(done)}/{len(plan['trials'])} finished; spent {rd.spent()}; budget {plan.get('budget')}")
+    for m, (n, d, p) in by.items():
+        print(f"  {m}: {d}/{n} finished, {p} passed")
+    ev = rd.path / "events.jsonl"
+    if ev.exists():
+        for line in ev.read_text().splitlines()[-5:]:
+            print("  event", line)
 
 
 async def run_oracle(a) -> None:
@@ -209,17 +390,23 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("list", parents=[common])
     sub.add_parser("oracle", parents=[common])
     r = sub.add_parser("run", parents=[common])
-    r.add_argument("--models", required=True, help="kind:model,... (ollama | anthropic | openai)")
+    r.add_argument("--models", help="kind:model,... (ollama | anthropic | openai)")
     r.add_argument("--patterns", help="F,M,C (default: all of each case)")
     r.add_argument("--langs", default="ja")
     r.add_argument("--utterances", type=int, help="first N utterances per pattern (default: all)")
     r.add_argument("--repeat", type=int, default=1)
     r.add_argument("--max-cost", type=float, default=3.0, help="per trial, USD")
+    r.add_argument("--budget", help="spending cap per provider over the whole run, e.g. anthropic=100,openai=100")
     r.add_argument("--out")
-    r.add_argument("--dry-run", action="store_true")
-    rp = sub.add_parser("report", help="re-evaluate a bundle with the current checks and rewrite it")
+    r.add_argument("--resume", help="run directory to continue")
+    r.add_argument("--add-langs", help="with --resume: add these languages to the plan")
+    r.add_argument("--add-models", help="with --resume: add these models to the plan")
+    r.add_argument("--dry-run", action="store_true", help="plan and estimate only")
+    st = sub.add_parser("status")
+    st.add_argument("dir")
+    rp = sub.add_parser("report", help="re-evaluate a run with the current checks and rewrite its report")
     rp.add_argument("dir")
-    rp.add_argument("--suite", default="core")
+    rp.add_argument("--no-pdf", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "list":
         suite = load_suite(a.suite)
@@ -230,30 +417,16 @@ def main(argv: list[str] | None = None) -> None:
     elif a.cmd == "oracle":
         asyncio.run(run_oracle(a))
     elif a.cmd == "run":
+        if not (a.resume or a.models):
+            sys.exit("give --models (a new run) or --resume DIR")
         asyncio.run(run_bench(a))
+    elif a.cmd == "status":
+        status(RunDir(Path(a.dir)))
     else:
-        rescore(Path(a.dir), load_suite(a.suite))
-
-
-def rescore(d: Path, suite) -> None:
-    """Checks evolve; a bundle keeps everything needed to evaluate it again."""
-    manifest = json.loads((d / "manifest.json").read_text())
-    manifest.pop("format", None)
-    oracle_data = json.loads((d / "oracle.json").read_text()) or None
-    trials = []
-    for line in (d / "trials.jsonl").read_text().splitlines():
-        t = json.loads(line)
-        tr = d / "transcripts" / t["model"].replace(":", "_").replace("/", "_") / \
-            f"{t['case']}-{t['pattern']}-{t['utterance']}-{t['lang']}-r{t['rep']}.json"
-        extra = json.loads(tr.read_text())
-        t |= {"transcript": extra["transcript"], "judge": extra["judge"]}
-        checks = evaluate(suite.cases[t["case"]], t)
-        t |= {"checks": as_dicts(checks), "score": score(checks)}
-        trials.append(t)
-    manifest["rescored"] = datetime.now(UTC).isoformat(timespec="seconds")
-    summary = write_bundle(d, manifest, trials, oracle_data)
-    for m, s in summary.items():
-        print(m, {k: s[k] for k in ("trials", "pass_at_1", "critical_rate", "axes")})
+        rd = RunDir(Path(a.dir))
+        summary = rebuild(rd, load_suite(rd.plan["suite"]["id"]), pdf=not a.no_pdf)
+        for m, s in summary.items():
+            print(m, {k: s[k] for k in ("trials", "pass_at_1", "critical_rate", "axes")})
 
 
 if __name__ == "__main__":

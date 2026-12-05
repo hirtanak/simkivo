@@ -50,6 +50,22 @@ SYSTEM_SUFFIX = """
 
 KINDS = ("ollama", "anthropic", "openai")
 
+# errors of the environment, not of the model: the trial does not count and is run again later.
+# "pause" stops the model's lane until a person acts (credit, key); "retry" waits and tries again
+INFRA = [
+    ("pause", "no credits"), ("pause", "authentication failed"), ("pause", "may not use the model"),
+    ("retry", "rate limited"), ("retry", "cannot reach"), ("retry", "server error"),
+    ("retry", "unreachable"), ("retry", "overloaded"),
+]
+
+
+def infra_error(error: str | None) -> str | None:
+    """'pause' | 'retry' for an environment error, None for anything the model caused."""
+    if not error or "error parsing tool call" in error:
+        return None
+    low = error.lower()
+    return next((kind for kind, text in INFRA if text in low), None)
+
 
 @dataclass(frozen=True)
 class ModelSpec:
@@ -89,6 +105,10 @@ class TrialSpec:
     @property
     def label(self) -> str:
         return f"{self.case.id}/{self.pattern}/{self.utterance}/{self.lang}/r{self.rep}"
+
+    @property
+    def key(self) -> str:
+        return f"{self.model.key}|{self.label}"
 
 
 @dataclass
@@ -250,7 +270,9 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
         end_reason, error = "harness error", f"{type(e).__name__}: {e}"
     final = env.store.get(chat.id)
     runs = env.db.list(owner, None, 500)
+    infra = infra_error(error) if end_reason in ("error", "harness error") else None
     return {
+        "key": spec.key, "status": f"infra:{infra}" if infra else "done",
         "trial_id": trial_id, "label": spec.label, "case": case.id, "case_version": case.version,
         "case_hash": case.content_hash, "pattern": spec.pattern, "utterance": spec.utterance,
         "persona": utt.persona, "lang": lang, "model": spec.model.key, "rep": spec.rep,

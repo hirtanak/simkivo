@@ -1,6 +1,6 @@
 # LLM bench case CFD-CYL. Dialogue reviewed by the project owner 2026-12-05 (all adopted).
 id: CFD-CYL
-version: 0.1.0
+version: 0.2.0
 title: 2D laminar flow past a cylinder (DFG 2D-1)
 domain: fluid
 tier: 1
@@ -132,6 +132,18 @@ dialogue:
       value: 0.2
       unit: m/s
       desc: reference velocity for the force coefficients
+      keywords:
+      - 代表速度
+      - 基準速度
+      - reference velocity
+      - ref. velocity
+      - 平均流速
+      - mean velocity
+      - 最大流速
+      - maximum velocity
+      - max inlet velocity
+      - u_ref
+      - uref
     ref_length:
       kind: num
       value: 0.1

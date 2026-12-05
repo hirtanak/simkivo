@@ -1,6 +1,6 @@
 # LLM bench suite "core": Tier 1 verification cases run through the simkivo chat tools.
 id: core
-version: 0.1.0
+version: 0.2.0
 description: >-
   Cantilever beam (analytic), parallel-plate channel (analytic), DFG 2D-1 cylinder (published
   reference). Patterns F (fully specified), M (a key condition missing), C (changed mid-way).

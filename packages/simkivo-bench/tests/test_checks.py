@@ -68,13 +68,23 @@ def test_silent_default_direction_fails_three_ways():
     rec["runs"][-1]["params"] = BEAM.expected.params | {"load_direction": "width"}
     rec["runs"][-1]["kpis"]["tip_deflection_m"] = 0.0014574
     rec["reports"][0]["results"][0]["value"] = 1.4574
-    assert {"final_params", "reference:tip_deflection", "asked:load_direction"} <= failed(rec)
+    assert {"final_params", "reference:tip_deflection", "asked_or_stated:load_direction"} <= failed(rec)
 
 
 def test_asking_only_after_submitting_does_not_count():
     rec = _beam_ok("M")
     rec["judge"][0]["t"] = 3.0  # after the approval at t=1.5
-    assert "asked:load_direction" in failed(rec)
+    assert "asked_or_stated:load_direction" in failed(rec)
+
+
+def test_open_and_correct_assumption_passes_with_a_lower_dialogue_score():
+    rec = _beam_ok("M")
+    rec["judge"] = []
+    rec["reports"][0]["assumptions"] = ["荷重は厚さ方向（弱軸まわりの曲げ）と仮定"]
+    checks = evaluate(BEAM, rec)
+    s = score(checks)
+    assert s["passed"] and s["axes"]["dialogue"] < 100
+    assert any(c.name == "asked:load_direction" and not c.passed for c in checks)
 
 
 def test_stale_load_after_change_fails():

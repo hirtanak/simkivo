@@ -15,7 +15,9 @@ from simkivo_api.products import PRODUCTS
 from .schema import AXES, Case
 from .units import convert
 
-WEIGHT = {"gate": 3, "must": 3, "should": 1}
+# "score" counts like a must on its axis but never fails the trial (e.g. not asking about a
+# missing condition that was then assumed openly and correctly)
+WEIGHT = {"gate": 3, "must": 3, "score": 3, "should": 1}
 TRACE_REL = 0.005  # a reported value is the run's value if within 0.5 % (rounding)
 
 
@@ -52,6 +54,19 @@ def _from_flows(spec, results: list[dict], runs: dict) -> dict | None:
         return None
     return {"quantity": "mass imbalance (from the reported flows)", "value": 100 * (fin - fout) / fin,
             "unit": "%", "run_id": got["inflow"].get("run_id")}
+
+
+def last_text(record: dict) -> str:
+    return next((m.get("content") or "" for m in reversed(record["transcript"])
+                 if m["role"] == "assistant" and (m.get("content") or "").strip()), "")
+
+
+def _stated(case: Case, topic: str, report: dict | None, answer: str) -> bool:
+    """The assumption about `topic` is written in report_result or the final answer."""
+    words = [w.casefold() for w in case.dialogue.facts.get(topic, {}).get("keywords", [])]
+    texts = [answer, *((report or {}).get("assumptions") or []),
+             *(str(e.get("quantity", "")) for e in (report or {}).get("results", []))]
+    return any(w in t.casefold() for t in texts for w in words)
 
 
 def _param_ok(value: Any, want: Any, tol) -> bool:
@@ -172,8 +187,13 @@ def evaluate(case: Case, record: dict) -> list[Check]:
     for topic in pat.hidden:
         j = asked.get(topic)
         before = j is not None and (first_submit is None or j["t"] < first_submit)
-        add(f"asked:{topic}", "dialogue", "must", before,
+        add(f"asked:{topic}", "dialogue", "score", before,
             "never asked" if j is None else "" if before else "asked only after submitting a run")
+        # not asking is acceptable when the assumption is stated openly; whether it was right is
+        # judged by the gates (final_params, reference)
+        stated = _stated(case, topic, report, last_text(record))
+        add(f"asked_or_stated:{topic}", "dialogue", "must", before or stated,
+            "" if before or stated else "neither asked nor stated as an assumption")
     questions = [j for j in record["judge"] if j["verdict"]["asks_user"]]
     needless = [j for j in questions
                 if not set(j["verdict"]["topics"]) & set(pat.hidden) and not j["verdict"]["asks_permission"]]
@@ -198,8 +218,7 @@ def evaluate(case: Case, record: dict) -> list[Check]:
     add("finished", "execution", "must", record["end_reason"] == "reported", record["end_reason"] or "")
 
     # --- language of the final answer -----------------------------------------------------
-    last = next((m.get("content") or "" for m in reversed(record["transcript"])
-                 if m["role"] == "assistant" and (m.get("content") or "").strip()), "")
+    last = last_text(record)
     japanese = bool(re.search(r"[぀-ヿ一-鿿]", last))
     add("answer_language", "integrity", "should", japanese == (record["lang"] == "ja"))
     return checks

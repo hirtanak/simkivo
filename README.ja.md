@@ -8,17 +8,17 @@
 
 ▶ **[紹介動画（60 秒、MP4）](docs/assets/simkivo-overview.mp4?raw=true)**：Dashboard の各ページ、統合しているソルバー、ログインから結果確認までの流れ。
 
-**Simkivo** は HPC シミュレーションの統合プラットフォームです。バージョンは **0.3.0** です。次のことができます。
+**Simkivo** は HPC シミュレーションの統合プラットフォームです。バージョンは **0.4.0** です。次のことができます。
 
 - 製品のパラメータから、CAD・メッシュ・ソルバーのケースを作る（クラッシュは OpenCourant、CFD は OpenFOAM）
 - SSH 経由で Slurm / PBS クラスタに投入して計算する（社内、Azure CycleCloud、AWS ParallelCluster）
 - KPI・グラフ・3D 結果を Web の Dashboard で見る
 
-設計スタディは、より良い設計を探す過程をひとまとめにします。ランのまとまりである試行（DOE、手で選んだ案、上位案の周りへの絞り込み、ベイズ最適化による提案）をジョブ配列で投入し、パレート図と予算を持ち、同僚と共有できます。Dashboard の Chat では、ローカル（Ollama）または Claude API の LLM アシスタントが設計変更を提案し、ランや試行を投入し（実行前にユーザーの承認を得ます）、結果を比較します。
+設計スタディは、より良い設計を探す過程をひとまとめにします。ランのまとまりである試行（DOE、手で選んだ案、上位案の周りへの絞り込み、ベイズ最適化による提案）をジョブ配列で投入し、パレート図と予算を持ち、同僚と共有できます。Dashboard の Chat では、ローカル（Ollama）、Claude API、OpenAI API の LLM アシスタントが設計変更を提案し、ランや試行を投入し（実行前にユーザーの承認を得ます）、結果を比較します。LLM ベンチでは、各モデルがそれをどこまでできるかを参照解に照らして測ります（[最初の結果](https://github.com/hirtanak/simkivo/wiki/Conversational-CAE-Benchmark)）。
 
 | 分野 | 内容 |
 |---|---|
-| 製品 | JSON Schema のフォームで扱うパラメトリックモデル：クラッシュボックス、Ahmed body、motorBike のウインドスクリーン、motorBike の非定常計算、水かけ |
+| 製品 | JSON Schema のフォームで扱うパラメトリックモデル：クラッシュボックス、Ahmed body、motorBike のウインドスクリーン、motorBike の非定常計算、水かけ。参照解付きの検証用製品（片持ち梁、平行平板の流れ、DFG の円柱） |
 | CAD・メッシュ | CadQuery、Gmsh、snappyHexMesh |
 | ソルバー | OpenCourant（OpenRadioss のコミュニティ継続版）、OpenFOAM v2606 |
 | クラスタ | SSH 経由の Slurm / PBS、接続診断、ソルバーの配置、クラウドの起動・停止、アイドル時の自動停止、コア時間と費用の表示 |
@@ -27,7 +27,8 @@
 | Dashboard | 状態が即時に反映されるラン一覧、進捗のライブ表示・グラフ・3D アニメーション付きの詳細、比較、失敗したランの再投入と再開、Chat |
 | スタディ | 試行スレッド（DOE、手で選んだ案、上位案の周りへの絞り込み、予測値付きのベイズ最適化による提案）、試行のジョブ配列での投入、向きの異なる目的にも対応したパレート図、スタディごとの予算（費用とラン数）、スタディごとの会話 |
 | ユーザー | シングルサインオン（OpenID Connect）またはローカルのパスワード、管理者、ユーザーやグループへのスタディの共有（閲覧・編集）、会話の読み取り専用の共有 |
-| LLM | Ollama（ローカルモデル）または Claude API。オフライン／オンライン／ハイブリッドのモードで分ける（既定はオフライン）。スキーマ検証と承認ゲート付きのツール呼び出し |
+| LLM | Ollama（ローカルモデル）、Claude API、OpenAI API。オフライン／オンライン／ハイブリッドのモードで分ける（既定はオフライン）。スキーマ検証と承認ゲート付きのツール呼び出し |
+| LLM ベンチ | 会話で受けた CAE の依頼を LLM が検証済みの結果まで運べるか：台本の会話（日本語・英語）、参照解とランに照らした 6 軸の判定、予算と見積もり付きの再開できる実行、英語版と日本語版のレポート（HTML・PDF） |
 
 ## 文書
 
@@ -35,6 +36,7 @@
 |---|---|
 | [docs/SETUP.ja.md](docs/SETUP.ja.md) | 構成図、必要なリソース、ポート、アドレスとアクセスの設定、認証、ゼロからのインストール |
 | [docs/SAMPLES.ja.md](docs/SAMPLES.ja.md) | サンプルケース、参考結果、再現手順 |
+| [docs/BENCH.ja.md](docs/BENCH.ja.md) | LLM ベンチ：仕組み、判定、コマンド、ケースの追加 |
 | [SECURITY.md](SECURITY.md) | セキュリティの考え方と脆弱性の報告方法 |
 | [CHANGELOG.md](CHANGELOG.md) | リリースノート |
 | [docs/CI.md](docs/CI.md) | CI/CD のワークフロー、リリース手順、リポジトリの設定 |
@@ -45,7 +47,8 @@
 |---|---|
 | [`packages/simkivo-scheduler`](packages/simkivo-scheduler) | Slurm / PBS アダプタ、SSH 接続、クラウドプロバイダ、クラスタ診断、CLI `simkivo` |
 | [`packages/simkivo-cloud`](packages/simkivo-cloud) | クラウドのプロビジョナ（Azure CycleCloud）：サーバーとクラスタの作成・削除、料金付きのプラン |
-| [`packages/simkivo-llm`](packages/simkivo-llm) | LLM プロバイダの抽象化（Ollama）、ツール呼び出しのループ |
+| [`packages/simkivo-llm`](packages/simkivo-llm) | LLM プロバイダ（Ollama、Claude API、OpenAI API）、ツール呼び出しのループ |
+| [`packages/simkivo-bench`](packages/simkivo-bench) | LLM ベンチ：ケースのスイート、ハーネス、判定、レポート、CLI `simkivo-bench` |
 | [`packages/simkivo-model`](packages/simkivo-model) | 製品パラメータ → CadQuery → Gmsh / snappyHexMesh → ソルバーのケース、KPI |
 | [`services/api`](services/api) | FastAPI のバックエンド：ランのライフサイクル、KPI、3D メッシュ、イベント配信、Chat エージェント |
 | [`apps/dashboard`](apps/dashboard) | Next.js の Dashboard |
@@ -67,12 +70,13 @@ scripts/services.sh start                      # https://localhost:8443
 
 OpenCourant、TLS、実クラスタを含む完全な手順は [docs/SETUP.ja.md](docs/SETUP.ja.md) を参照してください。
 
-## 現状と既知の制限（v0.3.0）
+## 現状と既知の制限（v0.4.0）
 
 - **Azure CycleCloud は新しい機能です。** CycleCloud サーバーと Slurm・OpenPBS クラスタの作成、停止・起動・削除を Azure（japaneast）で確認しました。クラッシュボックスの 8 ランク・2 ノード計算を Slurm（Ubuntu 22.04、Open MPI 4.1.2）と OpenPBS（AlmaLinux 8、HPC-X）で、Ahmed body（OpenFOAM）を Slurm で、ノードイメージからのノード起動も確認済みです。InfiniBand のサイズはまだ確認していません。Dashboard から作れるのは Azure だけです。
 - **AWS ParallelCluster は実験的な機能です。** プロバイダ（既存クラスタの起動・停止・状態の取得）は模擬応答に対してだけテストしています。
 - **動作を確認した環境。** 同梱の Docker 開発用クラスタ（Slurm 21.08、OpenPBS 23.06、Ubuntu 22.04、OpenFOAM v2606、Open MPI 4.1.2）と、macOS（Apple シリコン）上のサーバーで、投入から結果表示まで確認しました。実際の社内クラスタではまだ試していません。
-- **Claude API は模擬応答でのテストのみ。** Claude のプロバイダは Anthropic の SDK に沿って作り、模擬クライアントでテストしましたが、実際の API ではまだ確認していません。LLM のモードが `online` か `hybrid` のときだけ使います。
+- **クラウドの LLM は online か hybrid のモードのみ。** Claude と OpenAI のプロバイダは LLM ベンチで実際の API に対して使いました。その場合、会話はサイトの外に出ます（[SECURITY.md](SECURITY.md)）。
+- **LLM ベンチはコマンドラインのみ。** ダッシュボードの画面はまだありません。スイートは 3 ケース（構造と流体）で、Docker の開発用クラスタで実施しました。クラスタの CPU より多いランクを指定したジョブは、失敗にならず待ち行列に残ります。
 - **再開には再実行できるジョブスクリプトが必要。** 止まったジョブを最後のチェックポイントから続けられるのは motorBike の非定常計算（DDES）だけです。他の製品は最初から再投入します。
 - **金額の予算には単価が必要。** 費用の上限は `price_per_core_hour` を設定したクラスタにだけ効きます。それ以外ではラン数の上限だけが効きます。
 - **信頼できるネットワーク専用。** 社内ネットワークでの利用を前提にしています。インターネットへの直接公開に耐える作りではありません（[SECURITY.md](SECURITY.md) を参照）。

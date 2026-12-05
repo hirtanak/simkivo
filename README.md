@@ -8,17 +8,17 @@
 
 ▶ **[Overview video (60 s, MP4)](docs/assets/simkivo-overview.mp4?raw=true)**: dashboard pages, integrated solvers, and a run from login to results.
 
-**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.3.0**. It:
+**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.4.0**. It:
 
 - turns product parameters into CAD, meshes and solver cases: OpenCourant for crash, OpenFOAM for CFD
 - runs them on Slurm or PBS clusters over SSH: on-premises, Azure CycleCloud or AWS ParallelCluster
 - shows KPIs, charts and 3D results in a web dashboard
 
-Design studies keep the search for a better design together: trials of runs (a DOE, hand-picked designs, a refinement around the best ones, or designs suggested by Bayesian optimisation), sent as job arrays, with a Pareto view and a budget, and shared with colleagues. An LLM chat assistant, local (Ollama) or the Claude API, can propose design changes, submit runs and trials (after your approval) and compare the results.
+Design studies keep the search for a better design together: trials of runs (a DOE, hand-picked designs, a refinement around the best ones, or designs suggested by Bayesian optimisation), sent as job arrays, with a Pareto view and a budget, and shared with colleagues. An LLM chat assistant, local (Ollama), the Claude API or the OpenAI API, can propose design changes, submit runs and trials (after your approval) and compare the results. The LLM bench measures how well each model does that, against reference solutions ([first results](https://github.com/hirtanak/simkivo/wiki/Conversational-CAE-Benchmark)).
 
 | Area | What it does |
 |---|---|
-| Products | Parametric models with JSON Schema forms: crash box, Ahmed body, motorBike windscreen, transient motorBike, water splash |
+| Products | Parametric models with JSON Schema forms: crash box, Ahmed body, motorBike windscreen, transient motorBike, water splash; verification products with reference solutions (cantilever beam, parallel-plate channel, DFG cylinder) |
 | CAD and mesh | CadQuery, Gmsh, snappyHexMesh |
 | Solvers | OpenCourant (OpenRadioss community continuation), OpenFOAM v2606 |
 | Clusters | Slurm and PBS over SSH, readiness check, solver deployment, cloud start and stop, idle stop, core-hour and cost display |
@@ -27,7 +27,8 @@ Design studies keep the search for a better design together: trials of runs (a D
 | Dashboard | Run list with live state, run detail with live progress, charts and 3D animations, comparison, retry and resume of failed runs, chat |
 | Studies | Studies with trial threads (DOE, hand-picked, refine around the best, suggested by Bayesian optimisation with predicted KPIs), trials as job arrays, Pareto front for objectives in either direction, per-study budget (cost and run count), chats per study |
 | Users | Single sign-on (OpenID Connect) or local passwords, administrators, studies shared with users or groups as viewer or editor, chats shared read-only |
-| LLM | Ollama (local models) or the Claude API, kept apart by an offline / online / hybrid mode (offline by default); tool calling with schema validation and approval gates |
+| LLM | Ollama (local models), the Claude API or the OpenAI API, kept apart by an offline / online / hybrid mode (offline by default); tool calling with schema validation and approval gates |
+| LLM bench | How well LLMs run a CAE request from a conversation to a verified result: scripted conversations (Japanese / English), checks on six axes against reference solutions and the runs, resumable runs with budgets and estimates, reports in English and Japanese (HTML, PDF) |
 
 ## Documentation
 
@@ -35,6 +36,7 @@ Design studies keep the search for a better design together: trials of runs (a D
 |---|---|
 | [docs/SETUP.md](docs/SETUP.md) | Architecture, required resources, ports, address and access settings, authentication, installation from scratch |
 | [docs/SAMPLES.md](docs/SAMPLES.md) | The sample cases, reference results and how to reproduce them |
+| [docs/BENCH.md](docs/BENCH.md) | The LLM bench: how it works, scoring, commands, adding a case |
 | [SECURITY.md](SECURITY.md) | Security model and how to report a vulnerability |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
 | [docs/CI.md](docs/CI.md) | CI/CD workflows, releases and repository settings |
@@ -45,7 +47,8 @@ Design studies keep the search for a better design together: trials of runs (a D
 |---|---|
 | [`packages/simkivo-scheduler`](packages/simkivo-scheduler) | Slurm and PBS adapters, SSH transport, cloud providers, cluster check, CLI `simkivo` |
 | [`packages/simkivo-cloud`](packages/simkivo-cloud) | Cloud provisioners (Azure CycleCloud): create and delete servers and clusters, plans with prices |
-| [`packages/simkivo-llm`](packages/simkivo-llm) | LLM provider abstraction (Ollama), tool-calling loop |
+| [`packages/simkivo-llm`](packages/simkivo-llm) | LLM providers (Ollama, Claude API, OpenAI API), tool-calling loop |
+| [`packages/simkivo-bench`](packages/simkivo-bench) | LLM bench: suites of cases, harness, checks, reports, CLI `simkivo-bench` |
 | [`packages/simkivo-model`](packages/simkivo-model) | Product parameters → CadQuery → Gmsh / snappyHexMesh → solver cases, KPIs |
 | [`services/api`](services/api) | FastAPI backend: run lifecycle, KPIs, 3D meshes, live events, chat agent |
 | [`apps/dashboard`](apps/dashboard) | Next.js dashboard |
@@ -67,12 +70,13 @@ scripts/services.sh start                      # https://localhost:8443
 
 See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant, TLS and real clusters.
 
-## Status and known limitations (v0.3.0)
+## Status and known limitations (v0.4.0)
 
 - **Azure CycleCloud is new.** Creating a CycleCloud server and Slurm and OpenPBS clusters, stopping, starting and deleting them have been tested in Azure (japaneast), with the crash box on 8 ranks over 2 nodes on Slurm (Ubuntu 22.04, Open MPI 4.1.2) and OpenPBS (AlmaLinux 8, HPC-X), the Ahmed body (OpenFOAM) on Slurm, and nodes booted from a prebuilt node image. InfiniBand sizes are not verified yet. Only Azure can be created from the dashboard.
 - **AWS ParallelCluster is experimental.** Its provider (start, stop and status of an existing cluster) has only been tested against mocked responses.
 - **Verified environment.** End-to-end runs have been verified on the bundled Docker development clusters (Slurm 21.08, OpenPBS 23.06, Ubuntu 22.04, OpenFOAM v2606, Open MPI 4.1.2) with the server on macOS (Apple silicon). Real on-premises clusters have not been tried yet.
-- **Claude API tested with mocked responses.** The Claude provider follows the Anthropic SDK and is covered by tests with a mocked client; a run against the real API is still to be done. It is used only in the `online` or `hybrid` LLM mode.
+- **Cloud LLMs only in the online or hybrid mode.** The Claude and OpenAI providers were used against the real APIs in the LLM bench; conversations then leave the site (see [SECURITY.md](SECURITY.md)).
+- **LLM bench from the command line.** There is no dashboard page for it yet. Its suite has three cases (structural and CFD) and has been run on the Docker development cluster; a job asking for more ranks than a cluster has waits in the queue instead of failing.
 - **Resume needs a restartable job script.** Only the transient motorBike (DDES) continues a stopped job from its last checkpoint; other products are retried from scratch.
 - **Study budgets in money need a price.** The cost limit applies to clusters with `price_per_core_hour`; elsewhere only the run limit applies.
 - **Trusted network only.** Simkivo is designed for a trusted internal network. It is not hardened for direct exposure to the Internet (see [SECURITY.md](SECURITY.md)).

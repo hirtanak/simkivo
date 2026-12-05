@@ -11,6 +11,9 @@ Turns product parameters (JSON) into case directories a solver can run: CAD (Cad
 | `motorbike-screen` windscreen on the tutorial motorBike | CadQuery screen (length, rake, width) replacing the tutorial's | snappyHexMesh | simpleFoam, forces per part (screen, rider, helmet) | Cd, Cl, part Cd |
 | `motorbike-les` transient motorBike | Tutorial geometry | snappyHexMesh, 806k cells | pimpleFoam DDES, adaptive time step | Mean and RMS Cd, Cl, dominant lift frequency, Strouhal number |
 | `motorbike-splash` water dumped on the motorBike | Tutorial geometry | Dynamic interface refinement | interFoam (VOF) | Peak downward load, time of peak, impulse |
+| `bench-beam` cantilever with an end load (LLM bench) | Block, plane stress | blockMesh, 20 cells through the depth | solidDisplacementFoam, stops on the residual, always 1 rank; reactions from equilibrium | Tip deflection, reaction, root moment |
+| `bench-channel` laminar flow between parallel plates (LLM bench) | 2D channel | blockMesh | simpleFoam (laminar) | Pressure drop between two sections, flow balance |
+| `bench-cylinder` 2D laminar flow past a cylinder (LLM bench, DFG 2D-1) | Channel with a cylinder | Gmsh, boundary-layer quads, extruded one cell, gmshToFoam | simpleFoam (laminar), parabolic inlet | Cd, Cl (chosen reference velocity and length), force per depth, front-rear pressure difference |
 
 ```bash
 simkivo-model schema crashbox                 # JSON Schema of the parameters (UI forms, LLM tools)

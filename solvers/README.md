@@ -50,6 +50,7 @@ For x86_64 the SHA-256 of `OpenCourant_linux64.zip` is `6cb419677ca36d73acb96218
 
 | Script | Purpose | Size (reference) |
 |---|---|---|
+| `openfoam/run_case.sh` | Runs a self-contained case written by simkivo-model (its own `Allrun`, sourced with OpenFOAM's RunFunctions; `NP` = ranks). Used by the LLM-bench products | seconds to about 2 min |
 | `openfoam/run_external_aero.sh` + `obj_merge.py` | Steady external aero (simpleFoam). Either a given body (Ahmed) or the tutorial motorBike with parts replaced (`AERO_BASE=motorbike-tutorial`); forces per part (`AERO_PART_FORCES`) and refinement per part (`AERO_REGION_LEVELS`) | about 360k cells, 3 to 5 min on 4 ranks |
 | `openfoam/run_motorbike_les.sh` | 10 s DDES based on `pisoFoam/LES/motorBike` (pimpleFoam, adaptive time step, restartable from checkpoints every 0.5 s); planes, body and vortex surfaces for animation; time averaging from 2 s | 806k cells, 6.5 h on 8 ranks, about 1 GB of output; submit with a 24 h walltime |
 | `openfoam/run_motorbike_splash.sh` | Water dumped on the motorBike, based on `interFoam/RAS/motorBike` (VOF, dynamic refinement at the interface); water surface every 0.02 s, forces on the bike and the rider | 30k to 75k cells, 24 min on 5 ranks for 2 s. **Keep the x-slab (hierarchical) decomposition**: a different decomposition on 8 ranks diverged at t = 0.41 s |

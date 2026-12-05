@@ -11,6 +11,9 @@
 | `motorbike-screen` チュートリアルの motorBike のウインドスクリーン | CadQuery のスクリーン（長さ・傾斜角・幅）で元のものを置き換え | snappyHexMesh | simpleFoam、部品ごとの力（スクリーン・ライダー・ヘルメット） | Cd、Cl、部品ごとの Cd |
 | `motorbike-les` motorBike の非定常計算 | チュートリアルの形状 | snappyHexMesh、81 万セル | pimpleFoam の DDES、可変時間刻み | 平均・RMS の Cd、Cl、揚力の卓越周波数、ストローハル数 |
 | `motorbike-splash` motorBike に水をかける | チュートリアルの形状 | 水面に合わせた動的細分化 | interFoam（VOF） | 下向き荷重のピーク、その時刻、力積 |
+| `bench-beam` 先端荷重の片持ち梁（LLM ベンチ） | 直方体、平面応力 | blockMesh、深さ方向 20 セル | solidDisplacementFoam、残差で停止、常に 1 ランク。反力はつり合いから | 先端変位、反力、根元のモーメント |
+| `bench-channel` 平行平板間の層流（LLM ベンチ） | 2 次元の流路 | blockMesh | simpleFoam（層流） | 2 断面間の圧力損失、流量の収支 |
+| `bench-cylinder` 円柱まわりの 2 次元層流（LLM ベンチ、DFG 2D-1） | 円柱のある流路 | Gmsh、境界層の四角形、1 セル押し出し、gmshToFoam | simpleFoam（層流）、放物線の入口 | Cd、Cl（代表速度・長さを指定）、奥行きあたりの力、前後の圧力差 |
 
 ```bash
 simkivo-model schema crashbox                          # LLM ツールや UI フォーム向けの JSON Schema

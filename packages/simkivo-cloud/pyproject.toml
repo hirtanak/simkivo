@@ -1,6 +1,6 @@
 [project]
 name = "simkivo-cloud"
-version = "0.3.0"
+version = "0.4.0"
 description = "Create and manage cloud HPC clusters for Simkivo (Azure CycleCloud; AWS pluggable)"
 requires-python = ">=3.12"
 license = "GPL-3.0-only"

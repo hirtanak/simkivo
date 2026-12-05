@@ -60,6 +60,7 @@ simkivo submit dev-pbs --name motorbike --ntasks 4 --wait -- \
 |---|---|---|
 | `openfoam/run_motorbike_les.sh` | 物理時間 10 秒の DDES（`pisoFoam/LES/motorBike` が元。pimpleFoam、Courant 数に応じた可変時間刻み、0.5 秒ごとのチェックポイントから再開可能）。断面・車体・渦の等値面をアニメーション用に出力し、2 秒以降を時間平均する | 約 81 万セル、8 並列、最大 Courant 数 1.5 で 6.5 時間（52,024 ステップ）。出力は約 1 GB。ジョブの制限時間は 24 時間で投入する（クラスタの既定 30 分では打ち切られる） |
 | `openfoam/run_motorbike_splash.sh` | motorBike に水をかける（`interFoam/RAS/motorBike` が元。VOF、界面に合わせた動的細分化）。水面を 0.02 秒ごとに等値面として出力し、バイク全体とライダーにかかる力を記録する。水の塊の位置・格子細分化の上限は環境変数で変えられる | 3〜7 万セル（動的）、5 並列で物理時間 2 秒が 24 分。**分割は x 方向の hierarchical（チュートリアルと同じ）にすること**。scotch・8 並列では t=0.41 s で発散した |
+| `openfoam/run_case.sh` | simkivo-model が書いた自己完結のケースを実行する（ケースの `Allrun` を OpenFOAM の RunFunctions とともに読み込む。`NP` = ランク数）。LLM ベンチの製品が使う | 数秒〜約 2 分 |
 | `openfoam/run_external_aero.sh` + `obj_merge.py` | チュートリアルのバイクから部品を差し替えて定常計算する（`AERO_BASE=motorbike-tutorial`）。部品ごとの力（`AERO_PART_FORCES`）と、部品ごとの細分化レベル（`AERO_REGION_LEVELS`）を指定できる | 約 36 万セル、4 並列で 3〜5 分 |
 
 **注意**：OpenFOAM のチュートリアルの controlDict は、関数オブジェクトを直接書いている場合がある。`system/forceCoeffs` などの別ファイルを書き換えても**反映されない**。必ず `foamDictionary -entry functions/<name>/...` で controlDict 側を変更し、反映されたか確認すること（Ahmed の Cd を誤った原因）。

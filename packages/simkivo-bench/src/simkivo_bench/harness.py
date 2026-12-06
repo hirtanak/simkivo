@@ -89,7 +89,8 @@ class ModelSpec:
             return {"effort": os.environ.get("SIMKIVO_CLAUDE_EFFORT", "medium")}
         if self.kind == "openai":
             return {"effort": os.environ.get("SIMKIVO_OPENAI_EFFORT", "medium")}
-        return {"num_ctx": int(os.environ.get("SIMKIVO_LLM_CTX", "32768")), "think": "model default",
+        return {"num_ctx": int(os.environ.get("SIMKIVO_LLM_CTX", "32768")),
+                "max_tokens": int(os.environ.get("SIMKIVO_LLM_MAX_TOKENS", "16000")), "think": "model default",
                 "temperature": "model default"}
 
 

@@ -147,6 +147,7 @@ chmod 600 local.env
 | `SIMKIVO_ALLOW` | `127.0.0.1/32,::1/128` | Dashboard に接続できるアドレス範囲（CIDR、カンマ区切り）。LAN を加える場合は例えば `127.0.0.1/32,::1/128,192.168.1.0/24`、または個々のクライアントのアドレス。範囲外からの接続は拒否され、ログに残る |
 | `SIMKIVO_OLLAMA_URL` | `http://localhost:11434` | Ollama の URL。例：`http://192.168.1.20:11434` |
 | `SIMKIVO_LLM_MODEL` | `qwen3.5:35b-a3b-q4_K_M` | Chat の既定のローカルモデル |
+| `SIMKIVO_LLM_MAX_TOKENS` | `16000` | ローカルモデルが 1 回の回答で生成できる最大トークン数（Ollama の `num_predict`）。同じ内容を繰り返し続けるモデルを止める |
 | `SIMKIVO_LLM_MODE` | `offline` | `offline`、`online`、`hybrid`（2 章の LLM ホストを参照） |
 | `SIMKIVO_CLAUDE_MODEL` / `SIMKIVO_CLAUDE_EFFORT` | `claude-opus-5-5` / `medium` | オンラインの会話で使う Claude のモデルと effort（`low`〜`max`） |
 | `SIMKIVO_OPENAI_MODEL` / `SIMKIVO_OPENAI_EFFORT` | `gpt-6.2-sol` / `medium` | オンラインの会話で使う OpenAI のモデルと推論の effort |

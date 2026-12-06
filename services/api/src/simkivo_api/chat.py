@@ -89,6 +89,7 @@ def default_provider(kind: str | None = None, model: str | None = None) -> LLMPr
         "type": kind, "model": model,
         "base_url": os.environ.get("SIMKIVO_OLLAMA_URL"),
         "num_ctx": int(os.environ.get("SIMKIVO_LLM_CTX", "32768")),
+        "max_tokens": int(os.environ.get("SIMKIVO_LLM_MAX_TOKENS", "16000")),
     })
 
 

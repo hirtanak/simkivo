@@ -30,12 +30,16 @@ class OllamaProvider(LLMProvider):
         model: str,
         base_url: str = DEFAULT_BASE_URL,
         num_ctx: int | None = 16384,
+        max_tokens: int | None = 16000,
         keep_alive: str | None = "10m",
         timeout: float = 600.0,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         super().__init__(model)
         self.num_ctx = num_ctx
+        # caps one answer (num_predict): a model stuck repeating itself otherwise generates
+        # until the HTTP timeout, which looks like an unreachable server
+        self.max_tokens = max_tokens
         self.keep_alive = keep_alive
         self._client = client or httpx.AsyncClient(base_url=base_url, timeout=timeout)
 
@@ -47,6 +51,8 @@ class OllamaProvider(LLMProvider):
             msgs.append({"role": "system", "content": system})
         msgs.extend(_to_ollama(m) for m in messages)
         opts = {"num_ctx": self.num_ctx} if self.num_ctx else {}
+        if self.max_tokens:
+            opts["num_predict"] = self.max_tokens
         if "temperature" in options:
             opts["temperature"] = options.pop("temperature")
         payload: dict[str, Any] = {"model": self.model, "messages": msgs, "stream": stream}

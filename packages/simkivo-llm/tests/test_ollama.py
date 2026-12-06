@@ -39,6 +39,7 @@ async def test_chat_payload_and_tool_calls():
     assert seen["messages"][0] == {"role": "system", "content": "sys"}
     assert seen["tools"][0]["function"]["name"] == "f"
     assert seen["options"]["temperature"] == 0.1
+    assert seen["options"]["num_predict"] == 16000  # bounded answers by default
     assert seen["stream"] is False
     assert r.message.tool_calls[0].name == "f" and r.message.tool_calls[0].arguments == {"x": 1}
     assert r.stop_reason == "tool_use"

@@ -141,6 +141,7 @@ chmod 600 local.env
 | `SIMKIVO_ALLOW` | `127.0.0.1/32,::1/128` | Comma-separated CIDRs that may connect to the dashboard. Add your LAN, for example `127.0.0.1/32,::1/128,192.168.1.0/24`, or single client addresses. Other sources are refused and logged |
 | `SIMKIVO_OLLAMA_URL` | `http://localhost:11434` | Ollama endpoint, for example `http://192.168.1.20:11434` |
 | `SIMKIVO_LLM_MODEL` | `qwen3.5:35b-a3b-q4_K_M` | Default local chat model |
+| `SIMKIVO_LLM_MAX_TOKENS` | `16000` | Longest answer a local model may generate (Ollama `num_predict`); stops a model that keeps repeating itself |
 | `SIMKIVO_LLM_MODE` | `offline` | `offline`, `online` or `hybrid` (see section 2, LLM host) |
 | `SIMKIVO_CLAUDE_MODEL` / `SIMKIVO_CLAUDE_EFFORT` | `claude-opus-5-5` / `medium` | Claude model and effort (`low` to `max`) for online chats |
 | `SIMKIVO_OPENAI_MODEL` / `SIMKIVO_OPENAI_EFFORT` | `gpt-6.2-sol` / `medium` | OpenAI model and reasoning effort for online chats |

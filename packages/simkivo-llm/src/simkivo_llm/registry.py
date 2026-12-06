@@ -75,6 +75,7 @@ def _ollama(cfg: dict[str, Any]) -> LLMProvider:
         model=cfg["model"],
         base_url=cfg.get("base_url") or os.environ.get("SIMKIVO_OLLAMA_URL", "http://localhost:11434"),
         num_ctx=cfg.get("num_ctx", 16384),
+        max_tokens=cfg.get("max_tokens", 16000),
         keep_alive=cfg.get("keep_alive", "10m"),
         timeout=cfg.get("timeout", 600.0),
     )

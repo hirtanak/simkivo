@@ -10,7 +10,7 @@
 
 ▶ **[v0.1.0 から v0.4.0 までの新機能（30 秒、MP4）](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**：設計スタディ、Azure CycleCloud、ベイズ最適化とジョブ配列、シングルサインオンと共有、LLM ベンチ（日本語の字幕付き）。
 
-**Simkivo** は HPC シミュレーションの統合プラットフォームです。バージョンは **0.4.0** です。次のことができます。
+**Simkivo** は HPC シミュレーションの統合プラットフォームです。バージョンは **0.4.1** です。次のことができます。
 
 - 製品のパラメータから、CAD・メッシュ・ソルバーのケースを作る（クラッシュは OpenCourant、CFD は OpenFOAM）
 - SSH 経由で Slurm / PBS クラスタに投入して計算する（社内、Azure CycleCloud、AWS ParallelCluster）
@@ -26,7 +26,9 @@
 | クラスタ | SSH 経由の Slurm / PBS、接続診断、ソルバーの配置、クラウドの起動・停止、アイドル時の自動停止、コア時間と費用の表示 |
 | ターミナル | Azure CycleCloud のクラスタへのブラウザの SSH ターミナル（スケジューラノード、ランのジョブディレクトリや計算ノード）を別タブで開く。ログインごとに有効化し、すべてのセッションを記録 |
 | クラウド | Azure CycleCloud のサーバーと Slurm / OpenPBS クラスタを Dashboard から作成：読み取りだけの事前チェック、承認する料金付きのプラン、専用のリソースグループ、AMD 優先の VM サイズ、Spot の計算ノード、Slurm / OpenPBS クラスタを単独でもサーバーと一緒にも作成。停止してもスケジューラのディスクは次の起動まで残し、削除で消す |
-| Dashboard | 状態が即時に反映されるラン一覧、進捗のライブ表示・グラフ・3D アニメーション付きの詳細、比較、失敗したランの再投入と再開、Chat |
+| Dashboard | 状態が即時に反映されるラン一覧、進捗のライブ表示・グラフ・3D アニメーション付きの詳細、比較、失敗したランの再投入と再開、Chat（会話を一覧から削除できる） |
+| API と MCP | スクリプトや CI 向けの個人の API トークン（read / write / admin の scope、有効期限、回数制限）。`/api/mcp` の MCP サーバーで、AI アシスタント（Claude Code、Claude Desktop など）がランやスタディを読み、ランを提案できる（ダッシュボードで承認するまで実行しない）。`/api/docs` に OpenAPI |
+| 運用 | 種類ごとの JSON Lines のログ（アプリ、アクセス、LLM、クラウド、監査）。要求 ID 付きで、秘密情報はマスク。監査ログの画面、ユーザー・モデル別の LLM の使用量、`/api/healthz` と `/api/readyz`、DB の定期バックアップ、`simkivo-api doctor` |
 | スタディ | 試行スレッド（DOE、手で選んだ案、上位案の周りへの絞り込み、予測値付きのベイズ最適化による提案）、試行のジョブ配列での投入、向きの異なる目的にも対応したパレート図、スタディごとの予算（費用とラン数）、スタディごとの会話 |
 | ユーザー | シングルサインオン（OpenID Connect）またはローカルのパスワード、管理者、ユーザーやグループへのスタディの共有（閲覧・編集）、会話の読み取り専用の共有 |
 | LLM | Ollama（ローカルモデル）、Claude API、OpenAI API。オフライン／オンライン／ハイブリッドのモードで分ける（既定はオフライン）。スキーマ検証と承認ゲート付きのツール呼び出し |
@@ -39,6 +41,8 @@
 | [docs/SETUP.ja.md](docs/SETUP.ja.md) | 構成図、必要なリソース、ポート、アドレスとアクセスの設定、認証、ゼロからのインストール |
 | [docs/SAMPLES.ja.md](docs/SAMPLES.ja.md) | サンプルケース、参考結果、再現手順 |
 | [docs/BENCH.ja.md](docs/BENCH.ja.md) | LLM ベンチ：仕組み、判定、コマンド、ケースの追加 |
+| [docs/MCP.ja.md](docs/MCP.ja.md) | API トークンと MCP サーバー：scope、クライアントの接続、ツール、承認 |
+| [docs/OPERATIONS.ja.md](docs/OPERATIONS.ja.md) | ログ、監査ログ、ヘルスチェック、バックアップ、`simkivo-api doctor` |
 | [SECURITY.md](SECURITY.md) | セキュリティの考え方と脆弱性の報告方法 |
 | [CHANGELOG.md](CHANGELOG.md) | リリースノート |
 | [docs/CI.md](docs/CI.md) | CI/CD のワークフロー、リリース手順、リポジトリの設定 |
@@ -72,7 +76,7 @@ scripts/services.sh start                      # https://localhost:8443
 
 OpenCourant、TLS、実クラスタを含む完全な手順は [docs/SETUP.ja.md](docs/SETUP.ja.md) を参照してください。
 
-## 現状と既知の制限（v0.4.0）
+## 現状と既知の制限（v0.4.1）
 
 - **Azure CycleCloud は新しい機能です。** CycleCloud サーバーと Slurm・OpenPBS クラスタの作成、停止・起動・削除を Azure（japaneast）で確認しました。クラッシュボックスの 8 ランク・2 ノード計算を Slurm（Ubuntu 22.04、Open MPI 4.1.2）と OpenPBS（AlmaLinux 8、HPC-X）で、Ahmed body（OpenFOAM）を Slurm で、ノードイメージからのノード起動も確認済みです。InfiniBand のサイズはまだ確認していません。Dashboard から作れるのは Azure だけです。
 - **AWS ParallelCluster は実験的な機能です。** プロバイダ（既存クラスタの起動・停止・状態の取得）は模擬応答に対してだけテストしています。
@@ -84,6 +88,7 @@ OpenCourant、TLS、実クラスタを含む完全な手順は [docs/SETUP.ja.md
 - **信頼できるネットワーク専用。** 社内ネットワークでの利用を前提にしています。インターネットへの直接公開に耐える作りではありません（[SECURITY.md](SECURITY.md) を参照）。
 - **ユーザーごとのクラスタ権限はありません。** ログインしたユーザーは、登録されたすべてのクラスタを使えます。ラン・スタディ・会話は、スタディ（またはスタディの会話）を共有しない限り所有者だけのものです。
 - **シングルサインオンは Keycloak で確認。** OIDC は標準に沿っており Keycloak 26 で確認しました。Microsoft Entra ID などでも動く想定ですが、まだ試していません。
+- **MCP クライアント。** MCP サーバーは付属のクライアント（`simkivo-mcp`）と、プロトコルのハンドシェイク・ツール・リソース・プロンプトで確認しました。ほかのクライアントは注意して接続し、ランを提案させる必要がなければ `read` のトークンを渡してください。
 - **LLM への誘導攻撃（プロンプトインジェクション）。** Chat のアシスタントが読むテキスト（ランのラベルなど）に、アシスタントを操ろうとする指示が仕込まれる可能性があります。ジョブの投入とキャンセルは必ずユーザーの承認で止まるため影響は限られますが、LLM エージェントに固有のリスクとして残ります。
 - **OpenCourant と Open MPI。** OpenCourant の MPI 版は Open MPI 4.1.2 で確認済みで、4.1.6 では異常終了します。
 - **文書の言語。** 各コンポーネントに英語の README と日本語の README（`README.ja.md`）があります。コードのコメントやテストデータの一部は日本語です。

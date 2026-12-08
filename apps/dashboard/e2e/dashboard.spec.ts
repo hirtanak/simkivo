@@ -360,3 +360,75 @@ test("users: an administrator sees the users and changes a role", async ({ page 
   expect(api.calls.find((c) => c.method === "PATCH")!.body).toEqual({ role: "admin" });
   expect(errors).toEqual([]);
 });
+
+test("chat: delete a conversation from the list", async ({ page }) => {
+  const api = new MockApi();
+  const base = { model: "qwen3.5:35b", provider: "ollama", status: "idle", pending: null, usage: {},
+                 updated_at: "2026-12-01T10:00:00+00:00", study_id: null, owner_id: "tester",
+                 messages: [{ id: "m1", role: "user", content: "hello" }] };
+  api.chats.push({ ...base, id: "c1", title: "Keep me" }, { ...base, id: "c2", title: "Old idea" });
+  const errors = await open(page, api, "/chat?id=c2");
+  page.on("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Delete chat Old idea" }).click();
+  await expect(page).toHaveURL(/\/chat$/);
+  await expect(page.getByRole("link", { name: /Old idea/ })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /Keep me/ })).toBeVisible();
+  expect(api.calls.some((c) => c.method === "DELETE" && c.path === "/chats/c2")).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("chat: an MCP client's request waits for approval, with no composer", async ({ page }) => {
+  const api = new MockApi();
+  api.runs.push(run("r1", "Base"));
+  const call = { id: "mcp-1", name: "submit_run", arguments: { product: "crashbox", cluster: "dev-slurm", label: "t2" } };
+  api.chats.push({ id: "c9", title: "MCP: claude-desktop", model: "t0001", provider: "mcp", status: "waiting_approval",
+    owner_id: "tester", study_id: null, usage: {}, updated_at: "2026-12-01T10:00:00+00:00",
+    messages: [{ id: "m1", role: "assistant", content: "Request from the MCP client claude-code.", tool_calls: [call] }],
+    pending: { calls: [call], preview: { action: "Submit run", label: "t2", product: "crashbox", cluster: "dev-slurm",
+      ntasks: 4, base_run: "Base", changed_params: { thickness: 2 } } } });
+  const errors = await open(page, api, "/chat?id=c9");
+  await expect(page.getByText(/Requests from an MCP client using your API token/)).toBeVisible();
+  await expect(page.locator("textarea")).toHaveCount(0);
+  await expect(page.getByText(/which the server's LLM mode/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Approve" }).click();
+  expect(api.calls.find((c) => c.path === "/chats/c9/decision")!.body).toEqual({ approved: true, note: "" });
+  expect(errors).toEqual([]);
+});
+
+test("tokens: a new token is shown once, with the MCP settings; revoking asks first", async ({ page }) => {
+  const api = new MockApi();
+  const errors = await open(page, api, "/");
+  await page.getByRole("link", { name: "API tokens" }).click();
+  await page.getByLabel("Name").fill("claude-desktop");
+  await page.getByLabel("write").check();
+  await page.getByRole("button", { name: "Create token" }).click();
+  await expect(page.getByText("skv_t0001_secretvalue").first()).toBeVisible();
+  expect(api.calls.find((c) => c.method === "POST" && c.path === "/tokens")!.body)
+    .toEqual({ name: "claude-desktop", scopes: ["read", "write"], days: 90 });
+  await expect(page.getByText(/claude mcp add --transport http simkivo .*\/api\/mcp/)).toBeVisible();
+  await expect(page.getByLabel("admin")).toHaveCount(0);  // members cannot make admin tokens
+  page.on("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Revoke" }).click();
+  await expect(page.getByRole("cell", { name: /revoked/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("audit: administrators filter the trail and open an entry's details", async ({ page }) => {
+  const api = new MockApi();
+  api.role = "admin";
+  api.audit = [
+    { id: 2, ts: "2026-12-01T10:05:00+00:00", actor: "tester", via: "mcp", action: "mcp.tool", target_type: "tool",
+      target_id: "submit_run", outcome: "ok", status: null, detail: { arguments: { label: "t2" } }, client: "10.0.0.5", request_id: "r2" },
+    { id: 1, ts: "2026-12-01T10:00:00+00:00", actor: "alice", via: "web", action: "auth.login", target_type: null,
+      target_id: null, outcome: "denied", status: 401, detail: { method: "password" }, client: "10.0.0.7", request_id: "r1" },
+  ];
+  const errors = await open(page, api, "/");
+  await page.getByRole("link", { name: "Audit" }).click();
+  await expect(page.getByRole("cell", { name: "denied (401)" })).toBeVisible();
+  await page.getByLabel("User").fill("tester");
+  await expect(page.getByRole("cell", { name: "auth.login" })).toHaveCount(0);
+  await page.getByRole("cell", { name: /mcp\.tool/ }).click();
+  await expect(page.getByText(/"label": "t2"/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Download CSV" })).toHaveAttribute("href", /format=csv/);
+  expect(errors).toEqual([]);
+});

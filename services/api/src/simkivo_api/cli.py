@@ -1,14 +1,20 @@
 """`simkivo-api user ...`: manage dashboard logins (works while the server is running).
-`simkivo-api db ...`: show or apply schema migrations."""
+`simkivo-api token ...`: API tokens for scripts and MCP clients.
+`simkivo-api db ...`: show or apply schema migrations.
+`simkivo-api backup`: copy the database (safe while the server runs).
+`simkivo-api doctor`: check the installation, configuration and clusters."""
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import getpass
+import json
 import os
 import sys
 from pathlib import Path
 
+from .audit import Audit
 from .auth import Auth, load_secret
 from .db import Database
 
@@ -22,6 +28,11 @@ def _data_dir() -> Path:
 def _auth() -> Auth:
     data_dir = _data_dir()
     return Auth(Database(f"sqlite:///{data_dir / 'simkivo.db'}"), load_secret(data_dir))
+
+
+def _cli_audit(db: Database, action: str, target_type: str, target_id: str, **detail) -> None:
+    Audit(db).record(action, actor=f"cli:{getpass.getuser()}", via="cli", target_type=target_type,
+                     target_id=target_id, **detail)
 
 
 def db_command(argv: list[str]) -> int:
@@ -112,4 +123,152 @@ def user_command(argv: list[str]) -> int:
             print(f"password changed; existing sessions of {args.name} are logged out")
     except (ValueError, KeyError) as e:
         sys.exit(f"error: {e}")
+    if args.cmd != "list":
+        detail = {k: v for k, v in vars(args).items()
+                  if k in ("role", "email", "groups", "claim_local") and v not in (None, False)}
+        _cli_audit(auth.db, f"user.{args.cmd}", "user", args.name, **detail)
     return 0
+
+
+def token_command(argv: list[str]) -> int:
+    from .tokens import DEFAULT_DAYS, SCOPES, Tokens
+
+    ap = argparse.ArgumentParser(prog="simkivo-api token")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("create", help="make a token for USER (printed once)")
+    c.add_argument("user")
+    c.add_argument("--name", default="cli")
+    c.add_argument("--scopes", default="read", help=f"comma-separated: {', '.join(SCOPES)}")
+    c.add_argument("--days", type=int, default=DEFAULT_DAYS)
+    ls = sub.add_parser("list", help="tokens (of USER, or everyone's)")
+    ls.add_argument("user", nargs="?")
+    r = sub.add_parser("revoke")
+    r.add_argument("token_id")
+    args = ap.parse_args(argv)
+
+    auth = _auth()
+    tokens = Tokens(auth.db)
+    try:
+        if args.cmd == "create":
+            u = auth.get_user(args.user)
+            if u is None:
+                raise KeyError(f"no user {args.user!r}")
+            tok, value = tokens.create(args.user, args.name, args.scopes.split(","), args.days,
+                                       is_admin=u.role == "admin")
+            _cli_audit(auth.db, "token.create", "token", tok.id, user=args.user, scopes=tok.scopes)
+            print(value)
+            print(f"token {tok.id} for {args.user} ({', '.join(tok.scopes)}), expires "
+                  f"{tok.to_dict()['expires_at'][:10]}; it is shown only now", file=sys.stderr)
+        elif args.cmd == "list":
+            rows = tokens.list(args.user)
+            for t in rows:
+                d = t.to_dict()
+                state = "revoked" if d["revoked_at"] else f"expires {d['expires_at'][:10]}"
+                print(f"{t.id}\t{t.user_id}\t{t.name}\t{','.join(t.scopes)}\t{state}\t"
+                      f"last used {(d['last_used_at'] or '-')[:16]}")
+            if not rows:
+                print("(no tokens)")
+        elif args.cmd == "revoke":
+            t = tokens.revoke(args.token_id)
+            _cli_audit(auth.db, "token.revoke", "token", t.id, user=t.user_id)
+            print(f"revoked {t.id} ({t.user_id}: {t.name})")
+    except (ValueError, KeyError, PermissionError) as e:
+        sys.exit(f"error: {str(e).strip(chr(39))}")
+    return 0
+
+
+def backup_command(argv: list[str]) -> int:
+    from . import backup
+
+    data_dir = _data_dir()
+    ap = argparse.ArgumentParser(prog="simkivo-api backup")
+    ap.add_argument("--dir", type=Path, default=backup.backup_dir(data_dir))
+    ap.add_argument("--keep", type=int, default=backup.keep_default(),
+                    help="backups to keep (oldest removed)")
+    args = ap.parse_args(argv)
+    db_file = data_dir / "simkivo.db"
+    if not db_file.exists():
+        sys.exit(f"error: {db_file} not found (SIMKIVO_DATA?)")
+    path = backup.backup(db_file, args.dir, args.keep)
+    _cli_audit(Database(f"sqlite:///{db_file}"), "backup.create", "backup", path.name)
+    print(path)
+    return 0
+
+
+def doctor_command(argv: list[str]) -> int:
+    from . import backup, health
+    from .logs import log_dir
+
+    ap = argparse.ArgumentParser(prog="simkivo-api doctor")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--no-clusters", action="store_true", help="skip SSH to the clusters")
+    ap.add_argument("--solvers", type=Path, default=Path("solvers"),
+                    help="the repository's solvers/ (to compare the deployed wrappers)")
+    args = ap.parse_args(argv)
+    data_dir = _data_dir()
+    root = Path.cwd()
+    checks = [health.check_python(), health.check_writable(data_dir, "data_dir"),
+              health.check_private_file(data_dir / "secret.key", "secret.key"),
+              health.check_private_file(root / "local.env", "local.env", required=False)]
+    try:
+        db = Database(f"sqlite:///{data_dir / 'simkivo.db'}")
+        checks += [health.check_db(db), health.check_migrations(db)]
+    except Exception as e:  # noqa: BLE001
+        checks.append(health.Check("database", "fail", f"{type(e).__name__}: {e}"))
+    checks += [health.check_disk(data_dir),
+               health.check_writable(log_dir(data_dir), "log_dir"),
+               health.check_backups(backup.backup_dir(data_dir), backup.interval_hours()),
+               health.check_tls(Path(os.environ.get("SIMKIVO_TLS_DIR", data_dir / "tls")) / "server.crt")]
+    oidc = os.environ.get("SIMKIVO_OIDC_ISSUER")
+    checks.append(health.Check("oidc", "ok", f"issuer {oidc}" if oidc else "not configured (password logins)"))
+    checks += asyncio.run(health.check_llm())
+    if not args.no_clusters:
+        checks += asyncio.run(_doctor_clusters(args.solvers if args.solvers.is_dir() else None))
+    if args.json:
+        print(json.dumps({"status": health.worst(checks), "checks": [c.to_dict() for c in checks]},
+                         ensure_ascii=False, indent=2))
+    else:
+        mark = {"ok": "OK  ", "warn": "WARN", "fail": "FAIL"}
+        for c in checks:
+            print(f"{mark[c.status]}  {c.name:<22} {c.detail}")
+            if c.fix and c.status != "ok":
+                print(f"{'':28}-> {c.fix}")
+        print(f"\n{health.worst(checks).upper()}")
+    return 1 if health.worst(checks) == "fail" else 0
+
+
+async def _doctor_clusters(source: Path | None) -> list:
+    from simkivo_scheduler import load_config
+    from simkivo_scheduler.cluster import Cluster
+    from simkivo_scheduler.config import ClusterConfig, Config
+    from sqlalchemy import select
+
+    from . import health
+    from .clusters import ClusterRecord
+
+    try:
+        config = load_config(os.environ.get("SIMKIVO_CLUSTERS"))
+    except FileNotFoundError:
+        config = Config(clusters={})
+    db = Database(f"sqlite:///{_data_dir() / 'simkivo.db'}")
+    with db.session() as s:
+        for rec in s.scalars(select(ClusterRecord)):
+            if rec.name not in config.clusters:
+                try:
+                    config.clusters[rec.name] = ClusterConfig.model_validate(rec.config)
+                except ValueError:
+                    pass
+    if not config.clusters:
+        return [health.Check("clusters", "warn", "none configured", "Clusters page or clusters.yaml")]
+
+    async def one(name: str) -> list:
+        cluster = Cluster.from_config(config, name)
+        try:
+            return await health.check_cluster(name, cluster, source=source)
+        finally:
+            await cluster.close()
+
+    out: list = []
+    for res in await asyncio.gather(*(one(n) for n in config.clusters), return_exceptions=True):
+        out += res if isinstance(res, list) else [health.Check("cluster", "fail", repr(res)[:200])]
+    return out

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, type LlmUsage } from "@/lib/api";
+import { fmt } from "@/lib/format";
 
 type AdminUser = { id: string; name: string; email: string | null; role: "admin" | "member";
                    sso: boolean; password: boolean; groups: string[] };
@@ -12,6 +13,11 @@ export default function UsersView() {
   const [error, setError] = useState("");
   const load = () => api<AdminUser[]>("/admin/users").then(setUsers).catch((e) => setError(e instanceof Error ? e.message : String(e)));
   useEffect(() => { load(); }, []);
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [usage, setUsage] = useState<LlmUsage | null>(null);
+  useEffect(() => {
+    api<LlmUsage>(`/admin/llm-usage?month=${month}`).then(setUsage).catch(() => setUsage(null));
+  }, [month]);
 
   async function setRole(u: AdminUser, role: AdminUser["role"]) {
     try {
@@ -52,6 +58,43 @@ export default function UsersView() {
           </table>
         </div>
       )}
+
+      <div className="card stack" style={{ gap: 8 }}>
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <strong>LLM usage</strong>
+          <label className="row secondary" style={{ gap: 6, fontSize: 13 }}>Month
+            <input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></label>
+        </div>
+        <p className="secondary" style={{ margin: 0, fontSize: 12 }}>
+          Every chat-assistant call, also of chats deleted since. Costs are estimates from the providers&apos; list prices;
+          local models cost nothing.
+        </p>
+        {usage && (
+          <div className="table-wrap">
+            <table className="data">
+              <thead><tr><th>User</th><th>Provider</th><th>Model</th><th className="num">Calls</th>
+                <th className="num">Tokens in</th><th className="num">Tokens out</th><th className="num">Avg latency</th>
+                <th className="num">Cost (USD)</th></tr></thead>
+              <tbody>
+                {usage.rows.map((r) => (
+                  <tr key={`${r.user}|${r.provider}|${r.model}`}>
+                    <td>{r.user}</td><td className="secondary">{r.provider}</td><td>{r.model}</td>
+                    <td className="num">{fmt(r.calls)}</td><td className="num">{fmt(r.input_tokens)}</td>
+                    <td className="num">{fmt(r.output_tokens)}</td><td className="num">{(r.avg_latency_ms / 1000).toFixed(1)} s</td>
+                    <td className="num">{r.cost_usd ? `$${r.cost_usd.toFixed(2)}` : "–"}</td>
+                  </tr>
+                ))}
+                {usage.rows.length === 0 && <tr><td colSpan={8} className="muted">No LLM calls in {usage.month}.</td></tr>}
+              </tbody>
+              {usage.rows.length > 0 && (
+                <tfoot><tr><th colSpan={3}>Total</th><th className="num">{fmt(usage.total.calls)}</th>
+                  <th className="num">{fmt(usage.total.input_tokens)}</th><th className="num">{fmt(usage.total.output_tokens)}</th>
+                  <th></th><th className="num">${usage.total.cost_usd.toFixed(2)}</th></tr></tfoot>
+              )}
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

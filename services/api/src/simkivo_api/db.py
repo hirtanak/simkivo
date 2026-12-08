@@ -10,7 +10,18 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text, create_engine, or_, select
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    Integer,
+    String,
+    Text,
+    create_engine,
+    or_,
+    select,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "ERROR"}
@@ -271,6 +282,73 @@ class StudyMember(Base):
 
     def to_dict(self) -> dict[str, Any]:
         return {"type": self.principal_type, "principal": self.principal, "role": self.role}
+
+
+class AuditEvent(Base):
+    """Who did what, when, through which channel, and how it ended (kept for
+    SIMKIVO_AUDIT_RETENTION_DAYS)."""
+
+    __tablename__ = "audit_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    actor: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    via: Mapped[str] = mapped_column(String(10), default="web")  # web | token | mcp | chat | cli
+    action: Mapped[str] = mapped_column(String(60), index=True)  # e.g. run.cancel
+    target_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    target_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    outcome: Mapped[str] = mapped_column(String(10), default="ok")  # ok | denied | failed
+    status: Mapped[int | None] = mapped_column(Integer, nullable=True)  # HTTP status
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    client: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    def to_dict(self) -> dict[str, Any]:
+        d = {c.name: getattr(self, c.name) for c in self.__table__.columns}
+        ts = d["ts"]
+        d["ts"] = (ts if ts.tzinfo else ts.replace(tzinfo=UTC)).isoformat()
+        return d
+
+
+class ApiToken(Base):
+    """A personal access token for scripts and MCP clients: `skv_<id>_<secret>`; only the
+    secret's SHA-256 is stored."""
+
+    __tablename__ = "api_tokens"
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    secret_hash: Mapped[str] = mapped_column(String(64))
+    scopes: Mapped[list] = mapped_column(JSON, default=list)  # read | write | admin
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    def to_dict(self) -> dict[str, Any]:
+        d = {c.name: getattr(self, c.name) for c in self.__table__.columns if c.name != "secret_hash"}
+        for k in ("created_at", "expires_at", "last_used_at", "revoked_at"):
+            v = d[k]
+            d[k] = (v if v.tzinfo else v.replace(tzinfo=UTC)).isoformat() if v else None
+        return d
+
+
+class LlmUsage(Base):
+    """One LLM call: tokens, cost and latency (kept when the chat is deleted)."""
+
+    __tablename__ = "llm_usage"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    user_id: Mapped[str] = mapped_column(String(64), index=True)
+    chat_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    provider: Mapped[str] = mapped_column(String(20))
+    model: Mapped[str] = mapped_column(String(100))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class Trial(Base):

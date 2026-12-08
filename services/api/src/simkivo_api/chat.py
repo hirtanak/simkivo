@@ -12,6 +12,7 @@ import json
 import logging
 import math
 import os
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -35,8 +36,9 @@ from simkivo_llm import (
 from simkivo_llm import create_provider as _create_provider
 from simkivo_model.products import bench_beam, bench_channel, bench_cylinder
 
+from . import logs
 from .analysis import change_pct, pareto, rank, verdict
-from .db import ChatSession, ChatStore, Run, Study
+from .db import ChatSession, ChatStore, LlmUsage, Run, Study
 from .events import Broker
 from .products import PRODUCTS
 from .runner import Runner, _public
@@ -44,7 +46,9 @@ from .studies import MAX_TRIAL as MAX_STUDY
 from .studies import Studies, plan_designs, resolve_design
 
 log = logging.getLogger(__name__)
+llm_log = logging.getLogger("simkivo.llm")  # llm.jsonl: one record per LLM call
 MAX_STEPS = 12
+MCP = "mcp"  # provider of the chats that hold MCP clients' requests for approval (no LLM)
 WAIT_LIMIT_S = 900
 EMPTY_RETRIES = 2
 CONTINUE = ("(Your last answer was empty. Continue with the task: call the next tool, or answer "
@@ -737,6 +741,20 @@ How to work:
 {study}"""
 
 
+def _ids(content: str) -> dict:
+    """The ids an action's result names (for the audit trail)."""
+    try:
+        out = json.loads(content)
+    except ValueError:
+        return {}
+    if not isinstance(out, dict):
+        return {}
+    keep = {k: out[k] for k in ("run_id", "study_id", "trial_id", "submitted", "state") if k in out}
+    if isinstance(out.get("runs"), list):
+        keep["run_ids"] = [r.get("run_id") for r in out["runs"] if isinstance(r, dict)][:50]
+    return keep
+
+
 # --- agent -------------------------------------------------------------------------------
 
 def _to_message(m: dict) -> Message:
@@ -755,6 +773,7 @@ class ChatService:
         self._provider_factory = provider_factory
         self._providers: dict[tuple[str, str], LLMProvider] = {}
         self._tasks: dict[str, asyncio.Task] = {}
+        self.audit = None  # set by the app: actions that ran after an approval are recorded
         # extra tools and system-prompt text for a chat (the LLM bench adds report_result)
         self.extend: Callable[[ChatSession, Toolbox], tuple[list[ChatTool], str]] | None = None
 
@@ -766,6 +785,12 @@ class ChatService:
             extra, suffix = self.extend(chat, toolbox)
             toolbox.tools |= {t.spec.name: t for t in extra}
         return toolbox, suffix
+
+    def toolbox_for(self, owner: str) -> Toolbox:
+        """The tools outside a chat (MCP read tools)."""
+        toolbox = Toolbox(self.runner, owner)
+        toolbox.studies.groups_of = self.groups_of
+        return toolbox
 
     def provider_for(self, kind: str | None = None, model: str | None = None) -> LLMProvider:
         """One provider per (kind, model). The LLM mode is checked on every call, also for a
@@ -817,6 +842,8 @@ class ChatService:
     def send(self, chat: ChatSession, text: str) -> None:
         if self.busy(chat.id) or chat.pending:
             raise RuntimeError("the assistant is still working or waiting for approval")
+        if chat.provider == MCP:
+            raise RuntimeError("this chat holds an MCP client's requests; it takes no messages")
         if not allowed(chat.provider):
             raise RuntimeError(f"this chat uses '{chat.provider}', which the server's LLM mode "
                                f"({current_mode()}) does not allow; start a new chat")
@@ -844,6 +871,9 @@ class ChatService:
             chat = self._append(chat, {"role": "tool", "tool_call_id": first.id, "name": first.name,
                                        "content": f"error: the user rejected this action.{reason}",
                                        "rejected": True})
+        if chat.provider == MCP:  # an MCP client's request: it reads the result, no model runs
+            self._set_status(self.store.get(chat_id), "idle")
+            return
         if not await self._run_calls(chat_id, toolbox, rest):
             return
         await self._loop(chat_id)
@@ -883,8 +913,92 @@ class ChatService:
                     f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors(include_url=False))
             except Exception as e:  # noqa: BLE001 - the model sees the error and can recover
                 content = f"error: {type(e).__name__}: {e}"
+        if tool is not None and tool.needs_approval and self.audit is not None:
+            failed = content.startswith("error")
+            self.audit.record(f"chat.tool.{call.name}", actor=chat.owner_id,
+                              via=MCP if chat.provider == MCP else "chat", target_type="chat",
+                              target_id=chat.id, outcome="failed" if failed else "ok",
+                              arguments=call.arguments,
+                              **({"error": content[:500]} if failed else {"result": _ids(content)}))
         return self._append(chat, {"role": "tool", "tool_call_id": call.id, "name": call.name,
                                    "content": content})
+
+    # MCP: requests for approval -------------------------------------------------------------
+
+    def mcp_chat(self, owner: str, token_id: str, token_name: str) -> ChatSession:
+        """The chat that holds one token's requests (a new one if the user deleted it)."""
+        for c in self.store.list(owner, limit=500):
+            if c.provider == MCP and c.model == token_id:
+                return c
+        chat = self.store.create(owner, token_id, provider=MCP)
+        return self.store.update(chat.id, title=f"MCP: {token_name}"[:200])
+
+    def propose(self, chat: ChatSession, name: str, arguments: dict, client: str = "") -> dict:
+        """Put one action to the user as an approval card, as the chat does for the model.
+        Returns {"call_id", "preview"} or {"error"}; nothing runs until the user approves."""
+        if chat.pending or self.busy(chat.id):
+            return {"error": "another request of this client is waiting for approval: ask the user "
+                             f"to approve or reject it first (/chat?id={chat.id})"}
+        toolbox, _ = self._toolbox(chat)
+        tool = toolbox.tools.get(name)
+        if tool is None or not tool.needs_approval:
+            return {"error": f"{name} does not need an approval"}
+        if errs := argument_errors(tool.spec, arguments):
+            return {"error": "invalid arguments: " + "; ".join(errs)}
+        call = ToolCall("mcp-" + uuid.uuid4().hex[:10], name, arguments)
+        preview = toolbox.preview(call)
+        if "error" in preview:
+            return {"error": preview["error"]}
+        chat = self._append(chat, {
+            "role": "assistant", "content": f"Request from the MCP client{f' {client}' if client else ''}.",
+            "tool_calls": [{"id": call.id, "name": name, "arguments": arguments}], "model": MCP})
+        self._set_status(chat, "waiting_approval", pending={
+            "calls": [{"id": call.id, "name": name, "arguments": arguments}], "preview": preview})
+        return {"call_id": call.id, "preview": preview}
+
+    def approval(self, chat: ChatSession | None, call_id: str) -> dict:
+        """State of a request made with `propose`."""
+        if chat is None or not any(c["id"] == call_id for m in chat.messages
+                                   for c in m.get("tool_calls") or []):
+            return {"status": "not_found", "detail": "unknown request, or its chat was deleted"}
+        if chat.pending and any(c["id"] == call_id for c in chat.pending["calls"]):
+            return {"status": "pending_approval", "preview": chat.pending.get("preview")}
+        res = next((m for m in chat.messages if m.get("tool_call_id") == call_id), None)
+        if res is None:
+            return {"status": "running"}
+        if res.get("rejected"):
+            note = res["content"].split("Reason:", 1)
+            return {"status": "rejected", "reason": note[1].strip() if len(note) > 1 else ""}
+        if res["content"].startswith("error"):
+            return {"status": "failed", "error": res["content"]}
+        try:
+            return {"status": "approved", "result": json.loads(res["content"])}
+        except ValueError:
+            return {"status": "approved", "result": res["content"]}
+
+    def _record_usage(self, chat: ChatSession, provider: LLMProvider, resp, started: float,
+                      messages: list[Message]) -> None:
+        latency = round((time.monotonic() - started) * 1000)
+        cost = provider.pricing.cost(resp.usage)
+        try:
+            with self.store.db.session() as s:
+                s.add(LlmUsage(user_id=chat.owner_id, chat_id=chat.id, provider=chat.provider,
+                               model=resp.model or chat.model, input_tokens=resp.usage.input_tokens,
+                               output_tokens=resp.usage.output_tokens, cost_usd=cost,
+                               latency_ms=latency))
+                s.commit()
+        except Exception:
+            log.exception("LLM usage not recorded")
+        extra = {"event": "llm.call", "actor": chat.owner_id, "chat_id": chat.id,
+                 "provider": chat.provider, "model": resp.model or chat.model,
+                 "input_tokens": resp.usage.input_tokens, "output_tokens": resp.usage.output_tokens,
+                 "cost_usd": round(cost, 6), "latency_ms": latency,
+                 "tool_calls": [c.name for c in resp.message.tool_calls]}
+        if logs.llm_content_enabled():  # off by default: conversations stay out of the logs
+            last_user = next((m.content for m in reversed(messages) if m.role == "user"), "")
+            extra |= {"prompt": last_user[:4000], "answer": resp.message.content[:4000]}
+        llm_log.info("%s %s: %d in / %d out, %d ms", chat.provider, extra["model"],
+                     resp.usage.input_tokens, resp.usage.output_tokens, latency, extra=extra)
 
     async def _loop(self, chat_id: str) -> None:
         chat = self.store.get(chat_id)
@@ -896,7 +1010,9 @@ class ChatService:
                 chat = self._set_status(self.store.get(chat_id), "thinking")
                 provider = self.provider_for(chat.provider, chat.model or None)
                 messages = [_to_message(m) for m in chat.messages]
+                started = time.monotonic()
                 resp = await provider.chat(messages, tools=specs, system=system)
+                self._record_usage(chat, provider, resp, started, messages)
                 usage = dict(chat.usage or {})
                 # a local model sometimes stops after tool results with neither text nor a call;
                 # ask again (not saved) instead of ending the turn silently
@@ -906,8 +1022,10 @@ class ChatService:
                     log.info("chat %s: empty answer, asking again", chat_id)
                     usage["input_tokens"] = usage.get("input_tokens", 0) + resp.usage.input_tokens
                     usage["output_tokens"] = usage.get("output_tokens", 0) + resp.usage.output_tokens
+                    started = time.monotonic()
                     resp = await provider.chat(messages + [Message(role="user", content=CONTINUE)],
                                                tools=specs, system=system)
+                    self._record_usage(chat, provider, resp, started, messages)
                 usage["input_tokens"] = usage.get("input_tokens", 0) + resp.usage.input_tokens
                 usage["output_tokens"] = usage.get("output_tokens", 0) + resp.usage.output_tokens
                 usage["cost_usd"] = round(usage.get("cost_usd", 0.0)

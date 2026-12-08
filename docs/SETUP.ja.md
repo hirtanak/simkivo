@@ -187,11 +187,13 @@ ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
 | Ollama | 認証なし（4 章を参照） | – |
 | Claude API（online / hybrid モード） | `ANTHROPIC_API_KEY`、または API を動かすユーザーの `ant auth login` のプロファイル | 環境変数または `local.env`（権限 600）。リポジトリには置かない |
 | OpenAI API（online / hybrid モード） | `OPENAI_API_KEY` | 環境変数または `local.env`（権限 600）。リポジトリには置かない |
+| API トークン（スクリプト、CI、MCP クライアント） | `Authorization: Bearer skv_...`。**API tokens** 画面か `simkivo-api token create 名前` で作る。scope は read / write / admin、既定で 90 日、1 分あたり 120 回。[MCP.ja.md](MCP.ja.md) を参照 | `var/simkivo.db` にトークンの SHA-256 だけ。値は作ったときに一度だけ表示 |
 
 補足：
 
 - ログインしたユーザーは、登録されたすべてのクラスタを使えます。ユーザーごとのクラスタ権限はまだありません。
-- Chat からジョブを投入・キャンセルする操作は、必ず止まってユーザーの承認を待ちます。
+- Chat からジョブを投入・キャンセルする操作は、必ず止まってユーザーの承認を待ちます。MCP クライアントからの要求も同じです。
+- ログ、監査ログ、ヘルスチェック、バックアップ、`simkivo-api doctor` は [OPERATIONS.ja.md](OPERATIONS.ja.md) を参照してください。
 - `var/`、`local.env`、鍵、実際の `clusters.yaml` はコミットしないこと。前の 3 つはリポジトリの `.gitignore` で除外済みです。
 
 **シングルサインオン（OIDC、任意）。** ID 基盤（Microsoft Entra ID、Keycloak、Google など）に Simkivo を Web アプリとして登録します。リダイレクト URL は `https://<サーバー>:8443/api/auth/oidc/callback` です。`local.env` に `SIMKIVO_OIDC_ISSUER`、`SIMKIVO_OIDC_CLIENT_ID`、`SIMKIVO_OIDC_CLIENT_SECRET`、`SIMKIVO_OIDC_REDIRECT_URL` を設定すると（`local.env.example` 参照）、ログイン画面に **Sign in with …** が出ます。Simkivo サーバーから ID 基盤への外向き HTTPS と、ブラウザから ID 基盤への接続が必要です。

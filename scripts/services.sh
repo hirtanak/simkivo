@@ -38,8 +38,16 @@ stop_one() {  # name port: stop the whole session (npm -> node) that serves the 
 }
 
 status() {
-  code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/health)
-  printf "%-10s %-22s %s\n" api "127.0.0.1:8000" "$([ "$code" = 200 ] && echo up || echo "DOWN ($code)")"
+  # readiness: database and disk decide; clusters and LLM providers only degrade it
+  body=$(curl -s -m 20 -w '\n%{http_code}' http://127.0.0.1:8000/api/readyz)
+  code=${body##*$'\n'}
+  state=$(printf '%s' "${body%$'\n'*}" | grep -o '"status": *"[a-z_]*"' | head -1 | cut -d'"' -f4)
+  case "$code" in
+    200) msg="up ($state)" ;;
+    503) msg="NOT READY - see simkivo-api doctor" ;;
+    *) msg="DOWN ($code)" ;;
+  esac
+  printf "%-10s %-22s %s\n" api "127.0.0.1:8000" "$msg"
   code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' --cacert "$VAR/tls/ca.crt" https://localhost:8443/api/health)
   printf "%-10s %-22s %s\n" dashboard "https://localhost:8443" "$([ "$code" = 200 ] && echo up || echo "DOWN ($code)")"
   lan=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)

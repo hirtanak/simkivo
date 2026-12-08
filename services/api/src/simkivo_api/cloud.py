@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 import traceback
 import uuid
 from datetime import UTC, datetime
@@ -30,6 +31,7 @@ from .db import Base, Database
 from .events import Broker
 
 log = logging.getLogger(__name__)
+oplog = logging.getLogger("simkivo.cloud")  # cloud.jsonl: every operation, step and outcome
 
 
 def _now() -> datetime:
@@ -156,8 +158,15 @@ class CloudService:
             s.commit()
             s.refresh(op)
         op_id = op.id
+        started = time.monotonic()
+        ctx = {"operation_id": op_id, "action": action, "target": target, "owner": owner}
+        oplog.info("operation %s %s started", action, target, extra={"event": "cloud.operation", **ctx,
+                                                                     "state": "running"})
 
         async def progress(step: str, state: str, detail: str) -> None:
+            oplog.info("%s %s: %s %s", action, target, step, state,
+                       extra={"event": "cloud.step", **ctx, "step": step, "state": state,
+                              "detail": detail[:2000]})
             with self.db.session() as s:
                 o = s.get(Operation, op_id)
                 steps = [dict(x) for x in o.steps]
@@ -174,6 +183,10 @@ class CloudService:
             self.broker.publish({"type": "operation", "operation": data, "owner": owner})
 
         def finish(state: str, error: str | None) -> None:
+            oplog.log(logging.INFO if state == "succeeded" else logging.WARNING,
+                      "operation %s %s %s", action, target, state,
+                      extra={"event": "cloud.operation", **ctx, "state": state, "error": error,
+                             "duration_ms": round((time.monotonic() - started) * 1000)})
             with self.db.session() as s:
                 o = s.get(Operation, op_id)
                 o.state, o.error = state, error

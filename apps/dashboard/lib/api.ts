@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { subscribe } from "./events";
+import { pollWhileVisible, subscribe } from "./events";
 
 export type RunState =
   | "building" | "submitting" | "PENDING" | "CONFIGURING" | "RUNNING" | "fetching"
@@ -175,12 +175,24 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return (r.status === 204 ? undefined : await r.json()) as T;
 }
 
-/** Live run list: initial fetch + SSE updates, with polling as a fallback. */
-let mePromise: Promise<string | null> | null = null;
-/** The signed-in user's name (asked once per page load). */
-export function whoAmI(): Promise<string | null> {
-  mePromise ??= api<{ user: string }>("/auth/me").then((r) => r.user).catch(() => null);
+export interface Me { user: string; name: string; email: string | null; role: "admin" | "member"; sso: boolean }
+let mePromise: Promise<Me | null> | null = null;
+/** The signed-in user (asked once per page load; forget() after logging out). */
+export function me(forget = false): Promise<Me | null> {
+  if (forget) mePromise = null;
+  mePromise ??= api<Me>("/auth/me").catch(() => { mePromise = null; return null; });
   return mePromise;
+}
+/** The signed-in user's name. */
+export function whoAmI(): Promise<string | null> {
+  return me().then((m) => m?.user ?? null);
+}
+
+/** Deletes a chat after asking; true when it is gone. */
+export async function deleteChat(chat: { id: string; title: string }): Promise<boolean> {
+  if (!confirm(`Delete the chat "${chat.title}"? Its messages are removed for good; runs and studies it made are kept.`)) return false;
+  await api(`/chats/${chat.id}`, { method: "DELETE" });
+  return true;
 }
 
 /** Live run list: the user's own runs, or with studyId every run of that study (also others'
@@ -188,8 +200,8 @@ export function whoAmI(): Promise<string | null> {
 export function useRuns(studyId?: string | null): { runs: Run[] | null; error: string | null; reload: () => void } {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [me, setMe] = useState<string | null>(null);
-  useEffect(() => { if (!studyId) whoAmI().then(setMe); }, [studyId]);
+  const [user, setUser] = useState<string | null>(null);
+  useEffect(() => { if (!studyId) whoAmI().then(setUser); }, [studyId]);
   const reload = useCallback(() => {
     api<Run[]>(studyId ? `/runs?study_id=${studyId}` : "/runs")
       .then((r) => { setRuns(r); setError(null); }).catch((e) => setError(String(e)));
@@ -198,6 +210,7 @@ export function useRuns(studyId?: string | null): { runs: Run[] | null; error: s
   useEffect(() => {
     reload();
     const unsubscribe = subscribe((ev) => {
+      if (ev.type === "_reconnected") { reload(); return; }
       setRuns((prev) => {
         if (!prev) return prev;
         if (ev.type === "deleted") return prev.filter((r) => r.id !== ev.id);
@@ -205,16 +218,17 @@ export function useRuns(studyId?: string | null): { runs: Run[] | null; error: s
         const run = ev.run as Run;
         const i = prev.findIndex((r) => r.id === run.id);
         // updates of shared studies' runs reach every reader: keep to this list's runs
-        const belongs = studyId ? run.study_id === studyId : !me || run.owner_id === me;
+        const belongs = studyId ? run.study_id === studyId : !user || run.owner_id === user;
         if (i < 0) return belongs ? [run, ...prev] : prev;
         const next = prev.slice();
         next[i] = ev.run as Run;
         return next;
       });
     });
-    const poll = setInterval(reload, 30000);
-    return () => { unsubscribe(); clearInterval(poll); };
-  }, [reload, studyId, me]);
+    // the event stream keeps the list current; poll only while it is down
+    const stop = pollWhileVisible(reload, 30000, true);
+    return () => { unsubscribe(); stop(); };
+  }, [reload, studyId, user]);
 
   return { runs, error, reload };
 }
@@ -231,9 +245,10 @@ export function useRun(id: string): { run: Run | null; error: string | null } {
     load();
     const unsubscribe = subscribe((ev) => {
       if (ev.type === "run" && (ev.run as Run).id === id) setRun(ev.run as Run);
+      else if (ev.type === "_reconnected") load();
     });
-    const poll = setInterval(load, 30000);
-    return () => { unsubscribe(); clearInterval(poll); };
+    const stop = pollWhileVisible(load, 30000, true);
+    return () => { unsubscribe(); stop(); };
   }, [id]);
   return { run, error };
 }
@@ -301,7 +316,8 @@ export interface Chat {
   owner_id?: string;
   /** a study chat its owner opened to the study's readers (read-only for them) */
   shared?: boolean;
-  /** LLM provider kind the chat is bound to: ollama (local) | anthropic (Claude API, online) | openai (OpenAI API, online) */
+  /** LLM provider kind the chat is bound to: ollama (local) | anthropic (Claude API, online) | openai (OpenAI API, online);
+   * mcp: requests of an MCP client (token) waiting for approval, no model */
   provider: string;
 }
 export type ChatSummary = Omit<Chat, "messages">;
@@ -416,4 +432,29 @@ export function useChat(id: string | null) {
   }, [id]);
 
   return { chat, running, error, setError, setChat };
+}
+
+// --- API tokens, audit, LLM usage ---------------------------------------------------------
+
+export type TokenScope = "read" | "write" | "admin";
+export interface ApiToken {
+  id: string; user_id: string; name: string; scopes: TokenScope[];
+  created_at: string; expires_at: string; last_used_at: string | null; revoked_at: string | null;
+  /** only in the answer to creating it */
+  token?: string;
+}
+
+export interface AuditEvent {
+  id: number; ts: string; actor: string | null; via: string; action: string;
+  target_type: string | null; target_id: string | null; outcome: "ok" | "denied" | "failed";
+  status: number | null; detail: Record<string, unknown>; client: string | null; request_id: string | null;
+}
+
+export interface LlmUsageRow {
+  user: string; provider: string; model: string; calls: number; input_tokens: number;
+  output_tokens: number; cost_usd: number; avg_latency_ms: number;
+}
+export interface LlmUsage {
+  month: string; rows: LlmUsageRow[];
+  total: { calls: number; input_tokens: number; output_tokens: number; cost_usd: number };
 }

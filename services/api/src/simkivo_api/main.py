@@ -2,51 +2,75 @@
 
     uv run simkivo-api                      # serve on http://127.0.0.1:8000
     uv run simkivo-api user add NAME        # create a login (prompts for the password)
+    uv run simkivo-api token create NAME    # an API token for scripts and MCP clients
     uv run simkivo-api db current|upgrade|history   # schema migrations
+    uv run simkivo-api backup | doctor      # database backup; check the installation
 
 Bind to localhost only: browsers reach it through the dashboard's HTTPS server.
 """
 
 
+import asyncio
 import html
 import json
 import logging
 import os
 import shutil
+import time
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
     JSONResponse,
+    PlainTextResponse,
     RedirectResponse,
     Response,
     StreamingResponse,
 )
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field, ValidationError
 from simkivo_llm import allowed_kinds, current_mode, is_online
 from simkivo_scheduler import load_config
 from simkivo_scheduler.check import diagnose
 from simkivo_scheduler.config import Config
 from simkivo_scheduler.providers import ProviderError
+from sqlalchemy import func, select
 
+from . import backup as backups
+from . import health, logs, mcp
+from .audit import Audit, action_for, outcome_of, to_csv
+from .audit import note as audit_note
 from .auth import COOKIE, CSRF_HEADER, SESSION_TTL_S, Auth, load_secret
 from .autostop import AutoStop
-from .chat import ChatService, default_kind, default_model
+from .chat import MCP, ChatService, default_kind, default_model
 from .cloud import CloudService
 from .clusters import ClusterRegistry
-from .db import ChatSession, ChatStore, Database, Run, Study
+from .db import ChatSession, ChatStore, Database, LlmUsage, Run, Study
 from .events import Broker
 from .oidc import OIDC, TXN_COOKIE, OIDCError, OIDCSettings
 from .products import PRODUCTS
 from .runner import Runner, _public
 from .studies import Studies
 from .terminal import TerminalError, TerminalService
+from .tokens import DEFAULT_DAYS, TokenError, Tokens, required_scope
+
+access_log = logging.getLogger("simkivo.access")
+# GETs the dashboard repeats (lists, live state): logged at DEBUG when they succeed
+QUIET_GETS = {"/api/runs", "/api/runs/{run_id}", "/api/runs/{run_id}/log", "/api/auth/me",
+              "/api/events", "/api/operations", "/api/clusters", "/api/cloud", "/api/chats",
+              "/api/chats/{chat_id}", "/api/products", "/api/studies", "/api/terminal/config",
+              "/api/chat/config", "/api/cloud/servers/{name}/power", "/api/health",
+              "/api/healthz", "/api/readyz"}
+# never with an API token: tokens are made at a signed-in browser, terminals need the browser
+NO_TOKEN_PREFIXES = ("/api/tokens", "/api/terminal/", "/api/auth/")
 
 
 class ChatMessageIn(BaseModel):
@@ -184,8 +208,14 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=512)
 
 
-PUBLIC_PATHS = {"/api/health", "/api/auth/login", "/api/auth/config", "/api/auth/oidc/start",
-                "/api/auth/oidc/callback"}
+class TokenCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    scopes: list[str] = Field(default_factory=lambda: ["read"], min_length=1, max_length=3)
+    days: int = Field(DEFAULT_DAYS, ge=1, le=3650)
+
+
+PUBLIC_PATHS = {"/api/health", "/api/healthz", "/api/readyz", "/api/auth/login", "/api/auth/config",
+                "/api/auth/oidc/start", "/api/auth/oidc/callback"}
 
 
 def current_user(request: Request) -> str:
@@ -236,35 +266,121 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         app.state.terminal = TerminalService(db, config, app.state.clusters, runner,
                                              app.state.auth, data_dir, cloud=app.state.cloud,
                                              autostop=app.state.autostop)
+        app.state.audit = Audit(db)
+        app.state.tokens = Tokens(db)
+        app.state.data_dir = data_dir
+        app.state.ready_cache = None
+        chats.audit = app.state.audit
         runner.resume_all()
         # chats interrupted by a restart are not resumable mid-turn
         for c in chats.store.all_with_status("thinking"):
             chats.store.update(c.id, status="error")
+        background = [asyncio.create_task(_purge_audit(app.state.audit))]
+        if backups.interval_hours() > 0 and not os.environ.get("PYTEST_CURRENT_TEST"):
+            background.append(asyncio.create_task(backups.periodic(
+                data_dir / "simkivo.db", backups.backup_dir(data_dir), app.state.audit)))
         yield
+        for t in background:
+            t.cancel()
         await chats.close()
         await app.state.autostop.close()
         await app.state.cloud.close()
         await runner.close()
 
-    app = FastAPI(title="simkivo", lifespan=lifespan, docs_url=None, redoc_url=None,
-                  openapi_url=None)
-
-    @app.middleware("http")
-    async def authenticate(request: Request, call_next):
-        path = request.url.path
-        if path.startswith("/api/") and path not in PUBLIC_PATHS:
-            user = request.app.state.auth.verify(request.cookies.get(COOKIE))
-            if user is None:
-                return JSONResponse({"detail": "login required"}, status_code=401)
-            request.state.user = user
-        if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get(CSRF_HEADER) != "1":
-            return JSONResponse({"detail": f"missing {CSRF_HEADER} header"}, status_code=403)
-        return await call_next(request)
+    docs = os.environ.get("SIMKIVO_API_DOCS", "1") != "0"
+    app = FastAPI(title="Simkivo API", version=mcp.SERVER_VERSION, lifespan=lifespan,
+                  docs_url="/api/docs" if docs else None, redoc_url=None,
+                  openapi_url="/api/openapi.json" if docs else None,
+                  description="Runs, studies, clusters and the chat assistant. Sign in to the "
+                              "dashboard, or send `Authorization: Bearer <API token>` (tokens: "
+                              "dashboard > API tokens). MCP clients use `/api/mcp`.")
 
     def _client(request: Request) -> str:
         # the dashboard proxy forwards the browser address
         fwd = request.headers.get("x-forwarded-for", "")
         return fwd.split(",")[0].strip() or (request.client.host if request.client else "?")
+
+    def _authenticate(request: Request) -> JSONResponse | None:
+        """Session cookie, else API token. Sets request.state.user / token / via."""
+        path = request.url.path
+        request.state.token = None
+        request.state.via = "web"
+        if not path.startswith("/api/") or path in PUBLIC_PATHS:
+            return None
+        user = request.app.state.auth.verify(request.cookies.get(COOKIE))
+        bearer = request.headers.get("authorization", "")
+        if user is None and bearer.lower().startswith("bearer "):
+            try:
+                ident = request.app.state.tokens.verify(bearer[7:].strip())
+            except TokenError as e:
+                return JSONResponse({"detail": str(e)}, status_code=e.status,
+                                    headers={"WWW-Authenticate": "Bearer"} if e.status == 401 else None)
+            u = request.app.state.auth.get_user(ident.user)
+            if u is None:
+                return JSONResponse({"detail": "the token's user no longer exists"}, status_code=401)
+            if path.startswith(NO_TOKEN_PREFIXES) and path != "/api/auth/me":
+                return JSONResponse({"detail": "not available with an API token"}, status_code=403)
+            need = "read" if path == "/api/mcp" else required_scope(request.method, path)
+            if not mcp._has(ident.scopes, need) or (need == "admin" and u.role != "admin"):
+                return JSONResponse({"detail": f"this token lacks the {need} scope"}, status_code=403)
+            request.state.token = ident
+            request.state.via = "mcp" if path == "/api/mcp" else "token"
+            user = ident.user
+        if user is None:
+            return JSONResponse({"detail": "login required"}, status_code=401)
+        request.state.user = user
+        return None
+
+    @app.middleware("http")
+    async def authenticate(request: Request, call_next):
+        """Request id and log context, authentication, CSRF, access log and audit trail."""
+        started = time.monotonic()
+        rid = logs.new_request_id(request.headers.get("x-request-id"))
+        ctx = logs.set_context(request_id=rid, client=_client(request), actor=None, via=None)
+        response: Response | None = None
+        try:
+            response = _authenticate(request)
+            if response is None:
+                logs.set_context(actor=getattr(request.state, "user", None), via=request.state.via)
+                # a token request carries no cookie, so it cannot be a cross-site forgery
+                if (request.method not in ("GET", "HEAD", "OPTIONS") and request.state.token is None
+                        and request.headers.get(CSRF_HEADER) != "1"):
+                    response = JSONResponse({"detail": f"missing {CSRF_HEADER} header"}, status_code=403)
+                else:
+                    response = await call_next(request)
+            return response
+        finally:
+            status = response.status_code if response is not None else 500
+            if response is not None:
+                response.headers["X-Request-ID"] = rid
+            if request.url.path.startswith("/api/"):
+                _after(request, status, started)
+            logs.reset_context(ctx)
+
+    def _after(request: Request, status: int, started: float) -> None:
+        route = request.scope.get("route")
+        template = route.path if isinstance(route, APIRoute) else request.url.path
+        ms = round((time.monotonic() - started) * 1000)
+        quiet = request.method == "GET" and status < 400 and template in QUIET_GETS
+        access_log.log(logging.DEBUG if quiet else logging.INFO if status < 500 else logging.WARNING,
+                       "%s %s %d %d ms", request.method, request.url.path, status, ms,
+                       extra={"event": "http.request", "method": request.method,
+                              "path": request.url.path, "route": template, "status": status,
+                              "duration_ms": ms,
+                              "user_agent": request.headers.get("user-agent", "")[:120]})
+        action = action_for(request.method, template)
+        if action is None or not hasattr(request.app.state, "audit"):
+            return
+        params = dict(request.scope.get("path_params") or {})
+        extra = dict(getattr(request.state, "audit", {}))
+        target_id = extra.pop("target_id", None) or next(iter(params.values()), None)
+        rest = {k: v for k, v in params.items() if v != target_id}
+        if status == 401 and not getattr(request.state, "user", None):
+            return  # not signed in: nothing was attempted as anyone
+        request.app.state.audit.record(
+            action, target_type=action.split(".")[0] if "." in action else None,
+            target_id=target_id, outcome=outcome_of(status), status=status,
+            **({"params": rest} if rest else {}), **extra)
 
     def _secure(request: Request) -> bool:
         return request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
@@ -301,11 +417,15 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             ident, next_path = await oidc.finish(code, state, request.cookies.get(TXN_COOKIE), error)
         except (OIDCError, httpx.HTTPError) as e:
             logging.getLogger(__name__).warning("single sign-on failed: %s", e)
+            request.app.state.audit.record("auth.login", via="web", outcome="denied", method="oidc",
+                                           error=str(e)[:300])
             r = RedirectResponse("/login?error=" + quote(str(e)[:200]), status_code=302)
             r.delete_cookie(TXN_COOKIE, path="/api/auth/oidc")
             return r
         user = request.app.state.auth.login_oidc(ident)
         logging.getLogger(__name__).info("single sign-on: %s (%s) as %s", ident.email, ident.subject, user.id)
+        request.app.state.audit.record("auth.login", actor=user.id, via="web", target_type="user",
+                                       target_id=user.id, method="oidc")
         # a same-site page moves on, so the Strict session cookie goes with the next request
         r = HTMLResponse('<!doctype html><meta charset="utf-8"><title>Simkivo</title>'
                          f'<script>location.replace({json.dumps(next_path)})</script>'
@@ -321,11 +441,18 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         if request.app.state.auth_mode == "oidc" and request.app.state.oidc is not None:
             raise HTTPException(403, "sign in with single sign-on")
         client = _client(request)
+        audit = request.app.state.audit
         if auth.throttled(client):
+            audit.record("auth.login", actor=body.username, outcome="denied", status=429,
+                         method="password", reason="throttled")
             raise HTTPException(429, "too many failed attempts; wait 10 minutes")
         token = auth.login(client, body.username, body.password)
         if token is None:
+            audit.record("auth.login", actor=body.username, outcome="denied", status=401,
+                         method="password")
             raise HTTPException(401, "wrong username or password")
+        audit.record("auth.login", actor=body.username, target_type="user", target_id=body.username,
+                     status=200, method="password")
         response.set_cookie(COOKIE, token, max_age=SESSION_TTL_S, httponly=True, secure=_secure(request),
                             samesite="strict", path="/")
         return {"user": body.username}
@@ -364,9 +491,44 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                                  + ("only they can delete it" if owner_only
                                     else "this needs an editor of its study"))
 
-    @app.get("/api/health")
-    def health() -> dict:
+    @app.get("/api/health", include_in_schema=False)
+    def health_legacy() -> dict:
         return {"ok": True}
+
+    @app.get("/api/healthz")
+    def healthz() -> dict:
+        """Liveness: the process answers."""
+        return {"ok": True, "version": mcp.SERVER_VERSION}
+
+    @app.get("/api/readyz")
+    async def readyz(request: Request) -> JSONResponse:
+        """Readiness: database and free space (503 if not); clusters and LLM providers are
+        reported as degraded. Details for signed-in users only. Cached for 30 s."""
+        st = request.app.state
+        cached = st.ready_cache
+        if cached is None or time.monotonic() - cached[0] > 30:
+            checks = [health.check_db(st.db), health.check_disk(st.data_dir)]
+            optional = list(await health.check_llm(timeout=3))
+
+            async def one(name: str) -> list[health.Check]:
+                cs = st.autostop.status(name)
+                return await health.check_cluster(name, st.runner.cluster(name),
+                                                  cloud_state=cs["state"] if cs else None, timeout=5,
+                                                  cfg=st.config.clusters[name])
+
+            for res in await asyncio.gather(*(one(n) for n in st.config.clusters),
+                                            return_exceptions=True):
+                optional += res if isinstance(res, list) else [
+                    health.Check("cluster", "warn", f"{type(res).__name__}: {res}"[:200])]
+            cached = st.ready_cache = (time.monotonic(), checks, optional)
+        _, checks, optional = cached
+        ready = health.worst(checks) != "fail"
+        status = ("ready" if health.worst(optional) == "ok" else "degraded") if ready else "not_ready"
+        signed_in = st.auth.verify(request.cookies.get(COOKIE)) is not None
+        body = {"status": status, "version": mcp.SERVER_VERSION,
+                "checks": [c.to_dict() if signed_in else {"name": c.name, "status": c.status}
+                           for c in checks + optional]}
+        return JSONResponse(body, status_code=200 if ready else 503)
 
     @app.get("/api/clusters")
     def clusters(request: Request) -> list[dict]:
@@ -462,6 +624,8 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
 
     @app.post("/api/cloud/servers", status_code=202)
     async def cloud_create_server(body: CloudCreate, request: Request, user: UserDep) -> dict:
+        audit_note(request, target_id=body.name, kind=body.kind,
+                   clusters=[c.name for c in body.clusters])
         return _registry_call(_cloud(request).create_server, user, body.kind, body.name,
                               body.spec, [c.model_dump() for c in body.clusters],
                               request.app.state.runner).to_dict()
@@ -499,6 +663,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     @app.post("/api/cloud/servers/{name}/clusters", status_code=202)
     async def cloud_create_cluster(name: str, body: CloudClusterCreate, request: Request,
                                    user: UserDep) -> dict:
+        audit_note(request, target_id=body.name, server=name)
         return _registry_call(_cloud(request).create_cluster, user, name, body.name,
                               body.spec, request.app.state.runner, body.deploy_solvers).to_dict()
 
@@ -623,6 +788,8 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             raise HTTPException(422, e.errors(include_url=False)) from e
         except ValueError as e:
             raise HTTPException(422, str(e)) from e
+        audit_note(request, target_id=run.id, product=body.product, cluster=body.cluster,
+                   ntasks=body.ntasks, label=body.label)
         return _public(run)
 
     @app.get("/api/runs")
@@ -722,6 +889,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     @app.put("/api/studies/{study_id}/members")
     def set_study_members(study_id: str, body: StudyMembers, request: Request, user: UserDep) -> list[dict]:
         """Share the study (owner only): [{type: user|group, principal, role: viewer|editor}]."""
+        audit_note(request, members=[m.model_dump() for m in body.members])
         return _study_call(_studies(request).set_members, user, study_id,
                            [m.model_dump() for m in body.members])
 
@@ -752,6 +920,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             u = request.app.state.auth.update_user(name, role=body.role)
         except KeyError as e:
             raise HTTPException(404, "user not found") from e
+        audit_note(request, role=body.role)
         logging.getLogger(__name__).info("%s made %s %s", admin, name, body.role)
         return {"id": u.id, "role": u.role}
 
@@ -770,6 +939,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         svc = _studies(request)
         st = _study_call(svc.create, user, body.name, body.product, body.objectives,
                          body.baseline_run_id, body.description, body.budget)
+        audit_note(request, target_id=st.id, name=body.name, product=body.product)
         return svc.summary(user, st, detail=True)
 
     @app.get("/api/studies/{study_id}")
@@ -780,6 +950,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     @app.patch("/api/studies/{study_id}")
     def patch_study(study_id: str, body: StudyPatch, request: Request, user: UserDep) -> dict:
         svc = _studies(request)
+        audit_note(request, changes=body.model_dump(exclude_unset=True))
         st = _study_call(svc.update, user, study_id, **body.model_dump(exclude_unset=True))
         return svc.summary(user, st, detail=True)
 
@@ -808,6 +979,8 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             _studies(request).submit, user, study_id, body.kind, body.spec, body.cluster,
             body.ntasks, body.options, body.include_baseline, body.parent_trial_id, body.label,
             body.note, array=body.array)
+        audit_note(request, study_id=study_id, target_id=trial.id, kind=body.kind,
+                   cluster=body.cluster, runs=[r.id for r in runs])
         return {"trial": trial.to_dict(), "runs": [_public(r) for r in runs]}
 
     @app.patch("/api/studies/{study_id}/trials/{trial_id}")
@@ -923,6 +1096,8 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     @app.patch("/api/chats/{chat_id}")
     def share_chat(body: ChatShare, request: Request, chat: OwnChatDep) -> dict:
         """Open a study chat to the study's readers (read-only for them), or close it again."""
+        if chat.provider == MCP:
+            raise HTTPException(422, "an MCP client's chat cannot be shared")
         if body.shared and not chat.study_id:
             raise HTTPException(422, "only a chat in a study can be shared (with the study's readers)")
         return request.app.state.chats.store.update(chat.id, shared=body.shared).to_dict()
@@ -931,7 +1106,12 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     def delete_chat(request: Request, chat: OwnChatDep) -> None:
         if request.app.state.chats.busy(chat.id):
             raise HTTPException(409, "the assistant is still working")
+        audit_note(request, title=chat.title, messages=len(chat.messages), study_id=chat.study_id)
         request.app.state.chats.store.delete(chat.id)
+        # other tabs drop it from their lists (readers of a shared study chat too)
+        request.app.state.broker.publish({"type": "chat_deleted", "chat_id": chat.id,
+                                          "owner": chat.owner_id,
+                                          "study_id": chat.study_id if chat.shared else None})
 
     @app.post("/api/chats/{chat_id}/messages", status_code=202)
     async def post_message(body: ChatMessageIn, request: Request, chat: OwnChatDep) -> dict:
@@ -943,11 +1123,117 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
 
     @app.post("/api/chats/{chat_id}/decision", status_code=202)
     async def decide(body: ChatDecision, request: Request, chat: OwnChatDep) -> dict:
+        calls = (chat.pending or {}).get("calls") or [{}]
+        audit_note(request, approved=body.approved, tool=calls[0].get("name"),
+                   arguments=calls[0].get("arguments"), note=body.note[:300])
         try:
             request.app.state.chats.decide(chat, body.approved, body.note)
         except RuntimeError as e:
             raise HTTPException(409, str(e)) from e
         return {"accepted": True}
+
+    # --- API tokens, audit, LLM usage, MCP ------------------------------------------------
+
+    def _tokens(request: Request) -> Tokens:
+        return request.app.state.tokens
+
+    @app.get("/api/tokens")
+    def list_tokens(request: Request, user: UserDep) -> list[dict]:
+        return [t.to_dict() for t in _tokens(request).list(user)]
+
+    @app.post("/api/tokens", status_code=201)
+    def create_token(body: TokenCreate, request: Request, user: UserDep) -> dict:
+        """The token's value is in the answer once; only its hash is kept."""
+        u = request.app.state.auth.get_user(user)
+        try:
+            tok, value = _tokens(request).create(user, body.name, body.scopes, body.days,
+                                                is_admin=u is not None and u.role == "admin")
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+        audit_note(request, target_id=tok.id, name=tok.name, scopes=tok.scopes,
+                   expires_at=tok.to_dict()["expires_at"])
+        return {**tok.to_dict(), "token": value}
+
+    @app.delete("/api/tokens/{token_id}", status_code=204)
+    def revoke_token(token_id: str, request: Request, user: UserDep) -> None:
+        try:
+            _tokens(request).revoke(token_id, user)
+        except KeyError as e:
+            raise HTTPException(404, "token not found") from e
+
+    @app.get("/api/admin/tokens")
+    def admin_tokens(request: Request, _: AdminDep) -> list[dict]:
+        return [t.to_dict() for t in _tokens(request).list()]
+
+    @app.delete("/api/admin/tokens/{token_id}", status_code=204)
+    def admin_revoke_token(token_id: str, request: Request, _: AdminDep) -> None:
+        try:
+            _tokens(request).revoke(token_id)
+        except KeyError as e:
+            raise HTTPException(404, "token not found") from e
+
+    def _when(v: str | None, name: str) -> datetime | None:
+        if not v:
+            return None
+        try:
+            d = datetime.fromisoformat(v)
+        except ValueError as e:
+            raise HTTPException(422, f"{name}: use ISO dates like 2026-12-01") from e
+        return d if d.tzinfo else d.replace(tzinfo=UTC)
+
+    @app.get("/api/admin/audit", response_model=None)
+    def admin_audit(request: Request, _: AdminDep, actor: str | None = None,
+                    action: str | None = None, outcome: str | None = None,
+                    since: str | None = None, until: str | None = None, limit: int = 500,
+                    format: str = "json") -> list[dict] | Response:
+        """The audit trail, newest first. format=csv downloads it."""
+        events = request.app.state.audit.list(actor, action, outcome, _when(since, "since"),
+                                              _when(until, "until"), limit)
+        if format == "csv":
+            return PlainTextResponse(to_csv(events), media_type="text/csv", headers={
+                "Content-Disposition": 'attachment; filename="simkivo-audit.csv"'})
+        return [e.to_dict() for e in events]
+
+    @app.get("/api/admin/llm-usage")
+    def admin_llm_usage(request: Request, _: AdminDep, month: str | None = None) -> dict:
+        """LLM calls of a month (YYYY-MM, default this one) per user, provider and model."""
+        now = datetime.now(UTC)
+        try:
+            start = datetime.strptime(month, "%Y-%m").replace(tzinfo=UTC) if month else \
+                now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        except ValueError as e:
+            raise HTTPException(422, "month: YYYY-MM") from e
+        end = start.replace(year=start.year + start.month // 12, month=start.month % 12 + 1)
+        q = (select(LlmUsage.user_id, LlmUsage.provider, LlmUsage.model, func.count(),
+                    func.sum(LlmUsage.input_tokens), func.sum(LlmUsage.output_tokens),
+                    func.sum(LlmUsage.cost_usd), func.avg(LlmUsage.latency_ms))
+             .where(LlmUsage.ts >= start, LlmUsage.ts < end)
+             .group_by(LlmUsage.user_id, LlmUsage.provider, LlmUsage.model))
+        with request.app.state.db.session() as s:
+            rows = [{"user": u, "provider": p, "model": m, "calls": n, "input_tokens": i or 0,
+                     "output_tokens": o or 0, "cost_usd": round(c or 0.0, 4),
+                     "avg_latency_ms": round(lat or 0)} for u, p, m, n, i, o, c, lat in s.execute(q)]
+        rows.sort(key=lambda r: (-r["cost_usd"], -r["calls"]))
+        return {"month": start.strftime("%Y-%m"), "rows": rows,
+                "total": {"calls": sum(r["calls"] for r in rows),
+                          "input_tokens": sum(r["input_tokens"] for r in rows),
+                          "output_tokens": sum(r["output_tokens"] for r in rows),
+                          "cost_usd": round(sum(r["cost_usd"] for r in rows), 4)}}
+
+    @app.post("/api/mcp", tags=["mcp"])
+    async def mcp_endpoint(request: Request) -> Response:
+        """MCP (Streamable HTTP, stateless JSON-RPC). Needs an API token."""
+        return await mcp.handle(request)
+
+    @app.get("/api/mcp", tags=["mcp"], include_in_schema=False)
+    def mcp_get() -> Response:
+        return Response(status_code=405, headers={"Allow": "POST"})
+
+    @app.delete("/api/mcp", include_in_schema=False)
+    def mcp_delete() -> Response:
+        return Response(status_code=405, headers={"Allow": "POST"})
 
     @app.get("/api/events")
     async def events(request: Request, user: UserDep) -> StreamingResponse:
@@ -957,7 +1243,36 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                                  headers={"Cache-Control": "no-cache, no-transform",
                                           "X-Accel-Buffering": "no"})
 
+    for route in app.routes:  # OpenAPI: group by the first path segment
+        if isinstance(route, APIRoute) and not route.tags:
+            seg = route.path.removeprefix("/api/").split("/")[0]
+            route.tags = ["admin" if seg == "admin" else "auth" if seg in ("auth", "directory")
+                          else "health" if seg in ("healthz", "readyz", "health") else seg]
+
+    def openapi() -> dict:
+        if app.openapi_schema is None:
+            schema = get_openapi(title=app.title, version=app.version, description=app.description,
+                                 routes=app.routes)
+            schema.setdefault("components", {})["securitySchemes"] = {
+                "token": {"type": "http", "scheme": "bearer",
+                          "description": "API token (skv_...) from the dashboard's API tokens page"}}
+            schema["security"] = [{"token": []}]
+            app.openapi_schema = schema
+        return app.openapi_schema
+
+    app.openapi = openapi
     return app
+
+
+async def _purge_audit(audit: Audit) -> None:
+    """Drop audit records older than SIMKIVO_AUDIT_RETENTION_DAYS, at start and then daily."""
+    while True:
+        try:
+            if n := await asyncio.to_thread(audit.purge):
+                logging.getLogger(__name__).info("audit: %d old records removed", n)
+        except Exception:
+            logging.getLogger(__name__).exception("audit purge failed")
+        await asyncio.sleep(86400)
 
 
 def run() -> None:
@@ -971,9 +1286,16 @@ def run() -> None:
         from .cli import db_command
 
         sys.exit(db_command(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] in ("token", "backup", "doctor"):
+        from . import cli
+
+        sys.exit(getattr(cli, f"{sys.argv[1]}_command")(sys.argv[2:]))
     import uvicorn
 
-    # proxy_headers: trust X-Forwarded-* from the local dashboard proxy only
+    logs.setup_logging(Path(os.environ.get("SIMKIVO_DATA", "var")))
+    # proxy_headers: trust X-Forwarded-* from the local dashboard proxy only; the access log is
+    # written by the app (logs.py), uvicorn keeps out of the logging configuration
     uvicorn.run(create_app(), host=os.environ.get("SIMKIVO_HOST", "127.0.0.1"),
                 port=int(os.environ.get("SIMKIVO_PORT", "8000")),
-                proxy_headers=True, forwarded_allow_ips="127.0.0.1")
+                proxy_headers=True, forwarded_allow_ips="127.0.0.1", log_config=None,
+                access_log=False)

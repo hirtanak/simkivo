@@ -190,6 +190,11 @@ pre.log {
 .chat-item:hover { background: var(--surface-2); text-decoration: none; }
 .chat-item.active { background: var(--surface-2); }
 .chat-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+.chat-row { position: relative; }
+.chat-row .chat-item { padding-right: 28px; }
+.chat-del { position: absolute; top: 6px; right: 4px; padding: 0 6px; line-height: 1.4; font-size: 15px; opacity: 0; }
+.chat-row:hover .chat-del, .chat-del:focus-visible, .chat-row:has(.active) .chat-del { opacity: 1; }
+@media (hover: none) { .chat-del { opacity: 1; } }
 .chat-main { display: flex; flex-direction: column; min-height: 0; }
 .chat-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 8px; }
 .chat-composer { display: flex; gap: 8px; align-items: flex-end; border-top: 1px solid var(--grid); padding-top: 10px; }

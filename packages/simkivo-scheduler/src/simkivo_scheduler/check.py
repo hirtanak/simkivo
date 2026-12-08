@@ -8,6 +8,7 @@ is close to, but not the same as, a compute node; a short test job settles the r
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shlex
 from dataclasses import asdict, dataclass
@@ -153,6 +154,19 @@ async def diagnose(cluster: Cluster) -> list[CheckItem]:
 
 # solver directories copied to the cluster (binaries and sample models are not)
 DEPLOY_DIRS = ("openfoam", "opencourant")
+MARKER = ".simkivo-solvers"  # in solvers_root: fingerprint of the wrappers deployed there
+
+
+def solvers_fingerprint(source: Path, dirs: tuple[str, ...] = DEPLOY_DIRS) -> str:
+    """Hash of the solver wrappers (file names and contents), to tell whether a cluster has the
+    current ones (`simkivo-api doctor`)."""
+    h = hashlib.sha256()
+    for d in dirs:
+        base = source / d
+        for f in sorted(p for p in base.rglob("*") if p.is_file()) if base.is_dir() else ():
+            h.update(str(f.relative_to(source)).encode())
+            h.update(f.read_bytes())
+    return h.hexdigest()[:16]
 
 
 async def deploy_solvers(cluster: Cluster, source: Path, opencourant: bool = False,
@@ -175,6 +189,8 @@ async def deploy_solvers(cluster: Cluster, source: Path, opencourant: bool = Fal
         await cluster.transport.put(src, f"{abs_root}/{d}")
         log(f"copied {src} -> {cluster.name}:{abs_root}/{d}")
     await cluster.transport.run(f"chmod +x {shlex.quote(abs_root)}/*/*.sh")
+    await cluster.transport.run(f"echo {solvers_fingerprint(source)} > "
+                                f"{shlex.quote(f'{abs_root}/{MARKER}')}")
     if opencourant:
         log("installing OpenCourant on the cluster (download ~100 MB)...")
         out = await cluster.transport.run(

@@ -6,9 +6,10 @@ import { useEffect, useRef, useState } from "react";
 import Markdown from "@/components/Markdown";
 import StatusBadge from "@/components/StatusBadge";
 import {
-  api, useChat, useRuns, type Chat, type ChatConfig, type ChatMessage, type ChatPreview, type ChatSummary,
-  type ChatToolCall, type Run,
+  api, deleteChat, useChat, useRuns, whoAmI, type Chat, type ChatConfig, type ChatMessage, type ChatPreview,
+  type ChatSummary, type ChatToolCall, type Run,
 } from "@/lib/api";
+import { subscribe } from "@/lib/events";
 import { ago, fmt } from "@/lib/format";
 
 const TOOL_LABEL: Record<string, string> = {
@@ -56,9 +57,11 @@ export default function ChatView() {
     if (chat?.study_id) api<{ name: string }>(`/studies/${chat.study_id}`).then((s) => setStudyName(s.name)).catch(() => {});
   }, [chat?.study_id]);
   const [me, setMe] = useState<string | null>(null);
-  useEffect(() => { api<{ user: string }>("/auth/me").then((r) => setMe(r.user)).catch(() => {}); }, []);
+  useEffect(() => { whoAmI().then(setMe); }, []);
   // someone else's chat, shared with this study's readers: read it, do not write in it
   const readOnly = !!chat && !!me && !!chat.owner_id && chat.owner_id !== me;
+  // an MCP client's requests: approve or reject them here, there is no one to write to
+  const mcp = chat?.provider === "mcp";
 
   async function setShared(shared: boolean) {
     setChat((prev: Chat | null) => (prev ? { ...prev, shared } : prev));  // at once; undone if refused
@@ -72,6 +75,20 @@ export default function ChatView() {
   const bottom = useRef<HTMLDivElement>(null);
 
   const reloadChats = () => api<ChatSummary[]>("/chats").then(setChats).catch(() => {});
+  // deleted in another tab (or by the API): drop it here too
+  useEffect(() => subscribe((ev) => {
+    if (ev.type !== "chat_deleted") return;
+    setChats((prev) => prev.filter((c) => c.id !== ev.chat_id));
+    if (ev.chat_id === chatId) router.replace("/chat");
+  }), [chatId, router]);
+
+  async function remove(c: { id: string; title: string }) {
+    try {
+      if (!(await deleteChat(c))) return;
+      setChats((prev) => prev.filter((x) => x.id !== c.id));
+      if (c.id === chatId) router.replace("/chat");
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }
   useEffect(() => {
     reloadChats();
     api<ChatConfig>("/chat/config").then((c) => {
@@ -119,7 +136,7 @@ export default function ChatView() {
     .map((m) => [m.tool_call_id!, m]));
   const working = chat?.status === "thinking";
   const allowedProviders = new Set((config?.providers ?? []).map((p) => p.name));
-  const blocked = !!chat && !!config && !allowedProviders.has(chat.provider);
+  const blocked = !!chat && !!config && !mcp && !allowedProviders.has(chat.provider);
   const locked = working || chat?.status === "waiting_approval" || busy || blocked;
 
   return (
@@ -146,11 +163,17 @@ export default function ChatView() {
         </div>
         <nav className="stack" style={{ gap: 2, marginTop: 12 }}>
           {chats.map((c) => (
-            <Link key={c.id} href={`/chat?id=${c.id}`} className={`chat-item${c.id === chatId ? " active" : ""}`}>
-              <span className="chat-title">{c.title}</span>
-              <span className="muted" style={{ fontSize: 11 }}>{c.study_id ? "study · " : ""}
-                {c.provider === "anthropic" || c.provider === "openai" ? "☁ " : ""}{c.model.split(":")[0]} · {ago(c.updated_at)}</span>
-            </Link>
+            <div key={c.id} className="chat-row">
+              <Link href={`/chat?id=${c.id}`} className={`chat-item${c.id === chatId ? " active" : ""}`}>
+                <span className="chat-title">{c.status === "waiting_approval" ? "● " : ""}{c.title}</span>
+                <span className="muted" style={{ fontSize: 11 }}>{c.study_id ? "study · " : ""}
+                  {c.provider === "mcp" ? "MCP client" : <>
+                    {c.provider === "anthropic" || c.provider === "openai" ? "☁ " : ""}{c.model.split(":")[0]}</>}
+                  {" · "}{ago(c.updated_at)}</span>
+              </Link>
+              <button className="ghost chat-del" aria-label={`Delete chat ${c.title}`} title="Delete this chat"
+                      onClick={() => remove(c)}>×</button>
+            </div>
           ))}
         </nav>
       </aside>
@@ -166,6 +189,13 @@ export default function ChatView() {
                 <input type="checkbox" checked={!!chat.shared} onChange={(e) => setShared(e.target.checked)} />
                 Share with the study&apos;s members</label>)}
           </div>
+        )}
+        {mcp && (
+          <p className="secondary" style={{ margin: "0 0 8px", fontSize: 13 }}>
+            Requests from an MCP client using your API token <b>{chat!.title.replace(/^MCP: /, "")}</b>.
+            Nothing runs until you approve it here; the client reads the result.{" "}
+            <Link href="/tokens">API tokens</Link>
+          </p>
         )}
         {blocked && (
           <p className="error" style={{ margin: "0 0 8px" }}>
@@ -206,7 +236,7 @@ export default function ChatView() {
           <div ref={bottom} />
         </div>
 
-        {!readOnly && <div className="chat-composer">
+        {!readOnly && !mcp && <div className="chat-composer">
           <textarea value={text} rows={2} placeholder={locked ? "Waiting for the assistant…" : "メッセージを入力（Enterで送信、Shift+Enterで改行）"}
                     onChange={(e) => setText(e.target.value)} disabled={locked}
                     onKeyDown={(e) => {
@@ -215,9 +245,14 @@ export default function ChatView() {
           <button className="primary" disabled={locked || !text.trim()} onClick={() => send()}>Send</button>
         </div>}
         {chat && (
-          <div className="muted num" style={{ fontSize: 11, marginTop: 4 }}>
-            {chat.model} · tokens in {fmt(chat.usage?.input_tokens ?? 0)} / out {fmt(chat.usage?.output_tokens ?? 0)}
-            {chat.usage?.cost_usd ? ` · $${chat.usage.cost_usd.toFixed(4)}` : " · local model (no API cost)"}
+          <div className="row muted num" style={{ fontSize: 11, marginTop: 4 }}>
+            {mcp ? <span>MCP client requests (no model)</span> : <span>
+              {chat.model} · tokens in {fmt(chat.usage?.input_tokens ?? 0)} / out {fmt(chat.usage?.output_tokens ?? 0)}
+              {chat.usage?.cost_usd ? ` · $${chat.usage.cost_usd.toFixed(4)}` : " · local model (no API cost)"}</span>}
+            {!readOnly && (
+              <button className="ghost" style={{ marginLeft: "auto", fontSize: 11, padding: "1px 8px" }}
+                      disabled={working} onClick={() => remove(chat)}>Delete chat</button>
+            )}
           </div>
         )}
       </section>

@@ -181,11 +181,13 @@ ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
 | Ollama | None (see section 4) | – |
 | Claude API (online and hybrid modes) | `ANTHROPIC_API_KEY`, or an `ant auth login` profile of the user running the API | Environment or `local.env` (mode 600); never in the repository |
 | OpenAI API (online and hybrid modes) | `OPENAI_API_KEY` | Environment or `local.env` (mode 600); never in the repository |
+| API tokens (scripts, CI, MCP clients) | `Authorization: Bearer skv_...`. Made on the **API tokens** page or with `simkivo-api token create NAME`; scopes read / write / admin, 90 days by default, 120 requests per minute. See [MCP.md](MCP.md) | Only a SHA-256 of the token in `var/simkivo.db`; shown once when made |
 
 Notes:
 
 - Logged-in users share all configured clusters. Per-user cluster permissions are not implemented yet.
-- Chat actions that start or cancel jobs always stop and wait for the user's approval.
+- Chat actions that start or cancel jobs always stop and wait for the user's approval, also when an MCP client asks for them.
+- Logs, the audit trail, health checks, backups and `simkivo-api doctor`: see [OPERATIONS.md](OPERATIONS.md).
 - Never commit `var/`, `local.env`, keys or a real `clusters.yaml`. The repository's `.gitignore` covers the first three.
 
 **Single sign-on (OIDC, optional).** Register Simkivo as a web application at your identity provider (Microsoft Entra ID, Keycloak, Google, ...) with the redirect URL `https://<server>:8443/api/auth/oidc/callback`, then set `SIMKIVO_OIDC_ISSUER`, `SIMKIVO_OIDC_CLIENT_ID`, `SIMKIVO_OIDC_CLIENT_SECRET` and `SIMKIVO_OIDC_REDIRECT_URL` in `local.env` (see `local.env.example`). The login page then offers **Sign in with …**. The Simkivo server needs outbound HTTPS to the provider; browsers need to reach it too.

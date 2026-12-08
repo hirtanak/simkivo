@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.4.1 — logs and audit trail, API tokens, MCP server, operations
+
+**English**
+
+- **MCP server** at `/api/mcp` (Model Context Protocol, Streamable HTTP, stateless; protocol 2025-11-25, 2025-06-18, 2025-03-26): AI assistants such as Claude Code or Claude Desktop use the chat assistant's tools with the user's permissions. Read tools need a `read` token. `submit_run`, `submit_study`, `create_trial`, `restart_run` and `cancel_run` never run from outside: each becomes an approval card in the user's chat "MCP: <token name>" and runs only when approved in the dashboard; the client follows it with `get_approval`. Resources (studies, runs, run logs and series) and prompts (`design_study`, `compare_report`). `simkivo-mcp` relays stdio clients (Python standard library only). See docs/MCP.md.
+- **API tokens** for scripts, CI and MCP clients: `Authorization: Bearer skv_...`, scopes read / write / admin, expiry (90 days by default), a rate limit per token, revocation, last use. Only a hash is stored. **API tokens** page, `simkivo-api token create|list|revoke`, administrators see everyone's.
+- **Logs** as JSON Lines in `var/log/`, one file per kind (`api`, `access`, `llm`, `cloud`, `audit`), rotated daily, owner-only, with a request id (`X-Request-ID`), the user and the channel on every line and secrets masked. LLM calls are logged with tokens, cost and latency, without the conversation (`SIMKIVO_LOG_LLM_CONTENT=1` to add it). The console keeps warnings and errors. See docs/OPERATIONS.md.
+- **Audit trail** in the database and `audit.jsonl`: every change through the API (with its status, so refused attempts too), sign-ins (also failed ones), actions the chat assistant ran after an approval, MCP calls, CLI commands. **Audit** page for administrators with filters and CSV, kept `SIMKIVO_AUDIT_RETENTION_DAYS` (365).
+- **Delete a chat** from the chat list or a study's Chats tab (own chats; other tabs update). Its LLM usage stays in the monthly totals.
+- **LLM usage**: every call recorded per user, provider and model; the Users page shows a month's calls, tokens, latency and cost.
+- **Health**: `/api/healthz` (liveness) and `/api/readyz` (database and free space decide; clusters, solver wrappers and LLM providers only degrade it); `scripts/services.sh status` uses it.
+- **Backups**: `simkivo-api backup` (SQLite online backup, owner-only files, oldest removed) and a backup by the API every `SIMKIVO_BACKUP_INTERVAL_HOURS` (24).
+- **`simkivo-api doctor`**: Python, data directory, permissions of `secret.key` and `local.env`, migrations, free space, logs, backups, the dashboard certificate, LLM mode and keys, Ollama, single sign-on, and per cluster SSH and whether its solver wrappers are current (deploying solvers now writes their fingerprint).
+- **OpenAPI** at `/api/docs` and `/api/openapi.json` for signed-in users, grouped by area, with token authorisation.
+- **Less polling**: run lists and runs follow the event stream and poll only while it is down; run logs are read only while the tab is visible; the signed-in user is asked once per page.
+- **Upgrading from 0.4.0**: the API upgrades the database when it starts (audit trail, API tokens, LLM usage; the old file is kept as `simkivo.db.bak-0011`). Logs move from `var/api.log` to `var/log/*.jsonl` (`var/api.log` keeps warnings and start-up errors). Deploy solvers again on each cluster if you want `doctor` to compare the wrappers. New settings are in `local.env.example`.
+
+**日本語**
+
+- **MCP サーバー**（`/api/mcp`、Model Context Protocol、Streamable HTTP のステートレスな実装。プロトコルの版 2025-11-25、2025-06-18、2025-03-26）：Claude Code や Claude Desktop などの AI アシスタントが、Chat のアシスタントと同じツールを、そのユーザーの権限で使える。読み取りのツールには `read` のトークンが要る。`submit_run`、`submit_study`、`create_trial`、`restart_run`、`cancel_run` は外からは実行しない。そのユーザーの会話「MCP: <トークン名>」に承認カードを作り、ダッシュボードで承認したときだけ実行する。クライアントは `get_approval` で結果を追う。リソース（スタディ、ラン、ランのログと時系列）とプロンプト（`design_study`、`compare_report`）。stdio のクライアント向けの中継 `simkivo-mcp`（Python の標準ライブラリだけ）。docs/MCP.ja.md を参照。
+- **API トークン**（スクリプト、CI、MCP クライアント向け）：`Authorization: Bearer skv_...`。scope は read / write / admin、有効期限（既定 90 日）、トークンごとの回数制限、失効、最終使用日時。保存するのはハッシュだけ。**API tokens** 画面、`simkivo-api token create|list|revoke`。管理者は全員のトークンを見られる。
+- **ログ**：`var/log/` に JSON Lines で、種類ごとのファイル（`api`、`access`、`llm`、`cloud`、`audit`）。日ごとにローテーションし、所有者だけが読める。各行に要求 ID（`X-Request-ID`）、ユーザー、経路が付き、秘密情報はマスクする。LLM の呼び出しはトークン数・費用・待ち時間を残し、会話の本文は残さない（`SIMKIVO_LOG_LLM_CONTENT=1` で残す）。コンソールには警告とエラーだけを出す。docs/OPERATIONS.ja.md を参照。
+- **監査ログ**（DB と `audit.jsonl`）：API を通したすべての変更（状態付きなので、拒否された操作も）、ログイン（失敗も）、Chat のアシスタントが承認後に実行した操作、MCP の呼び出し、CLI の操作。管理者向けの **Audit** 画面（絞り込み、CSV）。`SIMKIVO_AUDIT_RETENTION_DAYS`（365）日残す。
+- **会話の削除**：Chat の一覧とスタディの Chats タブから、自分の会話を消せる（ほかのタブにも反映）。LLM の使用量は月の集計に残す。
+- **LLM の使用量**：呼び出しごとに、ユーザー・プロバイダ・モデル別に記録する。Users 画面に月ごとの呼び出し数、トークン数、待ち時間、費用を表示する。
+- **ヘルスチェック**：`/api/healthz`（生存）と `/api/readyz`（判定は DB と空き容量。クラスタ、ソルバーのラッパー、LLM プロバイダは degraded にするだけ）。`scripts/services.sh status` が使う。
+- **バックアップ**：`simkivo-api backup`（SQLite の online backup、所有者だけが読めるファイル、古いものは削除）と、API による `SIMKIVO_BACKUP_INTERVAL_HOURS`（24）時間ごとのバックアップ。
+- **`simkivo-api doctor`**：Python、データディレクトリ、`secret.key` と `local.env` の権限、マイグレーション、空き容量、ログ、バックアップ、ダッシュボードの証明書、LLM のモードとキー、Ollama、シングルサインオン、クラスタごとの SSH とソルバーのラッパーが最新か（ソルバーの配布で指紋を書くようにした）。
+- **OpenAPI**：ログイン中のユーザーに `/api/docs` と `/api/openapi.json`。分野ごとにまとめ、トークンでの認証に対応。
+- **定期取得の削減**：ランの一覧とランはイベントの配信に従い、切れている間だけポーリングする。ランのログはタブが見えている間だけ読む。ログイン中のユーザーは 1 ページで 1 回だけ問い合わせる。
+- **0.4.0 からの更新**：API は起動時に DB を更新する（監査ログ、API トークン、LLM の使用量。元のファイルは `simkivo.db.bak-0011` として残す）。ログは `var/api.log` から `var/log/*.jsonl` に移る（`var/api.log` には警告と起動時のエラーが残る）。`doctor` でラッパーを比べたい場合は、各クラスタにソルバーを配り直す。新しい設定は `local.env.example` にある。
+
 ## 0.4.0 — LLM bench (Conversational CAE Benchmark) and the OpenAI API
 
 **English**

@@ -40,6 +40,9 @@ export class MockApi {
   cloudClusters: Json[] = [];
   operations: Json[] = [];
   terminal: Json = { enabled: false, clusters: [], record_days: 30, idle_minutes: 30, max_hours: 8, open: 0 };
+  tokens: Json[] = [];
+  audit: Json[] = [];
+  llmUsage: Json = { month: "2026-12", rows: [], total: { calls: 0, input_tokens: 0, output_tokens: 0, cost_usd: 0 } };
   calls: { method: string; path: string; body: unknown }[] = [];
   private seq = 0;
 
@@ -86,6 +89,23 @@ export class MockApi {
       return ok({ id: u.id, role: u.role });
     }
     if (path === "/auth/config") return ok(this.authConfig);
+    if (path === "/admin/llm-usage") return ok(this.llmUsage);
+    if (path === "/admin/audit") {
+      const f = Object.fromEntries(url.searchParams);
+      return ok(this.audit.filter((e) => (!f.actor || e.actor === f.actor)
+        && (!f.action || String(e.action).startsWith(f.action)) && (!f.outcome || e.outcome === f.outcome)));
+    }
+    if (path === "/tokens" && method === "GET") return ok(this.tokens);
+    if (path === "/tokens" && method === "POST") {
+      const t = { id: this.id("t"), user_id: "tester", name: body.name, scopes: body.scopes, created_at: NOW,
+                  expires_at: "2027-03-01T10:00:00+00:00", last_used_at: null, revoked_at: null };
+      this.tokens.unshift(t);
+      return ok({ ...t, token: `skv_${t.id}_secretvalue` }, 201);
+    }
+    if ((g = m(/^\/tokens\/(\w+)$/)) && method === "DELETE") {
+      this.tokens.find((t) => t.id === g![1])!.revoked_at = NOW;
+      return route.fulfill({ status: 204 });
+    }
     if (path === "/products") return ok(products);
     if (path === "/clusters") return ok([
       { name: "dev-slurm", scheduler: "slurm", provider: "onprem", description: "test", host: "127.0.0.1",
@@ -214,6 +234,15 @@ export class MockApi {
       const c = this.chats.find((x) => x.id === g![1])!;
       Object.assign(c, body);
       return ok(c);
+    }
+    if ((g = m(/^\/chats\/(\w+)$/)) && method === "DELETE") {
+      this.chats = this.chats.filter((c) => c.id !== g![1]);
+      return route.fulfill({ status: 204 });
+    }
+    if ((g = m(/^\/chats\/(\w+)\/decision$/)) && method === "POST") {
+      const c = this.chats.find((x) => x.id === g![1])!;
+      Object.assign(c, { status: "idle", pending: null });
+      return ok({ accepted: true }, 202);
     }
     if ((g = m(/^\/chats\/(\w+)$/))) return ok({ ...this.chats.find((c) => c.id === g![1]) });
     return ok({ detail: `mock: no handler for ${method} ${path}` }, 404);

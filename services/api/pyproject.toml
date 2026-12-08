@@ -1,6 +1,6 @@
 [project]
 name = "simkivo-api"
-version = "0.4.0"
+version = "0.4.1"
 description = "Dashboard backend: runs (build -> submit -> monitor -> results), KPIs, 3D result meshes, SSE events"
 requires-python = ">=3.12"
 license = "GPL-3.0-only"
@@ -32,6 +32,7 @@ Issues = "https://github.com/hirtanak/simkivo/issues"
 
 [project.scripts]
 simkivo-api = "simkivo_api.main:run"
+simkivo-mcp = "simkivo_api.mcp_stdio:main"
 
 [build-system]
 requires = ["hatchling"]

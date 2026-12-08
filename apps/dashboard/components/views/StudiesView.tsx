@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import StudyAnalysis from "@/components/StudyAnalysis";
 import TrialForm from "@/components/TrialForm";
 import {
-  api, useJson, useRuns, type Budget, type ChatSummary, type Product, type Run, type Study, type Trial,
+  api, deleteChat, useJson, useRuns, whoAmI, type Budget, type ChatSummary, type Product, type Run, type Study, type Trial,
 } from "@/lib/api";
 import { ago, fmt, kpiLabel } from "@/lib/format";
 import { betterOf } from "@/lib/study";
@@ -159,6 +159,13 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
   const [form, setForm] = useState<{ parent?: string } | null>(null);
   const [sharing, setSharing] = useState(false);
   const [chats, setChats] = useState<ChatSummary[]>([]);
+  const [me, setMe] = useState<string | null>(null);
+  useEffect(() => { whoAmI().then(setMe); }, []);
+  async function removeChat(c: ChatSummary) {
+    try {
+      if (await deleteChat(c)) setChats((prev) => prev.filter((x) => x.id !== c.id));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }
 
   const reload = useCallback(() => {
     api<Study>(`/studies/${id}`).then((s) => { setStudy(s); setError(null); })
@@ -251,10 +258,17 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
           </div>
           <nav className="stack" style={{ gap: 2 }}>
             {chats.map((c) => (
-              <Link key={c.id} href={`/chat?id=${c.id}`} className="chat-item">
-                <span className="chat-title">{c.title}</span>
-                <span className="muted" style={{ fontSize: 11 }}>{c.model.split(":")[0]} · {ago(c.updated_at)}</span>
-              </Link>
+              <div key={c.id} className="chat-row">
+                <Link href={`/chat?id=${c.id}`} className="chat-item">
+                  <span className="chat-title">{c.title}</span>
+                  <span className="muted" style={{ fontSize: 11 }}>
+                    {c.owner_id && c.owner_id !== me ? `shared by ${c.owner_id} · ` : ""}{c.model.split(":")[0]} · {ago(c.updated_at)}</span>
+                </Link>
+                {(!c.owner_id || c.owner_id === me) && (
+                  <button className="ghost chat-del" aria-label={`Delete chat ${c.title}`} title="Delete this chat"
+                          onClick={() => removeChat(c)}>×</button>
+                )}
+              </div>
             ))}
             {chats.length === 0 && <p className="muted" style={{ margin: 0 }}>No chats yet.</p>}
           </nav>

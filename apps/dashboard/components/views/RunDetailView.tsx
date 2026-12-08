@@ -8,6 +8,7 @@ import MeshViewer, { type MeshData } from "@/components/MeshViewer";
 import StatusBadge from "@/components/StatusBadge";
 import { api, openTerminal, TERMINAL, useJson, useRun, useRuns, useTerminalConfig, type Product, type Run, type Usage } from "@/lib/api";
 import { chartsFor, type SeriesData } from "@/lib/charts";
+import { pollWhileVisible } from "@/lib/events";
 import { duration, fmt, kpiLabel } from "@/lib/format";
 
 export default function RunDetailView() {
@@ -39,8 +40,9 @@ export default function RunDetailView() {
     const load = () => api<{ text: string }>(`/runs/${id}/log?lines=60`, { signal: ctl.signal })
       .then((r) => setLog(r.text)).catch(() => { /* aborted or not available yet */ });
     load();
-    const t = terminal ? undefined : setInterval(load, 8000);
-    return () => { ctl.abort(); clearInterval(t); };
+    // the job log lives on the cluster: read it while the run is going and the tab is visible
+    const stop = terminal ? undefined : pollWhileVisible(load, 8000);
+    return () => { ctl.abort(); stop?.(); };
     // re-read on every state change: the final log only exists locally once results are fetched
   }, [id, run?.job_id, run?.state, terminal]);
 

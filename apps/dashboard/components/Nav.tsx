@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, me } from "@/lib/api";
 
 const LINKS = [
   { href: "/", label: "Runs" },
@@ -51,17 +51,20 @@ function UserMenu() {
   const [admin, setAdmin] = useState(false);
   useEffect(() => {
     if (path.startsWith("/login")) return;
-    api<{ user: string; role?: string }>("/auth/me")
-      .then((r) => { setUser(r.user); setAdmin(r.role === "admin"); }).catch(() => setUser(null));
+    // asked once per page load (shared with the other views)
+    me().then((r) => { setUser(r?.user ?? null); setAdmin(r?.role === "admin"); });
   }, [path]);
   if (!user || path.startsWith("/login")) return null;
   async function logout() {
     await api("/auth/logout", { method: "POST" }).catch(() => {});
+    me(true);
     window.location.assign("/login");
   }
   return (
     <span className="row secondary" style={{ gap: 8, fontSize: 13 }}>
+      <Link href="/tokens" title="API tokens for scripts and MCP clients">API tokens</Link>
       {admin && <Link href="/users">Users</Link>}
+      {admin && <Link href="/audit">Audit</Link>}
       {user}
       <button className="ghost" style={{ padding: "2px 8px" }} onClick={logout}>Log out</button>
     </span>

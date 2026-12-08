@@ -1,4 +1,4 @@
-# Operations: logs, audit trail, health, backups, doctor
+# Operations: logs, syslog forwarding, audit trail, health, backups, doctor
 
 [日本語](OPERATIONS.ja.md)
 
@@ -37,6 +37,42 @@ Every line has `ts` (UTC, milliseconds), `level`, `logger`, `event` (a fixed nam
 | `SIMKIVO_LOG_LLM_CONTENT` | `0` | Log prompts and answers |
 
 To read them: `jq` works line by line, e.g. `jq 'select(.status >= 500)' var/log/access.jsonl` or `grep <request id> var/log/*.jsonl`.
+
+## Forwarding to syslog (rsyslog, VictoriaLogs)
+
+The API can also send its logs to a syslog server, for example an rsyslog that stores them in VictoriaLogs. The files in `var/log/` are written as before.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SIMKIVO_LOG_SYSLOG` | – (off) | `tcp://host:port` (recommended) or `udp://host:port` |
+| `SIMKIVO_LOG_SYSLOG_KINDS` | `api,llm,cloud,audit` | Which logs to send; add `access` for every request |
+| `SIMKIVO_LOG_SYSLOG_FACILITY` | `local0` | `local0` ... `local7`, `user`, `daemon`, `auth`, `authpriv`, `syslog`, `kern` |
+| `SIMKIVO_LOG_SYSLOG_APPNAME` | `simkivo` | APP-NAME of the messages |
+| `SIMKIVO_LOG_SYSLOG_HOSTNAME` | the host's name | HOSTNAME of the messages |
+
+Each record is one RFC 5424 message: severity from the level, timestamp in UTC with milliseconds, MSGID = the kind (`api`, `llm`, `cloud`, `audit`, `access`), and as the message the same masked JSON object as in the files. Over TCP, messages are framed with octet counting (RFC 6587), which rsyslog's `imtcp` reads by default. UDP messages above 65000 bytes are dropped.
+
+Sending never slows the API down: records are queued and sent by a background thread. While the receiver is unreachable they are dropped (the files keep them) and, once it is back, the number dropped is logged (`event: syslog.dropped`). A receiver that closed the connection is noticed before the next send, so a restart of rsyslog loses nothing that is counted as sent. `simkivo-api doctor` checks that a TCP receiver accepts connections. Plain TCP is meant for the LAN; for TLS, send to a local rsyslog and let it forward with TLS.
+
+**rsyslog → VictoriaLogs.** [`infra/logging/rsyslog/simkivo.conf`](../infra/logging/rsyslog/simkivo.conf) is the rsyslog side: it takes the messages with APP-NAME `simkivo`, parses the JSON (`mmjsonparse`), adds `host`, `kind` and `app`, and posts batches of JSON lines to VictoriaLogs (`omhttp` to `/insert/jsonline`, with `msg` as the message, `ts` as the time and `app,host,kind` as the stream). Every field is then searchable, for example in LogsQL:
+
+```
+kind:audit outcome:denied                    # refused actions and failed sign-ins
+event:run.cancel actor:alice
+request_id:05efccba11764871                  # everything about one request
+kind:llm | stats by (model) sum(cost_usd)    # LLM cost per model
+```
+
+rsyslog keeps up to 100000 records in memory while VictoriaLogs is down and sends them when it is back. It needs the `omhttp` and `mmjsonparse` modules (Alpine: `rsyslog-http`, `rsyslog-mmjsonparse`; tested with rsyslog 8.2410 and VictoriaLogs v1.55.0). Set `server` and `serverport` to your VictoriaLogs.
+
+To try it on one machine, [`infra/logging/compose.yaml`](../infra/logging/compose.yaml) starts both:
+
+```sh
+docker compose -f infra/logging/compose.yaml up -d --build
+# local.env: SIMKIVO_LOG_SYSLOG=tcp://127.0.0.1:5514
+scripts/services.sh restart
+# http://127.0.0.1:9428/select/vmui/ : query kind:audit
+```
 
 ## Audit trail
 

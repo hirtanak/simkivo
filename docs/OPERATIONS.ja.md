@@ -1,4 +1,4 @@
-# 運用：ログ、監査、ヘルスチェック、バックアップ、doctor
+# 運用：ログ、syslog への転送、監査、ヘルスチェック、バックアップ、doctor
 
 [English](OPERATIONS.md)
 
@@ -37,6 +37,42 @@ API は JSON Lines（1 行に JSON オブジェクト 1 つ）を `var/log/`（`
 | `SIMKIVO_LOG_LLM_CONTENT` | `0` | プロンプトと応答をログに残す |
 
 読み方：`jq` で 1 行ずつ扱えます。例：`jq 'select(.status >= 500)' var/log/access.jsonl`、`grep <要求 ID> var/log/*.jsonl`
+
+## syslog への転送（rsyslog、VictoriaLogs）
+
+API はログを syslog のサーバー（たとえば VictoriaLogs に保存する rsyslog）にも送れます。`var/log/` のファイルはこれまでどおり書きます。
+
+| 設定 | 既定 | 意味 |
+|---|---|---|
+| `SIMKIVO_LOG_SYSLOG` | –（送らない） | `tcp://host:port`（推奨）か `udp://host:port` |
+| `SIMKIVO_LOG_SYSLOG_KINDS` | `api,llm,cloud,audit` | 送るログの種類。すべての要求も送るなら `access` を足す |
+| `SIMKIVO_LOG_SYSLOG_FACILITY` | `local0` | `local0`〜`local7`、`user`、`daemon`、`auth`、`authpriv`、`syslog`、`kern` |
+| `SIMKIVO_LOG_SYSLOG_APPNAME` | `simkivo` | メッセージの APP-NAME |
+| `SIMKIVO_LOG_SYSLOG_HOSTNAME` | このホストの名前 | メッセージの HOSTNAME |
+
+1 件が 1 つの RFC 5424 のメッセージになります。重大度はレベルから決め、時刻は UTC でミリ秒まで、MSGID はログの種類（`api`、`llm`、`cloud`、`audit`、`access`）、本文はファイルと同じマスク済みの JSON です。TCP では octet counting（RFC 6587）で区切ります。rsyslog の `imtcp` は既定でこれを読めます。UDP では 65000 バイトを超えるメッセージは捨てます。
+
+送信で API が遅くなることはありません。記録はキューに入れ、別のスレッドが送ります。受け側に届かない間は捨て（ファイルには残る）、つながったら捨てた件数を記録します（`event: syslog.dropped`）。受け側が接続を閉じたことは次の送信の前に気づくので、rsyslog を再起動しても、送れたと数えた記録が消えることはありません。`simkivo-api doctor` で、TCP の受け側が接続を受け付けるかを確認できます。平文の TCP は LAN の中で使う前提です。TLS が必要なら、同じホストの rsyslog に送り、そこから TLS で転送してください。
+
+**rsyslog → VictoriaLogs**：rsyslog 側の設定は [`infra/logging/rsyslog/simkivo.conf`](../infra/logging/rsyslog/simkivo.conf) です。APP-NAME が `simkivo` のメッセージを受け取り、JSON を解析し（`mmjsonparse`）、`host`、`kind`、`app` を足し、JSON Lines にまとめて VictoriaLogs に送ります（`omhttp` で `/insert/jsonline` へ。本文は `msg`、時刻は `ts`、ストリームは `app,host,kind`）。これで、すべての項目を検索できます。LogsQL の例：
+
+```
+kind:audit outcome:denied                    # 拒否された操作と失敗したログイン
+event:run.cancel actor:alice
+request_id:05efccba11764871                  # 1 つの要求に関わるすべて
+kind:llm | stats by (model) sum(cost_usd)    # モデルごとの LLM の費用
+```
+
+VictoriaLogs が止まっている間は、rsyslog がメモリに 10 万件まで溜め、戻ったら送ります。rsyslog には `omhttp` と `mmjsonparse` のモジュールが必要です（Alpine では `rsyslog-http`、`rsyslog-mmjsonparse`。rsyslog 8.2410 と VictoriaLogs v1.55.0 で確認）。`server` と `serverport` を自分の VictoriaLogs に合わせてください。
+
+1 台で試すなら、[`infra/logging/compose.yaml`](../infra/logging/compose.yaml) で両方を起動できます。
+
+```sh
+docker compose -f infra/logging/compose.yaml up -d --build
+# local.env：SIMKIVO_LOG_SYSLOG=tcp://127.0.0.1:5514
+scripts/services.sh restart
+# http://127.0.0.1:9428/select/vmui/ で kind:audit を検索
+```
 
 ## 監査ログ
 

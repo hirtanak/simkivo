@@ -13,7 +13,8 @@ name them, are replaced by "***" in every record. Only the standard library is u
 Settings (environment): SIMKIVO_LOG_LEVEL (INFO), SIMKIVO_LOG_FORMAT (console: text | json),
 SIMKIVO_LOG_DIR ($SIMKIVO_DATA/log), SIMKIVO_LOG_FILES (1), SIMKIVO_LOG_CONSOLE_LEVEL (WARNING
 when files are written, else the log level), SIMKIVO_AUDIT_RETENTION_DAYS (365),
-SIMKIVO_LOG_LLM_CONTENT (0: LLM prompts and answers are never logged).
+SIMKIVO_LOG_LLM_CONTENT (0: LLM prompts and answers are never logged). SIMKIVO_LOG_SYSLOG
+forwards them to a syslog server as well (syslog_forward.py).
 """
 
 from __future__ import annotations
@@ -105,7 +106,7 @@ def record_fields(record: logging.LogRecord) -> dict[str, Any]:
                            "event": getattr(record, "event", None) or default,
                            "msg": record.getMessage()}
     out |= context()
-    for k, v in vars(record).items():
+    for k, v in vars(record).items():  # the record's own fields win over the request context
         if k not in _STD and k not in ("event", "color_message") and not k.startswith("_"):
             out[k] = v
     if record.exc_info and record.exc_info[0] is not None:
@@ -196,4 +197,26 @@ def setup_logging(data_dir: Path) -> Path | None:
     })
     for f in directory.glob("*.jsonl*") if directory else ():
         f.chmod(0o600)
+    _forward()
     return directory
+
+
+forwarder = None  # the syslog forwarder of this process, if SIMKIVO_LOG_SYSLOG is set
+
+
+def _forward() -> None:
+    """Attach the syslog forwarder (SIMKIVO_LOG_SYSLOG) to the loggers of the kinds it sends."""
+    global forwarder
+    from . import syslog_forward
+
+    if forwarder is not None:
+        forwarder.stop()
+    forwarder = syslog_forward.from_env()
+    if forwarder is None:
+        return
+    for kind in forwarder.kinds:
+        for name in FILES[kind][0]:
+            logging.getLogger(name).addHandler(forwarder.handlers[kind])
+    logging.getLogger(__name__).info(
+        "forwarding %s logs to syslog %s", ",".join(forwarder.kinds), forwarder.url,
+        extra={"event": "syslog.start"})

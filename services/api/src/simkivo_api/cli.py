@@ -219,6 +219,8 @@ def doctor_command(argv: list[str]) -> int:
                health.check_writable(log_dir(data_dir), "log_dir"),
                health.check_backups(backup.backup_dir(data_dir), backup.interval_hours()),
                health.check_tls(Path(os.environ.get("SIMKIVO_TLS_DIR", data_dir / "tls")) / "server.crt")]
+    if (sl := health.check_syslog()) is not None:
+        checks.append(sl)
     oidc = os.environ.get("SIMKIVO_OIDC_ISSUER")
     checks.append(health.Check("oidc", "ok", f"issuer {oidc}" if oidc else "not configured (password logins)"))
     checks += asyncio.run(health.check_llm())

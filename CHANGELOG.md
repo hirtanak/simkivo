@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.2 — forwarding logs to syslog (rsyslog, VictoriaLogs)
+
+**English**
+
+- **Syslog forwarding** (`SIMKIVO_LOG_SYSLOG=tcp://host:port` or `udp://`): the logs also go to a syslog server as RFC 5424 messages (TCP with octet counting), MSGID = the log's kind, message = the same masked JSON line as in the files. Kinds are chosen with `SIMKIVO_LOG_SYSLOG_KINDS` (all but `access` by default); facility, app name and host name can be set. Sending happens in a background thread and never slows the API: while the receiver is down records are dropped (the files keep them) and the number is logged when it is back; a connection the receiver closed is noticed before the next send. `simkivo-api doctor` checks the receiver. Standard library only.
+- **rsyslog → VictoriaLogs example** in `infra/logging/`: `rsyslog/simkivo.conf` parses the JSON and posts it to VictoriaLogs' `/insert/jsonline` (every field searchable, `app,host,kind` as streams, records kept in memory while VictoriaLogs is down), and a Compose file to try both on one machine. Tested with rsyslog 8.2410 and VictoriaLogs v1.55.0. See docs/OPERATIONS.md.
+- **Audit log lines** have their fields at the top level (`actor`, `via`, `target_type`, `target_id`, `outcome`, `status`, `detail`) instead of under `audit`, so log stores can search them directly; the actor of a refused sign-in is now there too.
+- **Upgrading from 0.4.1**: nothing to do. To forward, set `SIMKIVO_LOG_SYSLOG` in `local.env` and restart. Tools that read `audit.jsonl` and used the `audit.` prefix read the fields without it.
+
+**日本語**
+
+- **syslog への転送**（`SIMKIVO_LOG_SYSLOG=tcp://host:port` か `udp://`）：ログを RFC 5424 のメッセージとして syslog のサーバーにも送る（TCP は octet counting）。MSGID はログの種類、本文はファイルと同じマスク済みの JSON。送る種類は `SIMKIVO_LOG_SYSLOG_KINDS`（既定は `access` 以外）で選び、facility、アプリ名、ホスト名も設定できる。送信は別のスレッドで行い、API を遅くしない。受け側が止まっている間は捨て（ファイルには残る）、戻ったら捨てた件数を記録する。受け側が閉じた接続には次の送信の前に気づく。`simkivo-api doctor` で受け側を確認できる。標準ライブラリだけで実装。
+- **rsyslog → VictoriaLogs の例**（`infra/logging/`）：`rsyslog/simkivo.conf` が JSON を解析して VictoriaLogs の `/insert/jsonline` に送る（すべての項目を検索でき、ストリームは `app,host,kind`。VictoriaLogs が止まっている間はメモリに溜める）。1 台で両方を試せる Compose ファイル付き。rsyslog 8.2410 と VictoriaLogs v1.55.0 で確認。docs/OPERATIONS.ja.md を参照。
+- **監査ログの行**：`actor`、`via`、`target_type`、`target_id`、`outcome`、`status`、`detail` を `audit` の下ではなく最上位に置き、ログの保存先でそのまま検索できるようにした。拒否されたログインのユーザーも入るようになった。
+- **0.4.1 からの更新**：作業は不要。転送するには `local.env` に `SIMKIVO_LOG_SYSLOG` を設定して再起動する。`audit.jsonl` を `audit.` の接頭辞付きで読んでいたツールは、接頭辞なしで読む。
+
 ## 0.4.1 — logs and audit trail, API tokens, MCP server, operations
 
 **English**

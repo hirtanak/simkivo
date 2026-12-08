@@ -10,7 +10,7 @@
 
 ▶ **[What's new, v0.1.0 → v0.4.0 (30 s, MP4)](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**: design studies, Azure CycleCloud, Bayesian optimisation and job arrays, single sign-on and sharing, the LLM bench (Japanese captions).
 
-**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.4.1**. It:
+**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.4.2**. It:
 
 - turns product parameters into CAD, meshes and solver cases: OpenCourant for crash, OpenFOAM for CFD
 - runs them on Slurm or PBS clusters over SSH: on-premises, Azure CycleCloud or AWS ParallelCluster
@@ -28,7 +28,7 @@ Design studies keep the search for a better design together: trials of runs (a D
 | Cloud | Azure CycleCloud servers and Slurm / OpenPBS clusters created from the dashboard: read-only checks, a priced plan to approve, a dedicated resource group, AMD-first VM sizes, Spot compute nodes, Slurm / OpenPBS clusters on their own or with a new server; stop keeps the scheduler disks for the next start, delete removes them |
 | Dashboard | Run list with live state, run detail with live progress, charts and 3D animations, comparison, retry and resume of failed runs, chat (delete a conversation from its list) |
 | API and MCP | Personal API tokens (read / write / admin scopes, expiry, rate limit) for scripts and CI; an MCP server at `/api/mcp` so AI assistants (Claude Code, Claude Desktop, ...) read runs and studies and propose runs, which wait for your approval in the dashboard; OpenAPI at `/api/docs` |
-| Operations | JSON Lines logs per kind (app, access, LLM, cloud, audit) with request ids and masked secrets; an audit trail page; LLM usage per user and model; `/api/healthz` and `/api/readyz`; scheduled database backups; `simkivo-api doctor` |
+| Operations | JSON Lines logs per kind (app, access, LLM, cloud, audit) with request ids and masked secrets, also forwarded to syslog (rsyslog → VictoriaLogs example); an audit trail page; LLM usage per user and model; `/api/healthz` and `/api/readyz`; scheduled database backups; `simkivo-api doctor` |
 | Studies | Studies with trial threads (DOE, hand-picked, refine around the best, suggested by Bayesian optimisation with predicted KPIs), trials as job arrays, Pareto front for objectives in either direction, per-study budget (cost and run count), chats per study |
 | Users | Single sign-on (OpenID Connect) or local passwords, administrators, studies shared with users or groups as viewer or editor, chats shared read-only |
 | LLM | Ollama (local models), the Claude API or the OpenAI API, kept apart by an offline / online / hybrid mode (offline by default); tool calling with schema validation and approval gates |
@@ -42,7 +42,7 @@ Design studies keep the search for a better design together: trials of runs (a D
 | [docs/SAMPLES.md](docs/SAMPLES.md) | The sample cases, reference results and how to reproduce them |
 | [docs/BENCH.md](docs/BENCH.md) | The LLM bench: how it works, scoring, commands, adding a case |
 | [docs/MCP.md](docs/MCP.md) | API tokens and the MCP server: scopes, connecting a client, tools, approvals |
-| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Logs, audit trail, health checks, backups, `simkivo-api doctor` |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Logs, syslog forwarding, audit trail, health checks, backups, `simkivo-api doctor` |
 | [SECURITY.md](SECURITY.md) | Security model and how to report a vulnerability |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
 | [docs/CI.md](docs/CI.md) | CI/CD workflows, releases and repository settings |
@@ -76,7 +76,7 @@ scripts/services.sh start                      # https://localhost:8443
 
 See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant, TLS and real clusters.
 
-## Status and known limitations (v0.4.1)
+## Status and known limitations (v0.4.2)
 
 - **Azure CycleCloud is new.** Creating a CycleCloud server and Slurm and OpenPBS clusters, stopping, starting and deleting them have been tested in Azure (japaneast), with the crash box on 8 ranks over 2 nodes on Slurm (Ubuntu 22.04, Open MPI 4.1.2) and OpenPBS (AlmaLinux 8, HPC-X), the Ahmed body (OpenFOAM) on Slurm, and nodes booted from a prebuilt node image. InfiniBand sizes are not verified yet. Only Azure can be created from the dashboard.
 - **AWS ParallelCluster is experimental.** Its provider (start, stop and status of an existing cluster) has only been tested against mocked responses.

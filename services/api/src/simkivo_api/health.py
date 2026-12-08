@@ -124,6 +124,27 @@ def check_writable(path: Path, name: str) -> Check:
         return Check(name, "fail", f"{path}: {e}")
 
 
+def check_syslog() -> Check | None:
+    """SIMKIVO_LOG_SYSLOG: a TCP receiver must accept a connection (UDP cannot be checked)."""
+    import socket
+    from urllib.parse import urlsplit
+
+    url = os.environ.get("SIMKIVO_LOG_SYSLOG", "").strip()
+    if not url:
+        return None
+    u = urlsplit(url)
+    if u.scheme not in ("tcp", "udp") or not u.hostname:
+        return Check("syslog", "fail", f"SIMKIVO_LOG_SYSLOG={url!r}", "use tcp://host:port or udp://host:port")
+    if u.scheme == "udp":
+        return Check("syslog", "ok", f"{url} (UDP: not checked)")
+    try:
+        socket.create_connection((u.hostname, u.port or 514), timeout=5).close()
+        return Check("syslog", "ok", f"{url} accepts connections")
+    except OSError as e:
+        return Check("syslog", "warn", f"{url}: {e}",
+                     "start the receiver; logs stay in the files meanwhile")
+
+
 # --- LLM ---------------------------------------------------------------------------------
 
 async def check_llm(timeout: float = 5.0) -> list[Check]:

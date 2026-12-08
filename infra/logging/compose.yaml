@@ -1,0 +1,20 @@
+# Log forwarding example: Simkivo -> rsyslog (syslog, TCP 5514 on the host) -> VictoriaLogs.
+#
+#   docker compose -f infra/logging/compose.yaml up -d --build
+#   SIMKIVO_LOG_SYSLOG=tcp://127.0.0.1:5514 scripts/services.sh restart
+#   open http://127.0.0.1:9428/select/vmui/   (VictoriaLogs UI; query e.g. kind:audit)
+#
+# For a test setup on one machine; in production use your own rsyslog and VictoriaLogs and copy
+# rsyslog/simkivo.conf (docs/OPERATIONS.md, "Forwarding to syslog").
+services:
+  victorialogs:
+    image: victoriametrics/victoria-logs:v1.55.0
+    command: ["-storageDataPath=/vlogs", "-retentionPeriod=30d"]
+    ports: ["127.0.0.1:9428:9428"]
+    volumes: ["vlogs:/vlogs"]
+  rsyslog:
+    build: rsyslog
+    depends_on: [victorialogs]
+    ports: ["127.0.0.1:5514:514/tcp", "127.0.0.1:5514:514/udp"]
+volumes:
+  vlogs:

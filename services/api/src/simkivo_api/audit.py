@@ -100,10 +100,11 @@ class Audit:
         except Exception:
             logging.getLogger(__name__).exception("audit record not stored: %s", action)
         log.info("%s %s%s", action, outcome, f" {target_type}:{target_id}" if target_id else "",
-                 extra={"event": action, "audit": {
-                     "actor": ev.actor, "via": ev.via, "target_type": target_type,
-                     "target_id": ev.target_id, "outcome": outcome, "status": status,
-                     "detail": ev.detail}})
+                 # top-level fields (they replace the request context's actor and via), so log
+                 # stores such as VictoriaLogs can search them directly
+                 extra={"event": action, "actor": ev.actor, "via": ev.via, "target_type": target_type,
+                        "target_id": ev.target_id, "outcome": outcome, "status": status,
+                        "detail": ev.detail})
 
     def list(self, actor: str | None = None, action: str | None = None, outcome: str | None = None,
              since: datetime | None = None, until: datetime | None = None,

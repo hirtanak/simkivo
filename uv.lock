@@ -2694,7 +2694,7 @@ wheels = [
 
 [[package]]
 name = "simkivo-api"
-version = "0.4.1"
+version = "0.4.2"
 source = { editable = "services/api" }
 dependencies = [
     { name = "alembic" },
@@ -2736,7 +2736,7 @@ provides-extras = ["online"]
 
 [[package]]
 name = "simkivo-bench"
-version = "0.4.1"
+version = "0.4.2"
 source = { editable = "packages/simkivo-bench" }
 dependencies = [
     { name = "httpx" },
@@ -2764,7 +2764,7 @@ provides-extras = ["pdf"]
 
 [[package]]
 name = "simkivo-cloud"
-version = "0.4.1"
+version = "0.4.2"
 source = { editable = "packages/simkivo-cloud" }
 dependencies = [
     { name = "httpx" },
@@ -2782,7 +2782,7 @@ provides-extras = ["azure"]
 
 [[package]]
 name = "simkivo-llm"
-version = "0.4.1"
+version = "0.4.2"
 source = { editable = "packages/simkivo-llm" }
 dependencies = [
     { name = "httpx" },
@@ -2808,7 +2808,7 @@ provides-extras = ["anthropic", "openai"]
 
 [[package]]
 name = "simkivo-model"
-version = "0.4.1"
+version = "0.4.2"
 source = { editable = "packages/simkivo-model" }
 dependencies = [
     { name = "cadquery" },
@@ -2829,7 +2829,7 @@ requires-dist = [
 
 [[package]]
 name = "simkivo-scheduler"
-version = "0.4.1"
+version = "0.4.2"
 source = { editable = "packages/simkivo-scheduler" }
 dependencies = [
     { name = "asyncssh" },
@@ -2850,7 +2850,7 @@ requires-dist = [
 
 [[package]]
 name = "simkivo-workspace"
-version = "0.4.1"
+version = "0.4.2"
 source = { virtual = "." }
 
 [package.dev-dependencies]

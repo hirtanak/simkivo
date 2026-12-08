@@ -277,6 +277,8 @@ def test_mcp_actions_wait_for_approval_in_the_dashboard(make_client):
         assert again["isError"] and "waiting for approval" in again["content"][0]["text"]
 
         chat_id = aid.split(".")[0]
+        # the client cannot approve its own request through the REST API
+        assert m.post(f"/api/chats/{chat_id}/decision", json={"approved": True}).status_code == 403
         chat = client.get(f"/api/chats/{chat_id}").json()
         assert chat["provider"] == "mcp" and chat["title"] == "MCP: claude-desktop"
         assert chat["status"] == "waiting_approval"
@@ -307,6 +309,8 @@ def test_mcp_actions_wait_for_approval_in_the_dashboard(make_client):
         client.app.state.auth.update_user("tester", role="admin")
         actions = [e["action"] for e in client.get("/api/admin/audit").json()]
         assert "mcp.tool" in actions and "chat.tool.submit_run" in actions and "chat.decision" in actions
+        refused = client.get("/api/admin/audit", params={"action": "chat.decision", "outcome": "denied"}).json()
+        assert refused[0]["actor"] == "tester" and refused[0]["via"] == "token" and refused[0]["target_id"] == chat_id
         ev = next(e for e in client.get("/api/admin/audit", params={"action": "chat.tool.submit_run"}).json())
         assert ev["via"] == "mcp" and ev["detail"]["result"]["run_id"] == new["id"]
 

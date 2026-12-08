@@ -33,7 +33,7 @@ curl --cacert var/tls/ca.crt -H "Authorization: Bearer $SIMKIVO_TOKEN" https://<
 
 - A token acts as its user: it sees and changes what that user may, and never more.
 - Tokens expire after 90 days by default (at most `SIMKIVO_TOKEN_MAX_DAYS`, 365). Each one is limited to `SIMKIVO_TOKEN_RATE` requests per minute (120).
-- A token cannot create tokens, open a browser terminal or sign in.
+- A token cannot create tokens, approve or reject approval cards, open a browser terminal or sign in.
 - Revoking a token takes effect at once. Administrators see and revoke everyone's tokens (`/api/admin/tokens`).
 - Every change made with a token is in the audit trail with `via: token` (or `mcp`).
 

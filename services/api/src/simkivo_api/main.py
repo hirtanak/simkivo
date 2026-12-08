@@ -70,6 +70,7 @@ QUIET_GETS = {"/api/runs", "/api/runs/{run_id}", "/api/runs/{run_id}/log", "/api
               "/api/chat/config", "/api/cloud/servers/{name}/power", "/api/health",
               "/api/healthz", "/api/readyz"}
 # never with an API token: tokens are made at a signed-in browser, terminals need the browser
+# (approval decisions, .../decision, are refused too)
 NO_TOKEN_PREFIXES = ("/api/tokens", "/api/terminal/", "/api/auth/")
 
 
@@ -316,9 +317,14 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                 return JSONResponse({"detail": str(e)}, status_code=e.status,
                                     headers={"WWW-Authenticate": "Bearer"} if e.status == 401 else None)
             u = request.app.state.auth.get_user(ident.user)
+            # refusals below are recorded as this token's user
+            request.state.user, request.state.via = ident.user, "token"
+            logs.set_context(actor=ident.user, via="token")
             if u is None:
                 return JSONResponse({"detail": "the token's user no longer exists"}, status_code=401)
-            if path.startswith(NO_TOKEN_PREFIXES) and path != "/api/auth/me":
+            if (path.startswith(NO_TOKEN_PREFIXES) and path != "/api/auth/me") or path.endswith("/decision"):
+                # approvals are a person's decision at the dashboard: a script or MCP client
+                # holding a token must not approve its own requests
                 return JSONResponse({"detail": "not available with an API token"}, status_code=403)
             need = "read" if path == "/api/mcp" else required_scope(request.method, path)
             if not mcp._has(ident.scopes, need) or (need == "admin" and u.role != "admin"):
@@ -357,8 +363,18 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                 _after(request, status, started)
             logs.reset_context(ctx)
 
+    def _match(request: Request) -> APIRoute | None:
+        """The route of a request refused before routing (for its log and audit names)."""
+        from starlette.routing import Match
+
+        for r in request.app.router.routes:
+            if isinstance(r, APIRoute) and r.matches(request.scope)[0] == Match.FULL:
+                request.scope["path_params"] = r.matches(request.scope)[1].get("path_params", {})
+                return r
+        return None
+
     def _after(request: Request, status: int, started: float) -> None:
-        route = request.scope.get("route")
+        route = request.scope.get("route") or _match(request)
         template = route.path if isinstance(route, APIRoute) else request.url.path
         ms = round((time.monotonic() - started) * 1000)
         quiet = request.method == "GET" and status < 400 and template in QUIET_GETS

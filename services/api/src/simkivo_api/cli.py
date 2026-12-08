@@ -246,8 +246,11 @@ async def _doctor_clusters(source: Path | None) -> list:
     from . import health
     from .clusters import ClusterRecord
 
+    # the same default as scripts/services.sh when run from the repository root
+    path = os.environ.get("SIMKIVO_CLUSTERS") or (
+        "examples/clusters.yaml" if Path("examples/clusters.yaml").is_file() else None)
     try:
-        config = load_config(os.environ.get("SIMKIVO_CLUSTERS"))
+        config = load_config(path)
     except FileNotFoundError:
         config = Config(clusters={})
     db = Database(f"sqlite:///{_data_dir() / 'simkivo.db'}")

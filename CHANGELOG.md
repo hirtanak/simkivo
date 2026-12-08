@@ -14,7 +14,9 @@
 - **Backups**: `simkivo-api backup` (SQLite online backup, owner-only files, oldest removed) and a backup by the API every `SIMKIVO_BACKUP_INTERVAL_HOURS` (24).
 - **`simkivo-api doctor`**: Python, data directory, permissions of `secret.key` and `local.env`, migrations, free space, logs, backups, the dashboard certificate, LLM mode and keys, Ollama, single sign-on, and per cluster SSH and whether its solver wrappers are current (deploying solvers now writes their fingerprint).
 - **OpenAPI** at `/api/docs` and `/api/openapi.json` for signed-in users, grouped by area, with token authorisation.
+- **Ollama answers are capped** at `SIMKIVO_LLM_MAX_TOKENS` (16000 by default), so a local model cannot run on forever.
 - **Less polling**: run lists and runs follow the event stream and poll only while it is down; run logs are read only while the tab is visible; the signed-in user is asked once per page.
+- **Security**: an API token can never approve or reject an approval card, so a client cannot approve its own request.
 - **Upgrading from 0.4.0**: the API upgrades the database when it starts (audit trail, API tokens, LLM usage; the old file is kept as `simkivo.db.bak-0011`). Logs move from `var/api.log` to `var/log/*.jsonl` (`var/api.log` keeps warnings and start-up errors). Deploy solvers again on each cluster if you want `doctor` to compare the wrappers. New settings are in `local.env.example`.
 
 **日本語**
@@ -29,7 +31,9 @@
 - **バックアップ**：`simkivo-api backup`（SQLite の online backup、所有者だけが読めるファイル、古いものは削除）と、API による `SIMKIVO_BACKUP_INTERVAL_HOURS`（24）時間ごとのバックアップ。
 - **`simkivo-api doctor`**：Python、データディレクトリ、`secret.key` と `local.env` の権限、マイグレーション、空き容量、ログ、バックアップ、ダッシュボードの証明書、LLM のモードとキー、Ollama、シングルサインオン、クラスタごとの SSH とソルバーのラッパーが最新か（ソルバーの配布で指紋を書くようにした）。
 - **OpenAPI**：ログイン中のユーザーに `/api/docs` と `/api/openapi.json`。分野ごとにまとめ、トークンでの認証に対応。
+- **Ollama の応答の上限**：`SIMKIVO_LLM_MAX_TOKENS`（既定 16000）で切るので、ローカルのモデルが止まらなくなることはない。
 - **定期取得の削減**：ランの一覧とランはイベントの配信に従い、切れている間だけポーリングする。ランのログはタブが見えている間だけ読む。ログイン中のユーザーは 1 ページで 1 回だけ問い合わせる。
+- **セキュリティ**：API トークンでは承認カードを承認も却下もできない。クライアントが自分の要求を承認することはできない。
 - **0.4.0 からの更新**：API は起動時に DB を更新する（監査ログ、API トークン、LLM の使用量。元のファイルは `simkivo.db.bak-0011` として残す）。ログは `var/api.log` から `var/log/*.jsonl` に移る（`var/api.log` には警告と起動時のエラーが残る）。`doctor` でラッパーを比べたい場合は、各クラスタにソルバーを配り直す。新しい設定は `local.env.example` にある。
 
 ## 0.4.0 — LLM bench (Conversational CAE Benchmark) and the OpenAI API

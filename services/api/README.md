@@ -5,14 +5,19 @@
 FastAPI backend. It provides:
 
 - the run lifecycle: build the case → submit → monitor (live progress) → fetch results → KPIs and 3D meshes
-- user login, live events (server-sent events)
-- the chat agent
+- user login, API tokens, live events (server-sent events)
+- the chat agent, and an MCP server for AI assistants outside the dashboard ([docs/MCP.md](../../docs/MCP.md))
+- logs, an audit trail, health checks, backups ([docs/OPERATIONS.md](../../docs/OPERATIONS.md))
 
 ```bash
 SIMKIVO_CLUSTERS=examples/clusters.yaml SIMKIVO_DATA=var \
 SIMKIVO_OLLAMA_URL=http://OLLAMA_HOST:11434 SIMKIVO_LLM_MODEL=qwen3.5:35b-a3b-q4_K_M \
 uv run simkivo-api                      # 127.0.0.1:8000
 uv run simkivo-api user add NAME        # logins: add | passwd | delete | list
+uv run simkivo-api token create NAME    # API tokens: create | list | revoke
+uv run simkivo-api backup               # copy the database (safe while it runs)
+uv run simkivo-api doctor               # check the installation and the clusters
+uv run simkivo-mcp                      # MCP over stdio, relayed to a server (SIMKIVO_URL, SIMKIVO_TOKEN)
 ```
 
 Normally it is started together with the dashboard by `scripts/services.sh` (see [docs/SETUP.md](../../docs/SETUP.md)). Data lives in `SIMKIVO_DATA`:
@@ -20,6 +25,8 @@ Normally it is started together with the dashboard by `scripts/services.sh` (see
 - `simkivo.db`: SQLite, runs, studies, chats and users; the schema is upgraded at start (Alembic, a copy is kept as `simkivo.db.bak-<revision>`; `simkivo-api db current | upgrade | history`)
 - `runs/<id>/`: case and results
 - `secret.key`: session signing key
+- `log/`: JSON Lines logs (`api`, `access`, `llm`, `cloud`, `audit`)
+- `backup/`: database backups
 
 ## Chat agent
 

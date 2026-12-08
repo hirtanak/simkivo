@@ -2,12 +2,17 @@
 
 [English](README.md)
 
-FastAPI バックエンド：ランのライフサイクル（構築 → 投入 → 監視 → 結果取得 → KPI・3D メッシュ）、SSE によるイベント配信、Chat エージェント。
+FastAPI バックエンド：ランのライフサイクル（構築 → 投入 → 監視 → 結果取得 → KPI・3D メッシュ）、SSE によるイベント配信、Chat エージェント、API トークンと外部の AI アシスタント向けの MCP サーバー（[docs/MCP.ja.md](../../docs/MCP.ja.md)）、ログ・監査ログ・ヘルスチェック・バックアップ（[docs/OPERATIONS.ja.md](../../docs/OPERATIONS.ja.md)）。
 
 ```bash
 SIMKIVO_CLUSTERS=examples/clusters.yaml SIMKIVO_DATA=var \
 SIMKIVO_OLLAMA_URL=http://OLLAMA_HOST:11434 SIMKIVO_LLM_MODEL=qwen3.5:35b-a3b-q4_K_M \
 uv run simkivo-api
+uv run simkivo-api user add 名前        # ログイン：add | passwd | delete | list
+uv run simkivo-api token create 名前    # API トークン：create | list | revoke
+uv run simkivo-api backup               # DB のバックアップ（動作中でも安全）
+uv run simkivo-api doctor               # インストールとクラスタの確認
+uv run simkivo-mcp                      # stdio の MCP をサーバーに中継（SIMKIVO_URL、SIMKIVO_TOKEN）
 ```
 
 ## Chat エージェント

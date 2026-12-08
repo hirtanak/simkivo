@@ -418,9 +418,9 @@ test("audit: administrators filter the trail and open an entry's details", async
   api.role = "admin";
   api.audit = [
     { id: 2, ts: "2026-12-01T10:05:00+00:00", actor: "tester", via: "mcp", action: "mcp.tool", target_type: "tool",
-      target_id: "submit_run", outcome: "ok", status: null, detail: { arguments: { label: "t2" } }, client: "10.0.0.5", request_id: "r2" },
+      target_id: "submit_run", outcome: "ok", status: null, detail: { arguments: { label: "t2" } }, client: "192.0.2.5", request_id: "r2" },
     { id: 1, ts: "2026-12-01T10:00:00+00:00", actor: "alice", via: "web", action: "auth.login", target_type: null,
-      target_id: null, outcome: "denied", status: 401, detail: { method: "password" }, client: "10.0.0.7", request_id: "r1" },
+      target_id: null, outcome: "denied", status: 401, detail: { method: "password" }, client: "192.0.2.7", request_id: "r1" },
   ];
   const errors = await open(page, api, "/");
   await page.getByRole("link", { name: "Audit" }).click();

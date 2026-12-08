@@ -1,4 +1,4 @@
-# Operations: logs, syslog forwarding, audit trail, health, backups, doctor
+# Operations: logs, shipping to a log store, audit trail, health, backups, doctor
 
 [日本語](OPERATIONS.ja.md)
 
@@ -14,10 +14,13 @@ The API writes JSON Lines (one JSON object per line) to `var/log/` (`SIMKIVO_LOG
 | `cloud.jsonl` | Cloud operations (create, start, stop, delete, deploy): each step, outcome, duration | 90 |
 | `audit.jsonl` | The audit trail (also in the database, below) | `SIMKIVO_AUDIT_RETENTION_DAYS` (365) |
 
-Every line has `ts` (UTC, milliseconds), `level`, `logger`, `event` (a fixed name such as `http.request`, `llm.call`, `cloud.step`, `run.cancel`) and `msg`, then the request context `request_id`, `actor`, `via` (`web`, `token`, `mcp`, `chat`, `cli`), `client`, then the event's own fields. Exceptions add `error.type`, `error.message` and `error.stack`.
+While the logs are shipped to a log store (below), every file is kept `SIMKIVO_LOG_LOCAL_DAYS` (7) days.
+
+Every line has `ts` (UTC, milliseconds), `log_id`, `app`, `host`, `kind`, `level`, `logger`, `event` (a fixed name such as `http.request`, `llm.call`, `cloud.step`, `run.cancel`) and `msg`, then the request context `request_id`, `actor`, `via` (`web`, `token`, `mcp`, `chat`, `cli`), `client`, then the event's own fields. Exceptions add `error.type`, `error.message` and `error.stack`.
 
 ```json
-{"ts": "2026-12-08T01:19:22.695Z", "level": "INFO", "logger": "simkivo.access", "event": "http.request",
+{"ts": "2026-12-08T01:19:22.695Z", "log_id": "19afc1d2a37-5f0c2e81b4a9", "app": "simkivo", "host": "simkivo-server",
+ "kind": "access", "level": "INFO", "logger": "simkivo.access", "event": "http.request",
  "msg": "POST /api/mcp 200 3 ms", "request_id": "05efccba11764871", "actor": "alice", "via": "mcp",
  "client": "192.0.2.10", "method": "POST", "path": "/api/mcp", "route": "/api/mcp", "status": 200, "duration_ms": 3}
 ```
@@ -38,41 +41,73 @@ Every line has `ts` (UTC, milliseconds), `level`, `logger`, `event` (a fixed nam
 
 To read them: `jq` works line by line, e.g. `jq 'select(.status >= 500)' var/log/access.jsonl` or `grep <request id> var/log/*.jsonl`.
 
-## Forwarding to syslog (rsyslog, VictoriaLogs)
+## Shipping to a log store (Vector or syslog → VictoriaLogs)
 
-The API can also send its logs to a syslog server, for example an rsyslog that stores them in VictoriaLogs. The files in `var/log/` are written as before.
+The logs can be shipped to a log store such as VictoriaLogs in one of two ways, **one at a time** (`SIMKIVO_LOG_SHIP`), so that every record lands there once. Both put the same records with the same fields in the same streams, and `simkivo-api logs backfill` fills in what the store lacks, so after switching, the whole history is still one log.
+
+| `SIMKIVO_LOG_SHIP` | Who sends | Losses |
+|---|---|---|
+| `none` (default) | nobody: files only | – |
+| `vector` (recommended) | [Vector](https://vector.dev) reads the files in `var/log/` | none: Vector remembers how far it got and keeps a disk buffer; a store or network outage only delays |
+| `syslog` | the API sends RFC 5424 messages to `SIMKIVO_LOG_SYSLOG`, e.g. an rsyslog that posts to VictoriaLogs | while the receiver is unreachable records are dropped (the files keep them; `logs backfill` sends them later) |
+
+**Record identity.** Every record carries `log_id` (unique, ordered by time), `app` (`SIMKIVO_LOG_APP`, `simkivo`), `host` (`SIMKIVO_LOG_HOSTNAME`, the host's name) and `kind`. In VictoriaLogs, `msg` is the message, `ts` the time and `app,host,kind` the stream, whichever way a record came.
+
+**Local files while shipping.** The store keeps the history, so the files are kept `SIMKIVO_LOG_LOCAL_DAYS` days (7) instead of each kind's default; long enough to backfill after an outage. The audit trail stays in the database for `SIMKIVO_AUDIT_RETENTION_DAYS` regardless.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `SIMKIVO_LOG_SYSLOG` | – (off) | `tcp://host:port` (recommended) or `udp://host:port` |
-| `SIMKIVO_LOG_SYSLOG_KINDS` | `api,llm,cloud,audit` | Which logs to send; add `access` for every request |
-| `SIMKIVO_LOG_SYSLOG_FACILITY` | `local0` | `local0` ... `local7`, `user`, `daemon`, `auth`, `authpriv`, `syslog`, `kern` |
-| `SIMKIVO_LOG_SYSLOG_APPNAME` | `simkivo` | APP-NAME of the messages |
-| `SIMKIVO_LOG_SYSLOG_HOSTNAME` | the host's name | HOSTNAME of the messages |
+| `SIMKIVO_LOG_SHIP` | `none` | `none`, `vector` or `syslog` |
+| `SIMKIVO_LOG_SHIP_KINDS` | `api,llm,cloud,audit` | Kinds shipped by syslog and backfill (the Vector config lists the same files); add `access` for every request |
+| `SIMKIVO_LOG_LOCAL_DAYS` | `7` while shipping | Days the files are kept |
+| `SIMKIVO_LOG_SYSLOG` | – | `syslog` only: `tcp://host:port` (recommended) or `udp://host:port` |
+| `SIMKIVO_LOG_SYSLOG_FACILITY` | `local0` | `syslog` only: `local0` ... `local7`, `user`, `daemon`, `auth`, `authpriv`, `syslog`, `kern` |
+| `SIMKIVO_LOG_APP`, `SIMKIVO_LOG_HOSTNAME` | `simkivo`, the host's name | `app` and `host` of every record (also APP-NAME and HOSTNAME of syslog messages) |
 
-Each record is one RFC 5424 message: severity from the level, timestamp in UTC with milliseconds, MSGID = the kind (`api`, `llm`, `cloud`, `audit`, `access`), and as the message the same masked JSON object as in the files. Over TCP, messages are framed with octet counting (RFC 6587), which rsyslog's `imtcp` reads by default. UDP messages above 65000 bytes are dropped.
+### Vector
 
-Sending never slows the API down: records are queued and sent by a background thread. While the receiver is unreachable they are dropped (the files keep them) and, once it is back, the number dropped is logged (`event: syslog.dropped`). A receiver that closed the connection is noticed before the next send, so a restart of rsyslog loses nothing that is counted as sent. `simkivo-api doctor` checks that a TCP receiver accepts connections. Plain TCP is meant for the LAN; for TLS, send to a local rsyslog and let it forward with TLS.
+[`infra/logging/vector/vector.yaml`](../infra/logging/vector/vector.yaml) reads `api`, `llm`, `cloud` and `audit` `.jsonl` (and their rotated files), sends each record as written to VictoriaLogs `/insert/jsonline`, and saves its position only after VictoriaLogs accepted the records. Edit the three lines marked `EDIT` (its data directory, Simkivo's `var/log`, the VictoriaLogs address); Vector does not expand environment variables in its configuration. On its very first start it reads from the end of the files: send older records with `logs backfill`. Tested with Vector 0.63.0. On macOS: `brew install vector`, run it as a launchd service with read access to `var/log/`.
 
-**rsyslog → VictoriaLogs.** [`infra/logging/rsyslog/simkivo.conf`](../infra/logging/rsyslog/simkivo.conf) is the rsyslog side: it takes the messages with APP-NAME `simkivo`, parses the JSON (`mmjsonparse`), adds `host`, `kind` and `app`, and posts batches of JSON lines to VictoriaLogs (`omhttp` to `/insert/jsonline`, with `msg` as the message, `ts` as the time and `app,host,kind` as the stream). Every field is then searchable, for example in LogsQL:
+### syslog (rsyslog)
+
+The API sends each record as one RFC 5424 message: severity from the level, time in UTC with milliseconds, MSGID = the kind, message = the record's JSON. Over TCP messages are framed with octet counting (RFC 6587), which rsyslog's `imtcp` reads by default; UDP messages above 65000 bytes are dropped. Sending happens in a background thread and never slows the API; after an outage the number of records dropped is logged (`event: syslog.dropped`), and a receiver that closed the connection is noticed before the next send. `simkivo-api doctor` checks that the receiver accepts connections. Plain TCP is meant for the LAN; for TLS, send to a local rsyslog and let it forward.
+
+[`infra/logging/rsyslog/simkivo.conf`](../infra/logging/rsyslog/simkivo.conf) is the rsyslog side: messages with APP-NAME `simkivo` are parsed (`mmjsonparse`) and posted in batches to VictoriaLogs (`omhttp`); up to 100000 records wait in memory while VictoriaLogs is down. It needs `imtcp`, `omhttp` and `mmjsonparse` (Alpine: `rsyslog-http`, `rsyslog-mmjsonparse`); tested with rsyslog 8.2410. Set `server` and `serverport` to your VictoriaLogs.
+
+### Switching and backfill
+
+1. Stop the old way (stop Vector, or set the new `SIMKIVO_LOG_SHIP`), start the new one, restart the API (`scripts/services.sh restart`).
+2. Send what the store lacks:
+
+```sh
+uv run simkivo-api logs backfill --to http://<victorialogs>:9428 [--since 2026-12-01] [--dry-run]
+```
+
+It reads the current and rotated files of the shipped kinds, asks VictoriaLogs which `log_id`s it holds for their time range, and sends only the others: records dropped while a syslog receiver was down, those written while nothing shipped, and the history when shipping starts. Running it again sends nothing. Lines written before 0.4.2 get a `log_id` derived from the line (the same on every run), this host and the kind of their file, and 0.4.1 audit lines are flattened, so they look like the others.
+
+### Querying (LogsQL)
 
 ```
 kind:audit outcome:denied                    # refused actions and failed sign-ins
 event:run.cancel actor:alice
 request_id:05efccba11764871                  # everything about one request
 kind:llm | stats by (model) sum(cost_usd)    # LLM cost per model
+app:=simkivo | stats count() as n, count_uniq(log_id) as ids   # n = ids: each record once
 ```
 
-rsyslog keeps up to 100000 records in memory while VictoriaLogs is down and sends them when it is back. It needs the `omhttp` and `mmjsonparse` modules (Alpine: `rsyslog-http`, `rsyslog-mmjsonparse`; tested with rsyslog 8.2410 and VictoriaLogs v1.55.0). Set `server` and `serverport` to your VictoriaLogs.
+### Trying it on one machine
 
-To try it on one machine, [`infra/logging/compose.yaml`](../infra/logging/compose.yaml) starts both:
+[`infra/logging/compose.yaml`](../infra/logging/compose.yaml) starts VictoriaLogs v1.55.0, rsyslog (host port 5514) and, with `--profile vector`, Vector reading `SIMKIVO_LOG_DIR`:
 
 ```sh
-docker compose -f infra/logging/compose.yaml up -d --build
-# local.env: SIMKIVO_LOG_SYSLOG=tcp://127.0.0.1:5514
+SIMKIVO_LOG_DIR=$PWD/var/log docker compose -f infra/logging/compose.yaml --profile vector up -d --build
+# local.env: SIMKIVO_LOG_SHIP=vector   (or SIMKIVO_LOG_SHIP=syslog, SIMKIVO_LOG_SYSLOG=tcp://127.0.0.1:5514)
 scripts/services.sh restart
+uv run simkivo-api logs backfill --to http://127.0.0.1:9428
 # http://127.0.0.1:9428/select/vmui/ : query kind:audit
 ```
+
+This setup was used to test both ways, a switch in each direction with a backfill, rsyslog and VictoriaLogs outages, and 0.4.1 log lines: every record ended up in VictoriaLogs exactly once, with the same fields whichever way it came.
 
 ## Audit trail
 

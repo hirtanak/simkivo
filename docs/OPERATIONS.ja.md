@@ -1,4 +1,4 @@
-# 運用：ログ、syslog への転送、監査、ヘルスチェック、バックアップ、doctor
+# 運用：ログ、保存先への送信、監査、ヘルスチェック、バックアップ、doctor
 
 [English](OPERATIONS.md)
 
@@ -14,10 +14,13 @@ API は JSON Lines（1 行に JSON オブジェクト 1 つ）を `var/log/`（`
 | `cloud.jsonl` | クラウドの操作（作成、起動、停止、削除、ソルバーの配布）：各ステップ、結果、所要時間 | 90 |
 | `audit.jsonl` | 監査ログ（DB にも残す。下を参照） | `SIMKIVO_AUDIT_RETENTION_DAYS`（365） |
 
-各行には `ts`（UTC、ミリ秒まで）、`level`、`logger`、`event`（`http.request`、`llm.call`、`cloud.step`、`run.cancel` などの決まった名前）、`msg`、続いて要求の文脈 `request_id`、`actor`、`via`（`web`、`token`、`mcp`、`chat`、`cli`）、`client`、その後にイベントごとの項目が入ります。例外のときは `error.type`、`error.message`、`error.stack` が付きます。
+ログを保存先に送っている間（下を参照）は、どのファイルも `SIMKIVO_LOG_LOCAL_DAYS`（7）日だけ残します。
+
+各行には `ts`（UTC、ミリ秒まで）、`log_id`、`app`、`host`、`kind`、`level`、`logger`、`event`（`http.request`、`llm.call`、`cloud.step`、`run.cancel` などの決まった名前）、`msg`、続いて要求の文脈 `request_id`、`actor`、`via`（`web`、`token`、`mcp`、`chat`、`cli`）、`client`、その後にイベントごとの項目が入ります。例外のときは `error.type`、`error.message`、`error.stack` が付きます。
 
 ```json
-{"ts": "2026-12-08T01:19:22.695Z", "level": "INFO", "logger": "simkivo.access", "event": "http.request",
+{"ts": "2026-12-08T01:19:22.695Z", "log_id": "19afc1d2a37-5f0c2e81b4a9", "app": "simkivo", "host": "simkivo-server",
+ "kind": "access", "level": "INFO", "logger": "simkivo.access", "event": "http.request",
  "msg": "POST /api/mcp 200 3 ms", "request_id": "05efccba11764871", "actor": "alice", "via": "mcp",
  "client": "192.0.2.10", "method": "POST", "path": "/api/mcp", "route": "/api/mcp", "status": 200, "duration_ms": 3}
 ```
@@ -38,41 +41,73 @@ API は JSON Lines（1 行に JSON オブジェクト 1 つ）を `var/log/`（`
 
 読み方：`jq` で 1 行ずつ扱えます。例：`jq 'select(.status >= 500)' var/log/access.jsonl`、`grep <要求 ID> var/log/*.jsonl`
 
-## syslog への転送（rsyslog、VictoriaLogs）
+## ログの保存先への送信（Vector か syslog → VictoriaLogs）
 
-API はログを syslog のサーバー（たとえば VictoriaLogs に保存する rsyslog）にも送れます。`var/log/` のファイルはこれまでどおり書きます。
+ログは、VictoriaLogs などの保存先に 2 つの方法のどちらかで送れます。**同時に使うのは 1 つだけ**（`SIMKIVO_LOG_SHIP`）なので、各記録は保存先に 1 回だけ入ります。どちらの方法でも同じ記録を同じ項目・同じストリームで入れ、`simkivo-api logs backfill` が保存先にない分を補うので、切り替えても履歴は 1 つのログのままです。
+
+| `SIMKIVO_LOG_SHIP` | 送る役 | 取りこぼし |
+|---|---|---|
+| `none`（既定） | なし：ファイルだけ | – |
+| `vector`（推奨） | [Vector](https://vector.dev) が `var/log/` のファイルを読む | なし。Vector はどこまで送ったかを覚え、ディスクにも溜めるので、保存先や回線が止まっても遅れるだけ |
+| `syslog` | API が RFC 5424 のメッセージを `SIMKIVO_LOG_SYSLOG`（たとえば VictoriaLogs に送る rsyslog）に送る | 受け側に届かない間は捨てる（ファイルには残り、`logs backfill` で後から送れる） |
+
+**記録の識別**：すべての記録に `log_id`（一意で、時刻順に並ぶ）、`app`（`SIMKIVO_LOG_APP`、`simkivo`）、`host`（`SIMKIVO_LOG_HOSTNAME`、ホスト名）、`kind` が入ります。VictoriaLogs では、どの経路で来ても、本文は `msg`、時刻は `ts`、ストリームは `app,host,kind` です。
+
+**送っている間の手元のファイル**：履歴は保存先が持つので、ファイルは種類ごとの既定の代わりに `SIMKIVO_LOG_LOCAL_DAYS` 日（7）だけ残します。障害の後に補うには十分な長さです。監査ログは、これとは関係なく DB に `SIMKIVO_AUDIT_RETENTION_DAYS` 日残ります。
 
 | 設定 | 既定 | 意味 |
 |---|---|---|
-| `SIMKIVO_LOG_SYSLOG` | –（送らない） | `tcp://host:port`（推奨）か `udp://host:port` |
-| `SIMKIVO_LOG_SYSLOG_KINDS` | `api,llm,cloud,audit` | 送るログの種類。すべての要求も送るなら `access` を足す |
-| `SIMKIVO_LOG_SYSLOG_FACILITY` | `local0` | `local0`〜`local7`、`user`、`daemon`、`auth`、`authpriv`、`syslog`、`kern` |
-| `SIMKIVO_LOG_SYSLOG_APPNAME` | `simkivo` | メッセージの APP-NAME |
-| `SIMKIVO_LOG_SYSLOG_HOSTNAME` | このホストの名前 | メッセージの HOSTNAME |
+| `SIMKIVO_LOG_SHIP` | `none` | `none`、`vector`、`syslog` |
+| `SIMKIVO_LOG_SHIP_KINDS` | `api,llm,cloud,audit` | syslog と backfill で送る種類（Vector の設定も同じファイルを並べる）。すべての要求も送るなら `access` を足す |
+| `SIMKIVO_LOG_LOCAL_DAYS` | 送っている間は `7` | ファイルを残す日数 |
+| `SIMKIVO_LOG_SYSLOG` | – | `syslog` のときだけ：`tcp://host:port`（推奨）か `udp://host:port` |
+| `SIMKIVO_LOG_SYSLOG_FACILITY` | `local0` | `syslog` のときだけ：`local0`〜`local7`、`user`、`daemon`、`auth`、`authpriv`、`syslog`、`kern` |
+| `SIMKIVO_LOG_APP`、`SIMKIVO_LOG_HOSTNAME` | `simkivo`、ホスト名 | 各記録の `app` と `host`（syslog のメッセージの APP-NAME と HOSTNAME にも使う） |
 
-1 件が 1 つの RFC 5424 のメッセージになります。重大度はレベルから決め、時刻は UTC でミリ秒まで、MSGID はログの種類（`api`、`llm`、`cloud`、`audit`、`access`）、本文はファイルと同じマスク済みの JSON です。TCP では octet counting（RFC 6587）で区切ります。rsyslog の `imtcp` は既定でこれを読めます。UDP では 65000 バイトを超えるメッセージは捨てます。
+### Vector
 
-送信で API が遅くなることはありません。記録はキューに入れ、別のスレッドが送ります。受け側に届かない間は捨て（ファイルには残る）、つながったら捨てた件数を記録します（`event: syslog.dropped`）。受け側が接続を閉じたことは次の送信の前に気づくので、rsyslog を再起動しても、送れたと数えた記録が消えることはありません。`simkivo-api doctor` で、TCP の受け側が接続を受け付けるかを確認できます。平文の TCP は LAN の中で使う前提です。TLS が必要なら、同じホストの rsyslog に送り、そこから TLS で転送してください。
+[`infra/logging/vector/vector.yaml`](../infra/logging/vector/vector.yaml) が `api`、`llm`、`cloud`、`audit` の `.jsonl`（とローテーションしたファイル）を読み、記録を書かれたまま VictoriaLogs の `/insert/jsonline` に送ります。読んだ位置は、VictoriaLogs が受け取ってから保存します。`EDIT` の 3 行（Vector のデータディレクトリ、Simkivo の `var/log`、VictoriaLogs のアドレス）を書き換えてください。Vector は設定ファイルの中の環境変数を既定では展開しません。初めて起動したときはファイルの末尾から読むので、それより前の記録は `logs backfill` で送ります。Vector 0.63.0 で確認しました。macOS では `brew install vector` で入れ、`var/log/` を読める launchd のサービスとして動かします。
 
-**rsyslog → VictoriaLogs**：rsyslog 側の設定は [`infra/logging/rsyslog/simkivo.conf`](../infra/logging/rsyslog/simkivo.conf) です。APP-NAME が `simkivo` のメッセージを受け取り、JSON を解析し（`mmjsonparse`）、`host`、`kind`、`app` を足し、JSON Lines にまとめて VictoriaLogs に送ります（`omhttp` で `/insert/jsonline` へ。本文は `msg`、時刻は `ts`、ストリームは `app,host,kind`）。これで、すべての項目を検索できます。LogsQL の例：
+### syslog（rsyslog）
+
+API は 1 件を 1 つの RFC 5424 のメッセージとして送ります。重大度はレベルから、時刻は UTC でミリ秒まで、MSGID は種類、本文は記録の JSON です。TCP では octet counting（RFC 6587）で区切ります（rsyslog の `imtcp` は既定で読める）。UDP では 65000 バイトを超えるメッセージは捨てます。送信は別のスレッドで行い、API を遅くしません。障害の後には捨てた件数を記録し（`event: syslog.dropped`）、受け側が閉じた接続には次の送信の前に気づきます。`simkivo-api doctor` で受け側が接続を受け付けるかを確認できます。平文の TCP は LAN の中で使う前提です。TLS が必要なら、同じホストの rsyslog に送り、そこから転送してください。
+
+rsyslog 側の設定は [`infra/logging/rsyslog/simkivo.conf`](../infra/logging/rsyslog/simkivo.conf) です。APP-NAME が `simkivo` のメッセージを解析し（`mmjsonparse`）、まとめて VictoriaLogs に送ります（`omhttp`）。VictoriaLogs が止まっている間は、メモリに 10 万件まで溜めます。`imtcp`、`omhttp`、`mmjsonparse` が必要です（Alpine では `rsyslog-http`、`rsyslog-mmjsonparse`）。rsyslog 8.2410 で確認しました。`server` と `serverport` を自分の VictoriaLogs に合わせてください。
+
+### 切り替えと backfill
+
+1. 古い方法を止め（Vector を止める、または `SIMKIVO_LOG_SHIP` を新しい値にする）、新しい方法を始め、API を再起動します（`scripts/services.sh restart`）。
+2. 保存先にない分を送ります。
+
+```sh
+uv run simkivo-api logs backfill --to http://<victorialogs>:9428 [--since 2026-12-01] [--dry-run]
+```
+
+送る種類の、今のファイルとローテーションしたファイルを読み、その時間の範囲で VictoriaLogs が持っている `log_id` を問い合わせ、それ以外だけを送ります。syslog の受け側が止まっていた間に捨てた記録、何も送っていなかった間の記録、送り始めたときの履歴がこれで入ります。何度実行しても、2 回目以降は何も送りません。0.4.2 より前に書かれた行には、行から決まる `log_id`（毎回同じ）、このホスト、ファイルの種類を付け、0.4.1 の監査の行は入れ子を最上位に直すので、ほかの記録と同じ形になります。
+
+### 検索（LogsQL）
 
 ```
 kind:audit outcome:denied                    # 拒否された操作と失敗したログイン
 event:run.cancel actor:alice
 request_id:05efccba11764871                  # 1 つの要求に関わるすべて
 kind:llm | stats by (model) sum(cost_usd)    # モデルごとの LLM の費用
+app:=simkivo | stats count() as n, count_uniq(log_id) as ids   # n = ids なら各記録は 1 回だけ
 ```
 
-VictoriaLogs が止まっている間は、rsyslog がメモリに 10 万件まで溜め、戻ったら送ります。rsyslog には `omhttp` と `mmjsonparse` のモジュールが必要です（Alpine では `rsyslog-http`、`rsyslog-mmjsonparse`。rsyslog 8.2410 と VictoriaLogs v1.55.0 で確認）。`server` と `serverport` を自分の VictoriaLogs に合わせてください。
+### 1 台で試す
 
-1 台で試すなら、[`infra/logging/compose.yaml`](../infra/logging/compose.yaml) で両方を起動できます。
+[`infra/logging/compose.yaml`](../infra/logging/compose.yaml) で、VictoriaLogs v1.55.0、rsyslog（ホストの 5514 番）、`--profile vector` を付ければ `SIMKIVO_LOG_DIR` を読む Vector を起動できます。
 
 ```sh
-docker compose -f infra/logging/compose.yaml up -d --build
-# local.env：SIMKIVO_LOG_SYSLOG=tcp://127.0.0.1:5514
+SIMKIVO_LOG_DIR=$PWD/var/log docker compose -f infra/logging/compose.yaml --profile vector up -d --build
+# local.env：SIMKIVO_LOG_SHIP=vector（または SIMKIVO_LOG_SHIP=syslog と SIMKIVO_LOG_SYSLOG=tcp://127.0.0.1:5514）
 scripts/services.sh restart
+uv run simkivo-api logs backfill --to http://127.0.0.1:9428
 # http://127.0.0.1:9428/select/vmui/ で kind:audit を検索
 ```
+
+この構成で、両方の方法、それぞれの向きの切り替えと backfill、rsyslog と VictoriaLogs の停止、0.4.1 のログの行を確かめました。どの記録も VictoriaLogs にちょうど 1 回入り、経路によらず同じ項目でした。
 
 ## 監査ログ
 

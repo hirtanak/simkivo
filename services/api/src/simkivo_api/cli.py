@@ -2,7 +2,8 @@
 `simkivo-api token ...`: API tokens for scripts and MCP clients.
 `simkivo-api db ...`: show or apply schema migrations.
 `simkivo-api backup`: copy the database (safe while the server runs).
-`simkivo-api doctor`: check the installation, configuration and clusters."""
+`simkivo-api doctor`: check the installation, configuration and clusters.
+`simkivo-api logs backfill`: send the local log files' records a log store lacks."""
 
 from __future__ import annotations
 
@@ -195,6 +196,41 @@ def backup_command(argv: list[str]) -> int:
     return 0
 
 
+def logs_command(argv: list[str]) -> int:
+    from . import logship
+    from .logs import log_dir, ship_kinds
+
+    ap = argparse.ArgumentParser(prog="simkivo-api logs")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("backfill", help="send the records a VictoriaLogs lacks (by log_id), e.g. "
+                                        "after switching SIMKIVO_LOG_SHIP")
+    b.add_argument("--to", required=True, help="VictoriaLogs, e.g. http://victorialogs:9428")
+    b.add_argument("--since", help="only records from this time (ISO date or date-time, UTC)")
+    b.add_argument("--kinds", default=None, help="comma-separated (default: SIMKIVO_LOG_SHIP_KINDS)")
+    b.add_argument("--dir", type=Path, default=None, help="log directory (default: SIMKIVO_LOG_DIR)")
+    b.add_argument("--dry-run", action="store_true", help="count only, send nothing")
+    args = ap.parse_args(argv)
+
+    kinds = tuple(k.strip() for k in args.kinds.split(",")) if args.kinds else ship_kinds()
+    directory = args.dir or log_dir(_data_dir())
+    store = logship.VictoriaLogs(args.to)
+    try:
+        res = logship.backfill(store, logship.read_records(directory, kinds, logship.parse_since(args.since)),
+                               dry_run=args.dry_run)
+    except Exception as e:  # noqa: BLE001 - network or store errors: say what failed
+        sys.exit(f"error: {type(e).__name__}: {e}")
+    finally:
+        store.close()
+    verb = "would send" if args.dry_run else "sent"
+    print(f"{res.read} records read from {directory} ({', '.join(kinds)}), {res.present} already in "
+          f"the store, {verb} {res.sent}" + (f" ({', '.join(f'{k} {n}' for k, n in sorted(res.by_kind.items()))})"
+                                            if res.by_kind else ""))
+    if not args.dry_run and res.sent:
+        _cli_audit(Database(f"sqlite:///{_data_dir() / 'simkivo.db'}"), "logs.backfill", "logs", args.to,
+                   sent=res.sent, kinds=list(kinds), since=args.since)
+    return 0
+
+
 def doctor_command(argv: list[str]) -> int:
     from . import backup, health
     from .logs import log_dir
@@ -219,6 +255,7 @@ def doctor_command(argv: list[str]) -> int:
                health.check_writable(log_dir(data_dir), "log_dir"),
                health.check_backups(backup.backup_dir(data_dir), backup.interval_hours()),
                health.check_tls(Path(os.environ.get("SIMKIVO_TLS_DIR", data_dir / "tls")) / "server.crt")]
+    checks.append(health.check_shipping())
     if (sl := health.check_syslog()) is not None:
         checks.append(sl)
     oidc = os.environ.get("SIMKIVO_OIDC_ISSUER")

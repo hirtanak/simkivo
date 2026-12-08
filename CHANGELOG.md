@@ -1,20 +1,30 @@
 # Changelog
 
-## 0.4.2 — forwarding logs to syslog (rsyslog, VictoriaLogs)
+## 0.4.2 — shipping logs to VictoriaLogs (Vector or syslog), one history across switches
 
 **English**
 
-- **Syslog forwarding** (`SIMKIVO_LOG_SYSLOG=tcp://host:port` or `udp://`): the logs also go to a syslog server as RFC 5424 messages (TCP with octet counting), MSGID = the log's kind, message = the same masked JSON line as in the files. Kinds are chosen with `SIMKIVO_LOG_SYSLOG_KINDS` (all but `access` by default); facility, app name and host name can be set. Sending happens in a background thread and never slows the API: while the receiver is down records are dropped (the files keep them) and the number is logged when it is back; a connection the receiver closed is noticed before the next send. `simkivo-api doctor` checks the receiver. Standard library only.
-- **rsyslog → VictoriaLogs example** in `infra/logging/`: `rsyslog/simkivo.conf` parses the JSON and posts it to VictoriaLogs' `/insert/jsonline` (every field searchable, `app,host,kind` as streams, records kept in memory while VictoriaLogs is down), and a Compose file to try both on one machine. Tested with rsyslog 8.2410 and VictoriaLogs v1.55.0. See docs/OPERATIONS.md.
-- **Audit log lines** have their fields at the top level (`actor`, `via`, `target_type`, `target_id`, `outcome`, `status`, `detail`) instead of under `audit`, so log stores can search them directly; the actor of a refused sign-in is now there too.
-- **Upgrading from 0.4.1**: nothing to do. To forward, set `SIMKIVO_LOG_SYSLOG` in `local.env` and restart. Tools that read `audit.jsonl` and used the `audit.` prefix read the fields without it.
+- **Shipping, one way at a time** (`SIMKIVO_LOG_SHIP` = `none` | `vector` | `syslog`), so every record reaches the log store once. Both ways put the same records, fields and streams (`app,host,kind`) into VictoriaLogs. While shipping, the local files are kept `SIMKIVO_LOG_LOCAL_DAYS` (7) days instead of each kind's default (the audit trail stays in the database as before). See docs/OPERATIONS.md.
+- **Record identity**: every log line now carries `log_id` (unique, ordered by time), `app`, `host` and `kind`.
+- **Vector** (recommended): `infra/logging/vector/vector.yaml` reads the log files and posts them to VictoriaLogs `/insert/jsonline`, with checkpoints, a disk buffer and acknowledgements, so outages lose nothing. No change in Simkivo is needed beyond `SIMKIVO_LOG_SHIP=vector`.
+- **syslog**: the API sends RFC 5424 messages (TCP with octet counting, or UDP; MSGID = kind, message = the JSON record) to `SIMKIVO_LOG_SYSLOG` from a background thread that never slows it; dropped records are counted, a closed connection is noticed before the next send. `infra/logging/rsyslog/simkivo.conf` parses them and posts them to VictoriaLogs.
+- **`simkivo-api logs backfill --to <VictoriaLogs>`** sends what the store lacks, by `log_id`: after switching, after a syslog outage, or the history when shipping starts. Idempotent. Lines written before 0.4.2 get a stable id, and 0.4.1 audit lines are flattened, so they look like the others.
+- **Audit log lines** have their fields at the top level (`actor`, `via`, `target_type`, `target_id`, `outcome`, `status`, `detail`) instead of under `audit`.
+- **`infra/logging/compose.yaml`**: VictoriaLogs v1.55.0, rsyslog 8.2410 and Vector 0.63.0 to try it on one machine. Tested: both ways, a switch in each direction with backfill, rsyslog and VictoriaLogs outages, 0.4.1 lines; each record ended up in VictoriaLogs exactly once with the same fields.
+- `simkivo-api doctor` shows how logs are shipped and checks a syslog receiver.
+- **Upgrading from 0.4.1**: nothing to do; logs are not shipped until `SIMKIVO_LOG_SHIP` is set. Tools that read `audit.jsonl` with the `audit.` prefix read the fields without it.
 
 **日本語**
 
-- **syslog への転送**（`SIMKIVO_LOG_SYSLOG=tcp://host:port` か `udp://`）：ログを RFC 5424 のメッセージとして syslog のサーバーにも送る（TCP は octet counting）。MSGID はログの種類、本文はファイルと同じマスク済みの JSON。送る種類は `SIMKIVO_LOG_SYSLOG_KINDS`（既定は `access` 以外）で選び、facility、アプリ名、ホスト名も設定できる。送信は別のスレッドで行い、API を遅くしない。受け側が止まっている間は捨て（ファイルには残る）、戻ったら捨てた件数を記録する。受け側が閉じた接続には次の送信の前に気づく。`simkivo-api doctor` で受け側を確認できる。標準ライブラリだけで実装。
-- **rsyslog → VictoriaLogs の例**（`infra/logging/`）：`rsyslog/simkivo.conf` が JSON を解析して VictoriaLogs の `/insert/jsonline` に送る（すべての項目を検索でき、ストリームは `app,host,kind`。VictoriaLogs が止まっている間はメモリに溜める）。1 台で両方を試せる Compose ファイル付き。rsyslog 8.2410 と VictoriaLogs v1.55.0 で確認。docs/OPERATIONS.ja.md を参照。
-- **監査ログの行**：`actor`、`via`、`target_type`、`target_id`、`outcome`、`status`、`detail` を `audit` の下ではなく最上位に置き、ログの保存先でそのまま検索できるようにした。拒否されたログインのユーザーも入るようになった。
-- **0.4.1 からの更新**：作業は不要。転送するには `local.env` に `SIMKIVO_LOG_SYSLOG` を設定して再起動する。`audit.jsonl` を `audit.` の接頭辞付きで読んでいたツールは、接頭辞なしで読む。
+- **送る方法は同時に 1 つだけ**（`SIMKIVO_LOG_SHIP` = `none` | `vector` | `syslog`）。各記録は保存先に 1 回だけ入る。どちらの方法でも、同じ記録・項目・ストリーム（`app,host,kind`）で VictoriaLogs に入る。送っている間は、手元のファイルを種類ごとの既定ではなく `SIMKIVO_LOG_LOCAL_DAYS`（7）日だけ残す（監査ログはこれまでどおり DB に残る）。docs/OPERATIONS.ja.md を参照。
+- **記録の識別**：ログの各行に `log_id`（一意で、時刻順に並ぶ）、`app`、`host`、`kind` を入れた。
+- **Vector**（推奨）：`infra/logging/vector/vector.yaml` がログのファイルを読み、VictoriaLogs の `/insert/jsonline` に送る。読んだ位置の記録、ディスクのバッファ、受け取りの確認があるので、障害でも取りこぼさない。Simkivo 側は `SIMKIVO_LOG_SHIP=vector` 以外の変更は不要。
+- **syslog**：API が RFC 5424 のメッセージ（TCP は octet counting、または UDP。MSGID は種類、本文は記録の JSON）を `SIMKIVO_LOG_SYSLOG` に、API を遅くしない別のスレッドから送る。捨てた件数を数え、閉じられた接続には次の送信の前に気づく。`infra/logging/rsyslog/simkivo.conf` が解析して VictoriaLogs に送る。
+- **`simkivo-api logs backfill --to <VictoriaLogs>`**：保存先にない記録を `log_id` で見分けて送る。切り替えの後、syslog の障害の後、送り始めたときの履歴に使う。何度実行しても重複しない。0.4.2 より前の行には毎回同じ ID を付け、0.4.1 の監査の行は入れ子を直すので、ほかの記録と同じ形になる。
+- **監査ログの行**：`actor`、`via`、`target_type`、`target_id`、`outcome`、`status`、`detail` を `audit` の下ではなく最上位に置いた。
+- **`infra/logging/compose.yaml`**：1 台で試すための VictoriaLogs v1.55.0、rsyslog 8.2410、Vector 0.63.0。両方の方法、それぞれの向きの切り替えと backfill、rsyslog と VictoriaLogs の停止、0.4.1 の行を確認し、どの記録も VictoriaLogs にちょうど 1 回、同じ項目で入った。
+- `simkivo-api doctor` に送り方を表示し、syslog の受け側を確認する。
+- **0.4.1 からの更新**：作業は不要。`SIMKIVO_LOG_SHIP` を設定するまでログは送らない。`audit.jsonl` を `audit.` の接頭辞付きで読んでいたツールは、接頭辞なしで読む。
 
 ## 0.4.1 — logs and audit trail, API tokens, MCP server, operations
 

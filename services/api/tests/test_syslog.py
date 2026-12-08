@@ -160,8 +160,9 @@ def test_settings_are_checked():
 
 def test_setup_logging_forwards_the_chosen_kinds(tmp_path, monkeypatch):
     rx = TcpReceiver()
+    monkeypatch.setenv("SIMKIVO_LOG_SHIP", "syslog")
     monkeypatch.setenv("SIMKIVO_LOG_SYSLOG", f"tcp://127.0.0.1:{rx.port}")
-    monkeypatch.delenv("SIMKIVO_LOG_SYSLOG_KINDS", raising=False)
+    monkeypatch.delenv("SIMKIVO_LOG_SHIP_KINDS", raising=False)
     try:
         logs.setup_logging(tmp_path)
         assert logs.forwarder.kinds == ("api", "llm", "cloud", "audit")  # not access by default

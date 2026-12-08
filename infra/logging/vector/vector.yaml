@@ -1,0 +1,77 @@
+# Vector: Simkivo's log files -> VictoriaLogs (SIMKIVO_LOG_SHIP=vector).
+#
+# Reads <log dir>/<kind>.jsonl and the files they are rotated to, sends each JSON record as it is
+# (ts, log_id, app, host, kind, level, logger, event, msg, ...) to VictoriaLogs /insert/jsonline:
+# the same records, fields and streams as rsyslog/simkivo.conf sends from syslog. Checkpoints in
+# data_dir and a disk buffer: nothing is lost while VictoriaLogs or the network is down, and a
+# restart continues where it stopped. On its very first start it reads from the end of the files;
+# send older records with `simkivo-api logs backfill`.
+#
+# Edit the three places marked EDIT: Vector's data directory, Simkivo's log directory (its var/log,
+# readable by Vector) and the VictoriaLogs address. (Vector does not expand environment variables in
+# its configuration by default.) The kinds below match SIMKIVO_LOG_SHIP_KINDS' default (all but
+# access): add access.jsonl* to ship it.
+data_dir: /var/lib/vector                      # EDIT: Vector's checkpoints and disk buffer
+
+sources:
+  simkivo_files:
+    type: file
+    include:
+      # EDIT: Simkivo's log directory
+      - /simkivo-log/api.jsonl*
+      - /simkivo-log/llm.jsonl*
+      - /simkivo-log/cloud.jsonl*
+      - /simkivo-log/audit.jsonl*
+    read_from: end            # first start only; then the checkpoints decide
+    fingerprint:
+      strategy: checksum      # a rotated (renamed) file is recognised and not read again
+    glob_minimum_cooldown_ms: 1000
+
+transforms:
+  simkivo_records:
+    type: remap
+    inputs: [simkivo_files]
+    drop_on_error: true
+    reroute_dropped: true
+    source: |
+      parsed, err = parse_json(.message)
+      if err != null || !is_object(parsed) {
+        abort
+      }
+      . = object!(parsed)
+      .app = .app || "simkivo"
+
+sinks:
+  victorialogs:
+    type: http
+    inputs: [simkivo_records]
+    uri: http://victorialogs:9428/insert/jsonline   # EDIT: your VictoriaLogs
+    method: post
+    encoding:
+      codec: json
+    framing:
+      method: newline_delimited
+    compression: gzip
+    request:
+      headers:
+        Content-Type: application/stream+json
+        VL-Msg-Field: msg
+        VL-Time-Field: ts
+        VL-Stream-Fields: app,host,kind
+      retry_attempts: 1000000
+    batch:
+      max_events: 1000
+      timeout_secs: 2
+    buffer:
+      type: disk
+      max_size: 268435488     # 256 MiB
+      when_full: block
+    acknowledgements:
+      enabled: true           # a file position is saved only after VictoriaLogs accepted it
+
+  # lines that are not Simkivo JSON records (should not happen): keep them visible
+  unparsed:
+    type: console
+    inputs: [simkivo_records.dropped]
+    encoding:
+      codec: json

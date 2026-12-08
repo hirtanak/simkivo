@@ -2,11 +2,11 @@
 or UDP. The message is the same masked JSON line as in the log files; MSGID is the log's kind
 (api, access, llm, cloud, audit), so the receiver can route and parse it.
 
-    SIMKIVO_LOG_SYSLOG=tcp://loghost:514        (udp://...; unset = no forwarding)
-    SIMKIVO_LOG_SYSLOG_KINDS=api,llm,cloud,audit (default: all but access)
+    SIMKIVO_LOG_SHIP=syslog                      (one way of shipping at a time, see logs.py)
+    SIMKIVO_LOG_SYSLOG=tcp://loghost:514        (or udp://...)
+    SIMKIVO_LOG_SHIP_KINDS=api,llm,cloud,audit   (default: all but access)
     SIMKIVO_LOG_SYSLOG_FACILITY=local0
-    SIMKIVO_LOG_SYSLOG_APPNAME=simkivo
-    SIMKIVO_LOG_SYSLOG_HOSTNAME=<this host's name>
+    APP-NAME and HOSTNAME: SIMKIVO_LOG_APP, SIMKIVO_LOG_HOSTNAME (as in every record)
 
 Records are formatted in the caller's thread (with its request context), queued, and sent by a
 background thread: a slow or unreachable receiver never blocks a request. When the queue is full or
@@ -32,7 +32,6 @@ from .logs import JsonFormatter, _ts
 FACILITIES = {"kern": 0, "user": 1, "daemon": 3, "auth": 4, "syslog": 5, "authpriv": 10,
               **{f"local{i}": 16 + i for i in range(8)}}
 SEVERITY = {"CRITICAL": 2, "ERROR": 3, "WARNING": 4, "INFO": 6, "DEBUG": 7}
-DEFAULT_KINDS = ("api", "llm", "cloud", "audit")
 QUEUE_SIZE = 10000
 UDP_MAX = 65000
 log = logging.getLogger(__name__)
@@ -169,7 +168,7 @@ class Forwarder:
         from .logs import FILES
 
         if unknown := [k for k in kinds if k not in FILES]:
-            raise ValueError(f"SIMKIVO_LOG_SYSLOG_KINDS: unknown {', '.join(unknown)} "
+            raise ValueError(f"SIMKIVO_LOG_SHIP_KINDS: unknown {', '.join(unknown)} "
                              f"(kinds: {', '.join(FILES)})")
         self.url, self.kinds = url, kinds
         self.sender = SyslogSender(url)
@@ -188,11 +187,10 @@ class Forwarder:
 
 
 def from_env() -> Forwarder | None:
+    from .logs import log_app, log_host, ship_kinds
+
     url = os.environ.get("SIMKIVO_LOG_SYSLOG", "").strip()
     if not url:
         return None
-    kinds = tuple(k.strip() for k in os.environ.get("SIMKIVO_LOG_SYSLOG_KINDS", ",".join(DEFAULT_KINDS))
-                  .split(",") if k.strip())
-    return Forwarder(url, kinds, os.environ.get("SIMKIVO_LOG_SYSLOG_FACILITY", "local0").lower(),
-                     os.environ.get("SIMKIVO_LOG_SYSLOG_APPNAME", "simkivo"),
-                     os.environ.get("SIMKIVO_LOG_SYSLOG_HOSTNAME") or None)
+    return Forwarder(url, ship_kinds(), os.environ.get("SIMKIVO_LOG_SYSLOG_FACILITY", "local0").lower(),
+                     log_app(), log_host())

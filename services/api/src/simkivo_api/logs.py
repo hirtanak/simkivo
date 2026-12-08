@@ -6,15 +6,21 @@
     cloud.jsonl    cloud operations (simkivo.cloud)
     audit.jsonl    who did what (simkivo.audit; also kept in the database)
 
-One object per line: ts, level, logger, event, msg, then the request context (request_id, actor,
-via, client) and whatever the call passed as `extra`. Values that look like secrets, and keys that
-name them, are replaced by "***" in every record. Only the standard library is used.
+One object per line: ts, log_id, app, host, kind, level, logger, event, msg, then the request
+context (request_id, actor, via, client) and whatever the call passed as `extra`. Values that look
+like secrets, and keys that name them, are replaced by "***" in every record. Only the standard
+library is used.
+
+Shipping to a log store, one way at a time (SIMKIVO_LOG_SHIP): none; vector (an agent such as
+Vector reads these files); syslog (sent by syslog_forward.py to SIMKIVO_LOG_SYSLOG). While shipping,
+the files are kept SIMKIVO_LOG_LOCAL_DAYS (7) days; `simkivo-api logs backfill` sends what the store
+lacks (by log_id), e.g. after switching.
 
 Settings (environment): SIMKIVO_LOG_LEVEL (INFO), SIMKIVO_LOG_FORMAT (console: text | json),
 SIMKIVO_LOG_DIR ($SIMKIVO_DATA/log), SIMKIVO_LOG_FILES (1), SIMKIVO_LOG_CONSOLE_LEVEL (WARNING
 when files are written, else the log level), SIMKIVO_AUDIT_RETENTION_DAYS (365),
-SIMKIVO_LOG_LLM_CONTENT (0: LLM prompts and answers are never logged). SIMKIVO_LOG_SYSLOG
-forwards them to a syslog server as well (syslog_forward.py).
+SIMKIVO_LOG_LLM_CONTENT (0: LLM prompts and answers are never logged), SIMKIVO_LOG_HOSTNAME,
+SIMKIVO_LOG_APP (simkivo).
 """
 
 from __future__ import annotations
@@ -24,12 +30,16 @@ import logging
 import logging.config
 import os
 import re
+import secrets
+import socket
 import traceback
 import uuid
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+_HOST = socket.gethostname()
 
 # --- request context ---------------------------------------------------------------------
 
@@ -99,15 +109,44 @@ def _ts(record: logging.LogRecord) -> str:
         "+00:00", "Z")
 
 
+def new_log_id(created: float) -> str:
+    """Unique and ordered by time: milliseconds (hex) and 48 random bits."""
+    return f"{int(created * 1000):011x}-{secrets.token_hex(6)}"
+
+
+def log_host() -> str:
+    return os.environ.get("SIMKIVO_LOG_HOSTNAME") or _HOST
+
+
+def log_app() -> str:
+    return os.environ.get("SIMKIVO_LOG_APP", "simkivo")
+
+
+def kind_of(logger: str) -> str:
+    """The log file (kind) a logger writes to."""
+    for kind, (names, _) in FILES.items():
+        if any(logger == n or logger.startswith(n + ".") for n in names):
+            return kind
+    return "api"
+
+
+_IDENTITY = ("log_id", "app", "host", "kind")
+
+
 def record_fields(record: logging.LogRecord) -> dict[str, Any]:
-    """The record as one flat dict (masked)."""
+    """The record as one flat dict (masked). log_id, app, host and kind identify it wherever it is
+    shipped (files read by Vector, syslog, backfill), so one store holds each record once."""
+    if not getattr(record, "log_id", None):  # one id per record, whichever handler formats first
+        record.log_id = new_log_id(record.created)
     default = "server" if record.name.startswith("uvicorn") else record.name.rsplit(".", 1)[-1]
-    out: dict[str, Any] = {"ts": _ts(record), "level": record.levelname, "logger": record.name,
+    out: dict[str, Any] = {"ts": _ts(record), "log_id": record.log_id, "app": log_app(),
+                           "host": log_host(), "kind": kind_of(record.name),
+                           "level": record.levelname, "logger": record.name,
                            "event": getattr(record, "event", None) or default,
                            "msg": record.getMessage()}
     out |= context()
     for k, v in vars(record).items():  # the record's own fields win over the request context
-        if k not in _STD and k not in ("event", "color_message") and not k.startswith("_"):
+        if k not in _STD and k not in ("event", "color_message", *_IDENTITY) and not k.startswith("_"):
             out[k] = v
     if record.exc_info and record.exc_info[0] is not None:
         etype, evalue, tb = record.exc_info
@@ -127,7 +166,7 @@ class TextFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         f = record_fields(record)
         extra = " ".join(f"{k}={v}" for k, v in f.items()
-                         if k not in ("ts", "level", "logger", "event", "msg", "error"))
+                         if k not in ("ts", "level", "logger", "event", "msg", "error", *_IDENTITY))
         line = f"{f['ts']} {f['level']:<7} {f['logger']}  {f['msg']}" + (f"  {extra}" if extra else "")
         if "error" in f:
             line += "\n" + f["error"]["stack"].rstrip()
@@ -162,6 +201,37 @@ def log_dir(data_dir: Path) -> Path:
     return Path(os.environ.get("SIMKIVO_LOG_DIR") or data_dir / "log")
 
 
+SHIP_MODES = ("none", "vector", "syslog")
+DEFAULT_SHIP_KINDS = ("api", "llm", "cloud", "audit")
+
+
+def ship_mode() -> str:
+    """How the logs reach a log store: none | vector | syslog (one at a time)."""
+    mode = os.environ.get("SIMKIVO_LOG_SHIP", "none").strip().lower() or "none"
+    if mode not in SHIP_MODES:
+        raise ValueError(f"SIMKIVO_LOG_SHIP: one of {', '.join(SHIP_MODES)}, not {mode!r}")
+    return mode
+
+
+def ship_kinds() -> tuple[str, ...]:
+    """The kinds shipped (syslog, backfill; the Vector config lists the same files)."""
+    kinds = tuple(k.strip() for k in os.environ.get("SIMKIVO_LOG_SHIP_KINDS",
+                                                      ",".join(DEFAULT_SHIP_KINDS)).split(",") if k.strip())
+    if unknown := [k for k in kinds if k not in FILES]:
+        raise ValueError(f"SIMKIVO_LOG_SHIP_KINDS: unknown {', '.join(unknown)} (kinds: {', '.join(FILES)})")
+    return kinds
+
+
+def local_days(kind: str) -> int:
+    """Days a kind's file is kept: SIMKIVO_LOG_LOCAL_DAYS when set, 7 while shipping (the store
+    keeps the history), else the kind's own default."""
+    if v := os.environ.get("SIMKIVO_LOG_LOCAL_DAYS"):
+        return max(1, int(v))
+    if ship_mode() != "none":
+        return 7
+    return FILES[kind][1] or audit_retention_days()
+
+
 def setup_logging(data_dir: Path) -> Path | None:
     """Configure logging for the server process; returns the log directory (None: console only)."""
     level = os.environ.get("SIMKIVO_LOG_LEVEL", "INFO").upper()
@@ -176,10 +246,10 @@ def setup_logging(data_dir: Path) -> Path | None:
         directory = log_dir(data_dir)
         directory.mkdir(parents=True, exist_ok=True)
         os.chmod(directory, 0o700)
-        for name, (names, days) in FILES.items():
+        for name, (names, _) in FILES.items():
             handlers[name] = {"class": "logging.handlers.TimedRotatingFileHandler",
                               "filename": str(directory / f"{name}.jsonl"), "when": "midnight",
-                              "utc": True, "backupCount": days or audit_retention_days(),
+                              "utc": True, "backupCount": local_days(name),
                               "encoding": "utf-8", "formatter": "json", "level": "DEBUG"}
             for n in names:
                 loggers[n] = {"handlers": [name, "console"], "level": level, "propagate": False}
@@ -201,19 +271,29 @@ def setup_logging(data_dir: Path) -> Path | None:
     return directory
 
 
-forwarder = None  # the syslog forwarder of this process, if SIMKIVO_LOG_SYSLOG is set
+forwarder = None  # the syslog forwarder of this process (SIMKIVO_LOG_SHIP=syslog)
 
 
 def _forward() -> None:
-    """Attach the syslog forwarder (SIMKIVO_LOG_SYSLOG) to the loggers of the kinds it sends."""
+    """With SIMKIVO_LOG_SHIP=syslog, attach the syslog forwarder to the loggers it sends."""
     global forwarder
     from . import syslog_forward
 
     if forwarder is not None:
         forwarder.stop()
+        forwarder = None
+    mode = ship_mode()
+    log = logging.getLogger(__name__)
+    if mode != "syslog":
+        if os.environ.get("SIMKIVO_LOG_SYSLOG"):
+            log.warning("SIMKIVO_LOG_SYSLOG is set but SIMKIVO_LOG_SHIP=%s: not sending to syslog", mode)
+        if mode == "vector":
+            log.info("logs are shipped by an agent reading %s (kept %d days here)", "the log files",
+                     local_days("api"), extra={"event": "ship.start", "ship": mode})
+        return
     forwarder = syslog_forward.from_env()
     if forwarder is None:
-        return
+        raise ValueError("SIMKIVO_LOG_SHIP=syslog needs SIMKIVO_LOG_SYSLOG=tcp://host:port")
     for kind in forwarder.kinds:
         for name in FILES[kind][0]:
             logging.getLogger(name).addHandler(forwarder.handlers[kind])

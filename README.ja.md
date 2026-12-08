@@ -28,7 +28,7 @@
 | クラウド | Azure CycleCloud のサーバーと Slurm / OpenPBS クラスタを Dashboard から作成：読み取りだけの事前チェック、承認する料金付きのプラン、専用のリソースグループ、AMD 優先の VM サイズ、Spot の計算ノード、Slurm / OpenPBS クラスタを単独でもサーバーと一緒にも作成。停止してもスケジューラのディスクは次の起動まで残し、削除で消す |
 | Dashboard | 状態が即時に反映されるラン一覧、進捗のライブ表示・グラフ・3D アニメーション付きの詳細、比較、失敗したランの再投入と再開、Chat（会話を一覧から削除できる） |
 | API と MCP | スクリプトや CI 向けの個人の API トークン（read / write / admin の scope、有効期限、回数制限）。`/api/mcp` の MCP サーバーで、AI アシスタント（Claude Code、Claude Desktop など）がランやスタディを読み、ランを提案できる（ダッシュボードで承認するまで実行しない）。`/api/docs` に OpenAPI |
-| 運用 | 種類ごとの JSON Lines のログ（アプリ、アクセス、LLM、クラウド、監査）。要求 ID 付きで、秘密情報はマスク。syslog にも転送できる（rsyslog → VictoriaLogs の例付き）。監査ログの画面、ユーザー・モデル別の LLM の使用量、`/api/healthz` と `/api/readyz`、DB の定期バックアップ、`simkivo-api doctor` |
+| 運用 | 種類ごとの JSON Lines のログ（アプリ、アクセス、LLM、クラウド、監査）。要求 ID 付きで、秘密情報はマスク。Vector か syslog で VictoriaLogs に送れる（切り替え式、各記録は 1 回だけ、backfill 付き）。監査ログの画面、ユーザー・モデル別の LLM の使用量、`/api/healthz` と `/api/readyz`、DB の定期バックアップ、`simkivo-api doctor` |
 | スタディ | 試行スレッド（DOE、手で選んだ案、上位案の周りへの絞り込み、予測値付きのベイズ最適化による提案）、試行のジョブ配列での投入、向きの異なる目的にも対応したパレート図、スタディごとの予算（費用とラン数）、スタディごとの会話 |
 | ユーザー | シングルサインオン（OpenID Connect）またはローカルのパスワード、管理者、ユーザーやグループへのスタディの共有（閲覧・編集）、会話の読み取り専用の共有 |
 | LLM | Ollama（ローカルモデル）、Claude API、OpenAI API。オフライン／オンライン／ハイブリッドのモードで分ける（既定はオフライン）。スキーマ検証と承認ゲート付きのツール呼び出し |
@@ -42,7 +42,7 @@
 | [docs/SAMPLES.ja.md](docs/SAMPLES.ja.md) | サンプルケース、参考結果、再現手順 |
 | [docs/BENCH.ja.md](docs/BENCH.ja.md) | LLM ベンチ：仕組み、判定、コマンド、ケースの追加 |
 | [docs/MCP.ja.md](docs/MCP.ja.md) | API トークンと MCP サーバー：scope、クライアントの接続、ツール、承認 |
-| [docs/OPERATIONS.ja.md](docs/OPERATIONS.ja.md) | ログ、syslog への転送、監査ログ、ヘルスチェック、バックアップ、`simkivo-api doctor` |
+| [docs/OPERATIONS.ja.md](docs/OPERATIONS.ja.md) | ログ、VictoriaLogs への送信（Vector、syslog）、監査ログ、ヘルスチェック、バックアップ、`simkivo-api doctor` |
 | [SECURITY.md](SECURITY.md) | セキュリティの考え方と脆弱性の報告方法 |
 | [CHANGELOG.md](CHANGELOG.md) | リリースノート |
 | [docs/CI.md](docs/CI.md) | CI/CD のワークフロー、リリース手順、リポジトリの設定 |

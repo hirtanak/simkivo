@@ -124,13 +124,35 @@ def check_writable(path: Path, name: str) -> Check:
         return Check(name, "fail", f"{path}: {e}")
 
 
+def check_shipping() -> Check:
+    """SIMKIVO_LOG_SHIP: how the logs reach a log store, and how long the files stay here."""
+    from .logs import local_days, ship_kinds, ship_mode
+
+    try:
+        mode, kinds = ship_mode(), ship_kinds()
+    except ValueError as e:
+        return Check("log_shipping", "fail", str(e))
+    days = local_days("api") if mode != "none" else None
+    detail = {"none": "not shipped (files only)",
+              "vector": f"by an agent reading the files (Vector): {','.join(kinds)}; files kept {days} days",
+              "syslog": f"to syslog: {','.join(kinds)}; files kept {days} days"}[mode]
+    warn = mode == "syslog" and not os.environ.get("SIMKIVO_LOG_SYSLOG")
+    return Check("log_shipping", "fail" if warn else "ok", detail,
+                 "set SIMKIVO_LOG_SYSLOG=tcp://host:port" if warn else "")
+
+
 def check_syslog() -> Check | None:
-    """SIMKIVO_LOG_SYSLOG: a TCP receiver must accept a connection (UDP cannot be checked)."""
+    """SIMKIVO_LOG_SHIP=syslog: a TCP receiver must accept a connection (UDP cannot be checked)."""
     import socket
     from urllib.parse import urlsplit
 
+    from .logs import ship_mode
+
     url = os.environ.get("SIMKIVO_LOG_SYSLOG", "").strip()
-    if not url:
+    try:
+        if not url or ship_mode() != "syslog":
+            return None
+    except ValueError:
         return None
     u = urlsplit(url)
     if u.scheme not in ("tcp", "udp") or not u.hostname:

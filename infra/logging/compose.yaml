@@ -1,11 +1,13 @@
-# Log forwarding example: Simkivo -> rsyslog (syslog, TCP 5514 on the host) -> VictoriaLogs.
+# Shipping Simkivo's logs to VictoriaLogs, both ways (one is used at a time, SIMKIVO_LOG_SHIP):
+#   vector: Vector reads Simkivo's log files (SIMKIVO_LOG_DIR, default ../../var/log)
+#   syslog: Simkivo sends to rsyslog (TCP 5514 on the host), which posts to VictoriaLogs
 #
-#   docker compose -f infra/logging/compose.yaml up -d --build
-#   SIMKIVO_LOG_SYSLOG=tcp://127.0.0.1:5514 scripts/services.sh restart
+#   SIMKIVO_LOG_DIR=$PWD/var/log docker compose -f infra/logging/compose.yaml up -d --build
+#   local.env: SIMKIVO_LOG_SHIP=vector   (or syslog with SIMKIVO_LOG_SYSLOG=tcp://127.0.0.1:5514)
 #   open http://127.0.0.1:9428/select/vmui/   (VictoriaLogs UI; query e.g. kind:audit)
 #
-# For a test setup on one machine; in production use your own rsyslog and VictoriaLogs and copy
-# rsyslog/simkivo.conf (docs/OPERATIONS.md, "Forwarding to syslog").
+# For a test setup on one machine; in production use your own VictoriaLogs and copy
+# vector/vector.yaml or rsyslog/simkivo.conf (docs/OPERATIONS.md, "Shipping to a log store").
 services:
   victorialogs:
     image: victoriametrics/victoria-logs:v1.55.0
@@ -16,5 +18,15 @@ services:
     build: rsyslog
     depends_on: [victorialogs]
     ports: ["127.0.0.1:5514:514/tcp", "127.0.0.1:5514:514/udp"]
+  vector:
+    image: timberio/vector:0.63.0-alpine
+    command: ["--config", "/etc/vector/vector.yaml"]
+    depends_on: [victorialogs]
+    volumes:
+      - ./vector/vector.yaml:/etc/vector/vector.yaml:ro
+      - ${SIMKIVO_LOG_DIR:-../../var/log}:/simkivo-log:ro
+      - vector-data:/var/lib/vector
+    profiles: [vector]       # start it with --profile vector
 volumes:
   vlogs:
+  vector-data:

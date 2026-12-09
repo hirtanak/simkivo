@@ -1,8 +1,10 @@
 # local data: run results, database, session secret, TLS keys, logs
 /var/
 /runs/
-# site settings (LAN addresses, allowed clients); see local.env.example
-local.env
+# site settings (LAN addresses, allowed clients, API keys) and their copies (local.env.bak-...);
+# see local.env.example
+local.env*
+!local.env.example
 .env
 *.db
 *.key

@@ -52,10 +52,24 @@ class TokenIdentity:
     scopes: set[str]
 
 
+# why a token is refused -> (HTTP status, what the client is told)
+REFUSALS = {"invalid": (401, "invalid token"), "revoked": (401, "token revoked"),
+            "expired": (401, "token expired"), "throttled": (429, "too many requests with this token")}
+
+
 class TokenError(Exception):
-    def __init__(self, status: int, message: str) -> None:
-        super().__init__(message)
-        self.status = status
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.status = REFUSALS[reason][0]
+
+
+def refusal(reason: str) -> tuple[int, str]:
+    """The response for a refused token. The text comes from REFUSALS, never from the exception,
+    so nothing internal can reach the client."""
+    if reason == "throttled":
+        return 429, f"more than {rate_per_minute()} requests per minute with this token"
+    return REFUSALS.get(reason, REFUSALS["invalid"])
 
 
 class Tokens:
@@ -109,21 +123,21 @@ class Tokens:
             return tok
 
     def verify(self, value: str) -> TokenIdentity:
-        """The identity of a presented token; TokenError(401) if unknown, expired or revoked,
-        TokenError(429) over the rate limit."""
+        """The identity of a presented token; TokenError("invalid" | "revoked" |
+        "expired") if it may not be used, TokenError("throttled") over the rate limit."""
         if not value.startswith(PREFIX) or value.count("_") < 2:
-            raise TokenError(401, "invalid token")
+            raise TokenError("invalid")
         tid, secret = value[len(PREFIX):].split("_", 1)
         tok = self.get(tid)
         if tok is None or not hmac.compare_digest(tok.secret_hash, _hash(secret)):
-            raise TokenError(401, "invalid token")
+            raise TokenError("invalid")
         now = datetime.now(UTC)
         if tok.revoked_at is not None:
-            raise TokenError(401, "token revoked")
+            raise TokenError("revoked")
         if _aware(tok.expires_at) <= now:
-            raise TokenError(401, "token expired")
+            raise TokenError("expired")
         if self.throttled(tid):
-            raise TokenError(429, f"more than {rate_per_minute()} requests per minute with this token")
+            raise TokenError("throttled")
         # last use: written at most once a minute
         if time.monotonic() - self._touched.get(tid, -1e9) > 60:
             self._touched[tid] = time.monotonic()

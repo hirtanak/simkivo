@@ -60,7 +60,7 @@ from .products import PRODUCTS
 from .runner import Runner, _public
 from .studies import Studies
 from .terminal import TerminalError, TerminalService
-from .tokens import DEFAULT_DAYS, TokenError, Tokens, required_scope
+from .tokens import DEFAULT_DAYS, TokenError, Tokens, refusal, required_scope
 
 access_log = logging.getLogger("simkivo.access")
 # GETs the dashboard repeats (lists, live state): logged at DEBUG when they succeed
@@ -314,8 +314,9 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             try:
                 ident = request.app.state.tokens.verify(bearer[7:].strip())
             except TokenError as e:
-                return JSONResponse({"detail": str(e)}, status_code=e.status,
-                                    headers={"WWW-Authenticate": "Bearer"} if e.status == 401 else None)
+                status, detail = refusal(e.reason)
+                return JSONResponse({"detail": detail}, status_code=status,
+                                    headers={"WWW-Authenticate": "Bearer"} if status == 401 else None)
             u = request.app.state.auth.get_user(ident.user)
             # refusals below are recorded as this token's user
             request.state.user, request.state.via = ident.user, "token"

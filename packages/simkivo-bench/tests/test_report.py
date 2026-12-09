@@ -15,3 +15,17 @@ def test_speed_notes_describe_the_models_of_the_run():
 
     cloud_only = speed_notes(["openai:gpt-6.2-sol"], "gpt-oss:120b", "en")
     assert "The 1 cloud model ran" in cloud_only[2] and not any("Mac Studio" in n for n in cloud_only)
+
+
+def test_header_rows_become_theads_without_backtracking():
+    import time
+
+    from simkivo_bench.report import _theads
+    doc = "<table><caption>c</caption><tr><th>a <small>x</small></th><th>b</th></tr><tr><td>1</td></tr></table>"
+    assert _theads(doc) == ("<table><caption>c</caption><thead><tr><th>a <small>x</small></th><th>b</th></tr>"
+                            "</thead><tbody><tr><td>1</td></tr></tbody></table>")
+    # a header row that never closes used to take exponential time (CodeQL py/redos)
+    bad = "<table><tr><th>" + "</th><th>" * 5000
+    t0 = time.monotonic()
+    assert _theads(bad) == bad
+    assert time.monotonic() - t0 < 1.0

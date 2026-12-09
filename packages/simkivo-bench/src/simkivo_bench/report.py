@@ -650,7 +650,9 @@ def _theads(doc: str) -> str:
     """The first row of every table (its <th> cells) becomes a <thead>: repeated on each printed page."""
     def fix(m: re.Match) -> str:
         return f"{m.group(1)}<thead><tr>{m.group(2)}</tr></thead><tbody>{m.group(3)}</tbody></table>"
-    return re.sub(r"(<table[^>]*>(?:<caption>.*?</caption>)?)<tr>((?:<th[^>]*>.*?</th>)+)</tr>(.*?)</table>",
+    # (?:(?!</th>).)* cannot run past a cell's end, so the repeated cells match one way only
+    # (a plain .*? there backtracks exponentially on a header row that never closes)
+    return re.sub(r"(<table[^>]*>(?:<caption>.*?</caption>)?)<tr>((?:<th[^>]*>(?:(?!</th>).)*</th>)+)</tr>(.*?)</table>",
                   fix, doc, flags=re.DOTALL)
 
 

@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { api, useJson, type Cluster, type Estimate, type JsonSchema, type Product, type Run, type Study, type Trial } from "@/lib/api";
 import { fmt } from "@/lib/format";
 
-type Kind = "doe" | "manual" | "refine" | "suggest";
-/** suggest: per design and objective [mean, standard deviation], plus "ei" */
+type Kind = "doe" | "manual" | "refine" | "suggest" | "surrogate";
+/** suggest / surrogate: per design and objective [mean, standard deviation], plus "ei" */
 type Predictions = Record<string, [number, number] | number>[];
 interface Plan {
   designs: Record<string, unknown>[];
@@ -24,14 +24,16 @@ function initialRange(s: JsonSchema, dflt: unknown): [number, number] {
   return [Math.min(lo, hi), Math.max(lo, hi)];
 }
 
-export default function TrialForm({ study, product, trials, runs, parentId, onDone, onCancel }: {
+export default function TrialForm({ study, product, trials, runs, parentId, preset, onDone, onCancel }: {
   study: Study; product: Product; trials: Trial[]; runs: Run[];
   parentId?: string; onDone: (t: Trial) => void; onCancel: () => void;
+  /** designs picked with a surrogate, to be checked with the solver */
+  preset?: { surrogateId: string; designs: Record<string, number>[] };
 }) {
   const clusters = useJson<Cluster[]>("/clusters");
   const props = product.params_schema.properties ?? {};
   const numeric = Object.entries(props).filter(([, s]) => s.type === "number" || s.type === "integer");
-  const [kind, setKind] = useState<Kind>(parentId ? "refine" : "doe");
+  const [kind, setKind] = useState<Kind>(preset ? "surrogate" : parentId ? "refine" : "doe");
   const [cluster, setCluster] = useState("");
   const [ntasks, setNtasks] = useState(4);
   const [asArray, setAsArray] = useState(true);
@@ -43,7 +45,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
   const [topK, setTopK] = useState(3);
   const [shrink, setShrink] = useState(0.5);
   const [baseRun, setBaseRun] = useState("");
-  const [includeBaseline, setIncludeBaseline] = useState(!study.baseline_run_id);
+  const [includeBaseline, setIncludeBaseline] = useState(!preset && !study.baseline_run_id);
   const [note, setNote] = useState("");
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +59,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
     if (kind === "doe") spec = { n, seed, ranges };
     else if (kind === "refine") spec = { n, seed, top_k: topK, shrink };
     else if (kind === "suggest") spec = { q: n, seed };
+    else if (kind === "surrogate") spec = { surrogate_id: preset!.surrogateId, designs: preset!.designs };
     else {
       const parsed = JSON.parse(designsText);
       if (!Array.isArray(parsed)) throw new Error("designs must be a JSON array of objects");
@@ -97,10 +100,16 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
   return (
     <div className="card stack" style={{ gap: 12 }}>
       <div className="row" style={{ justifyContent: "space-between" }}>
-        <h2 style={{ margin: 0 }}>New trial</h2>
+        <h2 style={{ margin: 0 }}>{preset ? "Check with the solver" : "New trial"}</h2>
         <button className="ghost" onClick={onCancel}>Close</button>
       </div>
-      <div className="row" role="tablist">
+      {preset && (
+        <p className="secondary" style={{ margin: 0, fontSize: 13 }}>
+          {preset.designs.length} design{preset.designs.length > 1 ? "s" : ""} picked with the surrogate become a trial.
+          Its runs show how close the predictions were (Surrogate tab).
+        </p>
+      )}
+      {!preset && <div className="row" role="tablist">
         {(["doe", "manual", "refine", "suggest"] as Kind[]).map((k) => (
           <button key={k} role="tab" aria-selected={kind === k} className={kind === k ? "primary" : ""}
                   disabled={(k === "refine" || k === "suggest") && trials.length === 0}
@@ -109,7 +118,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
               : k === "refine" ? "Refine a trial" : "Suggest next (Bayesian)"}
           </button>
         ))}
-      </div>
+      </div>}
 
       {kind === "doe" && (
         <div className="stack" style={{ gap: 6 }}>
@@ -168,7 +177,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, onDo
       )}
 
       <div className="row" style={{ gap: 16 }}>
-        {kind !== "manual" && (
+        {kind !== "manual" && kind !== "surrogate" && (
           <>
             <label className="field">Designs
               <input type="number" min={1} max={30} value={n} onChange={(e) => setN(Number(e.target.value))} />

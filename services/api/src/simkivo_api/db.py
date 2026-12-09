@@ -373,3 +373,35 @@ class Trial(Base):
 
     def to_dict(self) -> dict[str, Any]:
         return _iso({c.name: getattr(self, c.name) for c in self.__table__.columns})
+
+
+class Surrogate(Base):
+    """A model of a study's KPIs fitted to its completed runs (surrogate.py); the fitted model
+    itself is a file, `<data>/surrogates/<id>.npz`."""
+
+    __tablename__ = "surrogates"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True,
+                                    default=lambda: uuid.uuid4().hex[:12])
+    study_id: Mapped[str] = mapped_column(String(32), index=True)
+    owner_id: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(10))  # gp | nn
+    # training | ready | failed
+    status: Mapped[str] = mapped_column(String(20), default="training")
+    inputs: Mapped[list] = mapped_column(JSON, default=list)  # parameter keys
+    ranges: Mapped[dict] = mapped_column(JSON, default=dict)  # parameter -> [lo, hi]
+    outputs: Mapped[list] = mapped_column(JSON, default=list)  # KPI keys, objectives first
+    objectives: Mapped[list] = mapped_column(JSON, default=list)
+    training_run_ids: Mapped[list] = mapped_column(JSON, default=list)
+    # per KPI {n, r2, rmse, err_pct}, from cross-validation
+    metrics: Mapped[dict] = mapped_column(JSON, default=dict)
+    cv: Mapped[dict] = mapped_column(JSON, default=dict)  # run id -> {KPI: out-of-fold prediction}
+    worker: Mapped[str] = mapped_column(String(100), default="")  # api | local | ssh:<host>
+    device: Mapped[str] = mapped_column(String(100), default="")
+    seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    def to_dict(self) -> dict[str, Any]:
+        return _iso({c.name: getattr(self, c.name) for c in self.__table__.columns})

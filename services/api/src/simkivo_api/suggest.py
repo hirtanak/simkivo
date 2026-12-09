@@ -68,9 +68,15 @@ class GP:
             if best is None or r.fun < best.fun:
                 best = r
         th = best.x
-        gp = cls(x, z, np.exp(th[:d]), float(np.exp(th[d])), float(np.exp(th[d + 1])))
+        return cls.restore(x, z, np.exp(th[:d]), float(np.exp(th[d])), float(np.exp(th[d + 1])), mu, sd)
+
+    @classmethod
+    def restore(cls, x: np.ndarray, z: np.ndarray, ls: np.ndarray, sig: float, noise: float,
+                mu: float, sd: float) -> GP:
+        """A fitted GP from its data and hyperparameters (z = standardised targets)."""
+        gp = cls(x, z, ls, sig, noise)
         gp._mu, gp._sd = mu, sd
-        k = gp.sig ** 2 * matern52(x, x, gp.ls) + (gp.noise ** 2 + 1e-8) * np.eye(n)
+        k = sig ** 2 * matern52(x, x, ls) + (noise ** 2 + 1e-8) * np.eye(len(x))
         gp._c = cho_factor(k, lower=True)
         gp._alpha = cho_solve(gp._c, z)
         return gp

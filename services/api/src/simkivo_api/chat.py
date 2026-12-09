@@ -317,9 +317,10 @@ class Toolbox:
                 "{n, top_k, shrink (0-1, new width vs parent)}. kind 'suggest': q designs proposed by "
                 "Bayesian optimisation (Gaussian process) from the study's completed runs, spec {q, "
                 "ranges (optional), seed}; needs a DOE first; the approval card shows the predicted KPIs. "
-                "spec.base_run_id: designs change that run.",
+                "kind 'surrogate': run designs picked with a surrogate (screen_surrogate) to check "
+                "it, spec {surrogate_id, designs}. spec.base_run_id: designs change that run.",
                 _obj({"study_id": {"type": "string"},
-                      "kind": {"type": "string", "enum": ["doe", "manual", "refine", "suggest"]},
+                      "kind": {"type": "string", "enum": ["doe", "manual", "refine", "suggest", "surrogate"]},
                       "spec": {"type": "object"},
                       "parent_trial_id": {"type": "string"},
                       "cluster": {"type": "string", "enum": clusters},
@@ -328,6 +329,35 @@ class Toolbox:
                       "options": {"type": "object"},
                       "note": {"type": "string", "description": "why this trial (shown in the study)"}},
                      ["kind", "spec", "cluster"])), self.create_trial, needs_approval=True),
+            ChatTool(ToolSpec(
+                "train_surrogate",
+                "Fit a surrogate model of a study's KPIs to its completed runs (no cluster time; "
+                "needs a DOE first) and return its cross-validated accuracy per KPI (r2, err_pct). "
+                "kind 'gp' (Gaussian processes, default) or 'nn' (neural-network ensemble, trained "
+                "on the GPU host if one is configured). Waits up to timeout_s.",
+                _obj({"study_id": {"type": "string"},
+                      "kind": {"type": "string", "enum": ["gp", "nn"]},
+                      "timeout_s": {"type": "integer", "minimum": 10, "maximum": 600}})),
+                     self.train_surrogate),
+            ChatTool(ToolSpec(
+                "screen_surrogate",
+                "Predict many designs (default 20000) with the study's newest ready surrogate in "
+                "a fraction of a second and return the best `top` (spread along the predicted "
+                "Pareto front for two objectives), each parameter's sensitivity and the model's "
+                "accuracy. Predictions are not results: check the best with create_trial kind "
+                "'surrogate'.",
+                _obj({"study_id": {"type": "string"}, "surrogate_id": {"type": "string"},
+                      "n": {"type": "integer", "minimum": 100, "maximum": 100000},
+                      "top": {"type": "integer", "minimum": 1, "maximum": 30},
+                      "seed": {"type": "integer"}})), self.screen_surrogate),
+            ChatTool(ToolSpec(
+                "predict_designs",
+                "Predicted KPIs (mean and standard deviation) of given designs from the study's "
+                "newest ready surrogate, with an `extrapolated` flag where it should not be trusted.",
+                _obj({"study_id": {"type": "string"}, "surrogate_id": {"type": "string"},
+                      "designs": {"type": "array", "items": {"type": "object"}, "minItems": 1,
+                                  "maxItems": 50, "description": "[{parameter: value}] for every "
+                                  "parameter the surrogate uses"}}, ["designs"])), self.predict_designs),
             ChatTool(ToolSpec(
                 "restart_run",
                 "Run a finished (usually failed) run again. mode 'retry': fresh case and job. mode "
@@ -466,9 +496,67 @@ class Toolbox:
                                                    "note", "runs", "completed", "active", "best")}
                            | {"spec": {k: v for k, v in t["spec"].items()
                                        if k in ("n", "ranges", "designs", "base_run_id", "top_k",
-                                                "shrink", "label_prefix", "q", "predictions")}}
+                                                "shrink", "label_prefix", "q", "predictions",
+                                                "surrogate_id")}}
                            for t in d["trials"]],
                 "url": f"/studies?id={st.id}"}
+
+    def _surrogate(self, st: Study, surrogate_id: str | None) -> Any:
+        svc = self.studies.surrogates
+        if surrogate_id:
+            return svc.get(self.owner, st.id, surrogate_id)
+        ready = [sg for sg in svc.list(self.owner, st.id) if sg.status == "ready"]
+        if not ready:
+            raise ValueError("the study has no ready surrogate: call train_surrogate first")
+        return ready[0]
+
+    @staticmethod
+    def _accuracy(sg: Any) -> dict:
+        return {k: {"r2": m["r2"], "err_pct": m["err_pct"], "spread_pct": m.get("spread_pct"),
+                    "grade": m["grade"]}
+                for k, m in sg.metrics.items()}
+
+    async def train_surrogate(self, study_id: str | None = None, kind: str = "gp",
+                              timeout_s: int = 300) -> dict:
+        st = self._study(study_id)
+        sg = self.studies.surrogates.train(self.owner, st.id, kind)
+        deadline = time.monotonic() + timeout_s
+        while sg.status == "training" and time.monotonic() < deadline:
+            await asyncio.sleep(1.0)
+            sg = self.studies.surrogates.get(self.owner, st.id, sg.id)
+        out = {"surrogate_id": sg.id, "kind": sg.kind, "status": sg.status, "inputs": sg.inputs,
+               "training_runs": len(sg.training_run_ids), "device": sg.device,
+               "url": f"/studies?id={st.id}&tab=surrogate"}
+        if sg.status == "ready":
+            out["accuracy"] = self._accuracy(sg)
+            out["note"] = ("accuracy from cross-validation: r2 near 1 and a small err_pct mean the "
+                           "model reproduces runs it did not see; grade poor = do not rely on it; "
+                           "flat = the KPI hardly varies in this study")
+        elif sg.status == "failed":
+            out["error"] = sg.error
+        return out
+
+    async def screen_surrogate(self, study_id: str | None = None, surrogate_id: str | None = None,
+                               n: int = 20000, top: int = 5, seed: int = 1) -> dict:
+        st = self._study(study_id)
+        sg = self._surrogate(st, surrogate_id)
+        r = self.studies.surrogates.screen(self.owner, st.id, sg.id, n, seed, top,
+                                           self.studies.design_check(self.owner, st.id))
+        return {"surrogate_id": sg.id, "kind": sg.kind, "screened": r["n"], "predict_ms": r["predict_ms"],
+                "objectives": r["objectives"], "accuracy": self._accuracy(sg),
+                "best_designs": [{"params": d["params"],
+                                  "predicted": {k: {"mean": round(m, 6), "sd": round(s, 6)}
+                                                for k, (m, s) in d["pred"].items()}} for d in r["designs"]],
+                "sensitivity": r["sensitivity"],
+                "next": "check these designs with create_trial kind 'surrogate', spec "
+                        f"{{surrogate_id: '{sg.id}', designs: [params, ...]}}"}
+
+    async def predict_designs(self, designs: list[dict], study_id: str | None = None,
+                              surrogate_id: str | None = None) -> dict:
+        st = self._study(study_id)
+        sg = self._surrogate(st, surrogate_id)
+        return {"surrogate_id": sg.id, "accuracy": self._accuracy(sg),
+                "predictions": self.studies.surrogates.predict(self.owner, st.id, sg.id, designs)}
 
     async def create_study(self, name: str, product: str, objectives: list[str] | None = None,
                            baseline_run_id: str | None = None, description: str = "",
@@ -639,8 +727,11 @@ class Toolbox:
                     "count": len(patches) + bool(a.get("include_baseline")),
                     "include_baseline": bool(a.get("include_baseline")),
                     "ranges": spec.get("ranges"), "designs": patches,
-                    # suggest: the model's mean and standard deviation per design and objective
-                    "predictions": spec.get("predictions"),
+                    # suggest / surrogate: the model's mean and standard deviation per design
+                    # and objective
+                    "predictions": [{k: v for k, v in p.items()
+                                     if k in (spec.get("objectives") or p) and k != "extrapolated"}
+                                    for p in spec["predictions"]] if spec.get("predictions") else None,
                     "estimated_cost_usd": est.get("cost_usd"),
                     "budget_remaining_usd": (est.get("budget") or {}).get("remaining_usd")}
         if call.name == "restart_run":
@@ -714,7 +805,10 @@ How to work:
   kind doe with ranges, manual with explicit designs, include_baseline for comparison) instead of
   many submit_run calls. To continue from a finished trial, use kind refine with
   parent_trial_id, or kind suggest (Bayesian optimisation over all completed runs of the study)
-  when the user asks for the next best designs. submit_study (new study + first trial in one call) also works. Then
+  when the user asks for the next best designs. A surrogate (train_surrogate, then
+  screen_surrogate / predict_designs) predicts KPIs of many designs at once from the completed
+  runs; quote its cross-validated accuracy with its predictions, never present predictions as
+  results, and check the promising designs with create_trial kind surrogate. submit_study (new study + first trial in one call) also works. Then
   wait_for_runs (call again if not all finished) and rank_runs with study_id/trial_id; give the
   study_url so the user can open the scatter / Pareto view.
 - A run that failed at its wall-clock limit (failure "walltime" in get_run) can continue with
@@ -726,7 +820,7 @@ How to work:
 - Words: a trial is one batch of runs (T1, T2, ...); a run is one simulation. Count them apart.
   Trial kinds: doe (ranges), manual (explicit designs the user lists), refine (narrow around
   the best designs of a parent trial), suggest (model-based proposals; quote its predictions as
-  predictions, not results). Designs the user spells out are a manual trial.
+  predictions, not results), surrogate (designs a surrogate picked, run to check it). Designs the user spells out are a manual trial.
 - After submitting, call wait_for_runs, then report the KPIs with units and compare against the
   baseline with compare_runs (baseline_run_id = the original design). Quote the
   change_vs_baseline_pct / vs_baseline values and verdicts as given; do not recompute them

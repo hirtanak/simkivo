@@ -338,7 +338,7 @@ export interface ChatConfig {
   providers: LlmProvider[];
 }
 
-export type TrialKind = "doe" | "manual" | "refine" | "import";
+export type TrialKind = "doe" | "manual" | "refine" | "suggest" | "surrogate" | "import";
 export interface Best { run_id: string; label: string; kpi: string; value: number }
 interface RunCounts { runs: number; completed: number; failed: number; active: number; best: Best | null }
 
@@ -353,6 +353,7 @@ export interface Trial extends RunCounts {
     n?: number; ranges?: Record<string, [number, number]>; designs?: Record<string, unknown>[];
     seed?: number; base_run_id?: string | null; top_k?: number; shrink?: number;
     elite_run_ids?: string[]; cluster?: string; ntasks?: number; label_prefix?: string;
+    surrogate_id?: string;
   };
   note: string;
   chat_session_id: string | null;
@@ -399,6 +400,55 @@ export interface Study extends RunCounts {
   /** detail only */
   trials?: Trial[];
   unassigned_runs?: number;
+}
+
+/** Cross-validated accuracy of one KPI: r2 (1 = perfect), mean absolute error in % of the mean. */
+export interface SurrogateMetric { n: number; r2: number | null; rmse: number; err_pct: number | null;
+  /** the KPI's own spread (standard deviation, % of the mean); "flat" below 1 % */
+  spread_pct?: number | null; grade: "good" | "fair" | "poor" | "flat" | "n/a" }
+
+/** A model of a study's KPIs fitted to its completed runs. */
+export interface Surrogate {
+  id: string;
+  study_id: string;
+  owner_id: string;
+  kind: "gp" | "nn";
+  status: "training" | "ready" | "failed";
+  inputs: string[];
+  ranges: Record<string, [number, number]>;
+  outputs: string[];
+  objectives: string[];
+  training_run_ids: string[];
+  metrics: Record<string, SurrogateMetric>;
+  /** run id -> KPI -> out-of-fold prediction */
+  cv: Record<string, Record<string, number | null>>;
+  worker: string;
+  device: string;
+  seconds: number | null;
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+  /** detail only: designs run to check the surrogate */
+  verification?: Verification[];
+}
+
+export interface Verification {
+  trial_seq: number; design: number; params: Record<string, number>; run_id: string | null;
+  state: RunState | null; pred: Record<string, [number, number]>; actual: Record<string, number>;
+  error_pct: Record<string, number | null>;
+}
+
+/** Predicted KPIs of one design: [mean, standard deviation]; extrapolated = do not trust. */
+export interface Prediction {
+  params: Record<string, number>; pred: Record<string, [number, number]>; novelty: number;
+  extrapolated: boolean;
+}
+
+export interface Screen {
+  surrogate_id: string; n: number; predict_ms: number; objectives: string[]; inputs: string[];
+  outputs: string[]; designs: Prediction[]; front_size: number;
+  sample: { params: number[][]; outputs: number[][] };
+  sensitivity: Record<string, Record<string, number>>;
 }
 
 /** A chat kept live through the shared event stream. */

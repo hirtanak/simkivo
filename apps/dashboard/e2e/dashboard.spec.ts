@@ -432,3 +432,41 @@ test("audit: administrators filter the trail and open an entry's details", async
   await expect(page.getByRole("link", { name: "Download CSV" })).toHaveAttribute("href", /format=csv/);
   expect(errors).toEqual([]);
 });
+
+test("studies: train a surrogate, read its accuracy, screen designs and check two with the solver", async ({ page }) => {
+  const api = new MockApi();
+  api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null,
+                     trials: [{ id: "t1", study_id: "s1", seq: 1, kind: "doe", label: "T1 doe", spec: {}, note: "" }] });
+  api.runs = [1.5, 1.7, 1.9, 2.1, 2.2].map((t, i) => run(`r${i}`, `Box T1 D0${i + 1}`,
+    { study_id: "s1", trial_id: "t1", params: { ...run("x", "x").params, thickness: t },
+      kpis: { absorbed_energy_J: 2000 + 400 * (t - 1.4), peak_force_kN: 150 + 300 * (t - 1.4) ** 2 } }));
+  const errors = await open(page, api, "/studies?id=s1");
+  await page.getByRole("tab", { name: "Surrogate" }).click();
+  await expect(page.getByText("No surrogate yet.")).toBeVisible();
+  await page.getByLabel("Surrogate kind").selectOption("nn");
+  await page.getByRole("button", { name: "Train on completed runs" }).click();
+  await expect(page.getByRole("cell", { name: "cuda (NVIDIA GeForce GTX 1070), torch 2.14" })).toBeVisible();
+  // cross-validated accuracy per KPI, with a grade
+  await expect(page.getByRole("cell", { name: "0.981" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "poor" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "constant" })).toBeVisible();
+  // what-if: the slider's value is predicted
+  await expect(page.getByRole("cell", { name: "2,160" }).or(page.getByRole("cell", { name: "2160" }))).toBeVisible();
+  await page.getByRole("button", { name: "Screen" }).click();
+  await expect(page.getByText("20,000 random designs inside the trained ranges predicted in 12.5 ms")).toBeVisible();
+  await expect(page.getByRole("img", { name: /Predicted designs/ })).toBeVisible();
+  await page.getByLabel("Pick S3").uncheck();
+  await page.getByLabel("Pick S4").uncheck();
+  await page.getByRole("button", { name: "Check 2 designs with the solver…" }).click();
+  await expect(page.getByRole("heading", { name: "Check with the solver" })).toBeVisible();
+  await page.getByRole("button", { name: "Preview designs" }).click();
+  await expect(page.getByRole("columnheader", { name: "absorbed_energy_J (predicted)" })).toBeVisible();
+  await page.getByRole("button", { name: "Submit 2 runs" }).click();
+  const sub = api.calls.find((c) => c.method === "POST" && c.path === "/studies/s1/trials")!;
+  expect(sub.body).toMatchObject({ kind: "surrogate", spec: { designs: [{ thickness: 1.5 }, { thickness: 1.7 }] } });
+  // back on the surrogate: predicted next to computed
+  await page.getByRole("tab", { name: "Surrogate" }).click();
+  await expect(page.getByRole("heading", { name: "Checked with the solver" })).toBeVisible();
+  await expect(page.getByText("2 of 2 designs computed.")).toBeVisible();
+  expect(errors).toEqual([]);
+});

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import StudyAnalysis from "@/components/StudyAnalysis";
+import SurrogatePanel from "@/components/SurrogatePanel";
 import TrialForm from "@/components/TrialForm";
 import {
   api, deleteChat, useJson, useRuns, whoAmI, type Budget, type ChatSummary, type Product, type Run, type Study, type Trial,
@@ -153,7 +154,7 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
   const params = useSearchParams();
   const router = useRouter();
   const trialSel = params.get("trial") ?? "all";
-  const tab = params.get("tab") === "chats" ? "chats" : "trials";
+  const tab = params.get("tab") === "chats" ? "chats" : params.get("tab") === "surrogate" ? "surrogate" : "trials";
   const [study, setStudy] = useState<Study | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState<{ parent?: string } | null>(null);
@@ -246,11 +247,16 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
       <div className="row" role="tablist">
         <button role="tab" aria-selected={tab === "trials"} className={tab === "trials" ? "primary" : ""}
                 onClick={() => go({ tab: null })}>Trials and results</button>
+        <button role="tab" aria-selected={tab === "surrogate"} className={tab === "surrogate" ? "primary" : ""}
+                onClick={() => go({ tab: "surrogate" })}>Surrogate</button>
         <button role="tab" aria-selected={tab === "chats"} className={tab === "chats" ? "primary" : ""}
                 onClick={() => go({ tab: "chats" })}>Chats ({chats.length})</button>
       </div>
 
-      {tab === "chats" ? (
+      {tab === "surrogate" ? (
+        <SurrogatePanel study={study} product={product} runs={studyRuns} trials={trials} canEdit={canEdit}
+                        onTrial={(t) => { reload(); onChanged(); go({ tab: null, trial: t.id }); }} />
+      ) : tab === "chats" ? (
         <div className="card stack" style={{ gap: 8 }}>
           <div className="row" style={{ justifyContent: "space-between" }}>
             <span className="secondary">Conversations about this study. The assistant knows its trials and adds new ones here.</span>

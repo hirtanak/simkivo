@@ -37,6 +37,8 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/studies/{study_id}/runs"): "study.attach_runs",
     ("DELETE", "/api/studies/{study_id}/runs/{run_id}"): "study.detach_run",
     ("POST", "/api/studies/{study_id}/chats"): "chat.create",
+    ("POST", "/api/studies/{study_id}/surrogates"): "surrogate.train",
+    ("DELETE", "/api/studies/{study_id}/surrogates/{surrogate_id}"): "surrogate.delete",
     ("POST", "/api/chats"): "chat.create",
     ("PATCH", "/api/chats/{chat_id}"): "chat.share",
     ("DELETE", "/api/chats/{chat_id}"): "chat.delete",
@@ -61,7 +63,9 @@ ACTIONS: dict[tuple[str, str], str] = {
 # state-changing in form only (previews, plans, checks) or recorded elsewhere
 SKIP = {("POST", "/api/auth/login"), ("POST", "/api/chats/{chat_id}/messages"),
         ("POST", "/api/cloud/preflight"), ("POST", "/api/cloud/plan"),
-        ("POST", "/api/studies/{study_id}/trials/preview"), ("POST", "/api/mcp")}
+        ("POST", "/api/studies/{study_id}/trials/preview"), ("POST", "/api/mcp"),
+        ("POST", "/api/studies/{study_id}/surrogates/{surrogate_id}/predict"),
+        ("POST", "/api/studies/{study_id}/surrogates/{surrogate_id}/screen")}
 
 
 def action_for(method: str, route: str) -> str | None:

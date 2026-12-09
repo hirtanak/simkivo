@@ -14,7 +14,7 @@ export interface ScatterPoint {
   href?: string;
 }
 
-export interface ScatterGroup { name: string; color: string }
+export interface ScatterGroup { name: string; color: string; r?: number }
 
 interface Props {
   title: string;
@@ -72,6 +72,7 @@ export default function ScatterChart({ title, xLabel, yLabel, points, groups, he
     return <div className="chart" ref={wrap}><h2>{title}</h2><p className="muted">No completed runs yet.</p></div>;
   }
   const color = Object.fromEntries(groups.map((g) => [g.name, g.color]));
+  const radius = Object.fromEntries(groups.map((g) => [g.name, g.r ?? 5]));
   const order = groups.map((g) => g.name);
   const sorted = [...points].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   const byId = new Map(points.map((p) => [p.id, p]));
@@ -124,7 +125,7 @@ export default function ScatterChart({ title, xLabel, yLabel, points, groups, he
              onPointerEnter={() => setHover(p)} onPointerLeave={() => setHover(null)}
              onClick={() => p.href && router.push(p.href)}>
             <circle cx={sx(p.x)} cy={sy(p.y)} r={12} fill="transparent" />
-            <circle cx={sx(p.x)} cy={sy(p.y)} r={hover?.id === p.id ? 7 : 5} fill={color[p.group]}
+            <circle cx={sx(p.x)} cy={sy(p.y)} r={hover?.id === p.id ? radius[p.group] + 2 : radius[p.group]} fill={color[p.group]}
                     stroke="var(--surface-1)" strokeWidth={2} />
             {p.short && (
               <text x={sx(p.x) + 9} y={sy(p.y) + (labelDy.get(p.id) ?? 0)} dy="0.32em" fontSize={11}

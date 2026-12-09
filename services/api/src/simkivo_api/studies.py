@@ -5,6 +5,9 @@ Trial kinds:
 - manual  explicit designs: {"designs": [{param: value, ...}, ...]}
 - refine  a DOE around the best designs of a parent trial: {"n", "top_k", "shrink", "seed"};
           the new ranges are stored in the trial's spec, so a refinement can be refined again
+- suggest designs from Bayesian optimisation over the study's completed runs: {"q", "seed"}
+- surrogate  designs picked with a surrogate model, run to check it: {"surrogate_id", "designs"};
+          the model's predictions are stored in the spec (surrogate.py compares them)
 - import  runs grouped by label in v0.1.0 (made by the migration, never submitted)
 
 All kinds take an optional "base_run_id": the designs change that run's parameters.
@@ -20,6 +23,7 @@ The API routes and the chat tools both go through `Studies`.
 from __future__ import annotations
 
 import copy
+import math
 import os
 import random
 import statistics
@@ -38,7 +42,7 @@ from .products import PRODUCTS
 
 RANK = {"viewer": 1, "read": 1, "editor": 2, "edit": 2, "owner": 3}
 MAX_TRIAL = 30  # runs per trial (one approval in chat)
-KINDS = ("doe", "manual", "refine", "suggest")
+KINDS = ("doe", "manual", "refine", "suggest", "surrogate")
 
 
 class BudgetError(ValueError):
@@ -160,6 +164,16 @@ def refine_ranges(parent_ranges: dict[str, list[float]], elite: list[dict],
     return out
 
 
+def _number(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and not math.isnan(v)
+
+
+def scaled(runs: list[Run], keys: list[str], ranges: dict[str, list[float]]) -> np.ndarray:
+    """The runs' parameters scaled to their ranges ([0, 1] inside)."""
+    return np.array([[(r.params[k] - ranges[k][0]) / ((ranges[k][1] - ranges[k][0]) or 1.0)
+                      for k in keys] for r in runs])
+
+
 def _short(patch: dict) -> str:
     return " ".join(f"{k}={v:g}" if isinstance(v, (int, float)) else f"{k}={v}"
                     for k, v in patch.items())[:60]
@@ -170,6 +184,15 @@ class Studies:
         self.db, self.runner = db, runner
         self.groups_of: Callable[[str], set[str]] = lambda _user: set()  # set by the app
         self.users_in: Callable[[str], set[str]] = lambda _group: set()  # set by the app
+        self._surrogates: Any = None
+
+    @property
+    def surrogates(self) -> Any:
+        """The study's surrogate models (surrogate.Surrogates)."""
+        if self._surrogates is None:
+            from .surrogate import Surrogates
+            self._surrogates = Surrogates(self.db, self, self.runner.data_dir)
+        return self._surrogates
 
     # studies ----------------------------------------------------------------------------
 
@@ -400,8 +423,10 @@ class Studies:
         return st
 
     def delete(self, owner: str, study_id: str) -> None:
-        """Removes the study and its trials; runs and chats stay, unlinked."""
+        """Removes the study, its trials and surrogates; runs and chats stay, unlinked."""
         self.get(owner, study_id, "owner")
+        for sg in self.surrogates.list(owner, study_id):
+            self.surrogates.delete(owner, study_id, sg.id)
         with self.db.session() as s:
             s.execute(update(Run).where(Run.study_id == study_id).values(study_id=None, trial_id=None))
             s.execute(update(ChatSession).where(ChatSession.study_id == study_id).values(study_id=None))
@@ -479,6 +504,11 @@ class Studies:
             base = base or parent.spec.get("base_run_id")
             spec["base_run_id"] = base
             spec.setdefault("n", 8)
+        if kind == "surrogate":
+            planned = self._surrogate(owner, st, spec, base)
+            if len(planned) + bool(spec.get("include_baseline")) > MAX_TRIAL:
+                raise ValueError(f"at most {MAX_TRIAL} runs per trial")
+            return {"designs": [patch for patch, _ in planned], "spec": spec}
         if kind == "suggest":
             planned = self._suggest(owner, st, spec, base)
             if len(planned) + bool(spec.get("include_baseline")) > MAX_TRIAL:
@@ -504,31 +534,8 @@ class Studies:
         objs = self.objectives(st)
         if not objs:
             raise ValueError("the study has no objectives to optimise")
-        runs = self.db.list(None, study_id=st.id, limit=2000)
-        if spec.get("trial_ids"):
-            runs = [r for r in runs if r.trial_id in set(spec["trial_ids"])]
-        ranges = spec.get("ranges")
-        if not ranges:  # the union of the study's trial ranges, else what the runs varied
-            ranges = {}
-            for t in self.trials(st.id):
-                for k, (lo, hi) in (t.spec.get("ranges") or {}).items():
-                    a, b = ranges.get(k, (lo, hi))
-                    ranges[k] = [min(a, lo), max(b, hi)]
-            ranges = ranges or self._observed_ranges(st.product, runs)
-        ranges = {k: [float(v[0]), float(v[1])] for k, v in ranges.items()}
-        if not ranges:
-            raise ValueError("no numeric parameter varies in this study yet: run a DOE first")
-        if bad := sorted(set(ranges) - numeric_params(st.product)):
-            raise ValueError(f"not numeric parameters of {st.product}: {bad}")
-        keys = sorted(ranges)
-        done = [r for r in runs if r.state == "COMPLETED"
-                and all(isinstance(r.params.get(k), (int, float)) for k in keys)
-                and all(isinstance(r.kpis.get(o), (int, float)) for o in objs)]
-        if len(done) < (need := suggest_mod.min_runs(len(keys))):
-            raise ValueError(f"{len(done)} completed runs; a model of {len(keys)} parameters needs "
-                             f"at least {need}: run a DOE first")
-        x = np.array([[(r.params[k] - ranges[k][0]) / ((ranges[k][1] - ranges[k][0]) or 1.0)
-                       for k in keys] for r in done])
+        keys, ranges, done = self.dataset(st, spec.get("ranges"), spec.get("trial_ids"), objs)
+        x = scaled(done, keys, ranges)
         y = np.array([[objective_value(r.kpis, o, better[o]) for o in objs] for r in done])
         q = int(spec.get("q", 4))
         if not 1 <= q <= MAX_TRIAL:
@@ -556,6 +563,62 @@ class Studies:
         return [(patch_of(s.x), resolve_design(self.db, owner, st.product, patch_of(s.x), None, base,
                                                      self._reader(owner))[0])
                 for s in found]
+
+    def dataset(self, st: Study, ranges: dict | None = None, trial_ids: list[str] | None = None,
+                outputs: list[str] = ()) -> tuple[list[str], dict[str, list[float]], list[Run]]:
+        """What a model of the study learns from: the parameter keys (sorted), their ranges
+        (given; else the union of the study's trial ranges; else what the runs varied) and the
+        completed runs that have every parameter and every KPI in `outputs`."""
+        runs = self.db.list(None, study_id=st.id, limit=2000)
+        if trial_ids:
+            runs = [r for r in runs if r.trial_id in set(trial_ids)]
+        if not ranges:
+            ranges = {}
+            for t in self.trials(st.id):
+                if trial_ids and t.id not in trial_ids:
+                    continue
+                for k, (lo, hi) in (t.spec.get("ranges") or {}).items():
+                    a, b = ranges.get(k, (lo, hi))
+                    ranges[k] = [min(a, lo), max(b, hi)]
+            ranges = ranges or self._observed_ranges(st.product, runs)
+        ranges = {k: [float(v[0]), float(v[1])] for k, v in ranges.items()}
+        if not ranges:
+            raise ValueError("no numeric parameter varies in this study yet: run a DOE first")
+        if bad := sorted(set(ranges) - numeric_params(st.product)):
+            raise ValueError(f"not numeric parameters of {st.product}: {bad}")
+        keys = sorted(ranges)
+        done = [r for r in runs if r.state == "COMPLETED"
+                and all(isinstance(r.params.get(k), (int, float)) for k in keys)
+                and all(_number(r.kpis.get(o)) for o in outputs)]
+        if len(done) < (need := suggest_mod.min_runs(len(keys))):
+            raise ValueError(f"{len(done)} completed runs; a model of {len(keys)} parameters needs "
+                             f"at least {need}: run a DOE first")
+        return keys, ranges, done
+
+    def design_check(self, owner: str, study_id: str, base: str | None = None) -> Callable[[dict], bool]:
+        """Whether a design (parameter changes) satisfies the product's constraints."""
+        st = self.get(owner, study_id)
+
+        def ok(patch: dict) -> bool:
+            try:
+                resolve_design(self.db, owner, st.product, patch, None, base, self._reader(owner))
+                return True
+            except (ValidationError, ValueError):
+                return False
+        return ok
+
+    def _surrogate(self, owner: str, st: Study, spec: dict, base: str | None) -> list[tuple[dict, dict]]:
+        """Designs to check a surrogate with: spec {surrogate_id, designs}. Fills in the model's
+        predictions (per design: {KPI: [mean, sd]}, extrapolated)."""
+        sg = self.surrogates.get(owner, st.id, str(spec.get("surrogate_id") or ""))
+        planned = plan_designs(self.db, owner, st.product, base, spec.get("designs"), None,
+                               self._reader(owner))
+        preds = self.surrogates.predict(owner, st.id, sg.id, [patch for patch, _ in planned])
+        spec.update(surrogate_kind=sg.kind, training_runs=len(sg.training_run_ids),
+                    objectives=sg.objectives or sg.outputs[:1],
+                    predictions=[{k: [round(m, 6), round(sd, 6)] for k, (m, sd) in p["pred"].items()}
+                                 | {"extrapolated": p["extrapolated"]} for p in preds])
+        return planned
 
     def _observed_ranges(self, product: str, runs: list[Run]) -> dict[str, list[float]]:
         out = {}

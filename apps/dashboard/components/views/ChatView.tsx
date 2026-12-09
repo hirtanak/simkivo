@@ -372,7 +372,7 @@ function StudyDesigns({ designs, predictions }: {
   designs: Record<string, unknown>[]; predictions?: Record<string, [number, number] | number>[] | null;
 }) {
   const keys = Array.from(new Set(designs.flatMap((d) => Object.keys(d))));
-  const objs = predictions?.length ? Object.keys(predictions[0]).filter((k) => k !== "ei") : [];
+  const objs = predictions?.length ? Object.keys(predictions[0]).filter((k) => Array.isArray(predictions[0][k])) : [];
   return (
     <div className="table-wrap" style={{ maxHeight: 260, overflowY: "auto", marginTop: 8 }}>
       <table className="data">

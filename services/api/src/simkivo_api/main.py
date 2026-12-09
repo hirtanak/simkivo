@@ -134,6 +134,23 @@ class TrialCreate(BaseModel):
     array: bool = True  # several designs as one job array where the cluster allows it
 
 
+class SurrogateCreate(BaseModel):
+    kind: str = Field("gp", pattern="^(gp|nn)$", description="gp: Gaussian processes (in the API); "
+                      "nn: neural-network ensemble (PyTorch, locally or on SIMKIVO_SURROGATE_HOST)")
+
+
+class SurrogatePredict(BaseModel):
+    designs: list[dict] = Field(min_length=1, max_length=1000,
+                                description="[{parameter: value} for every input of the surrogate]")
+
+
+class SurrogateScreen(BaseModel):
+    n: int = Field(20000, ge=1, le=100000, description="random designs inside the trained ranges")
+    seed: int = 1
+    top: int = Field(10, ge=1, le=30, description="best designs to return")
+    base_run_id: str | None = Field(None, description="check product constraints on top of this run")
+
+
 class UserRole(BaseModel):
     role: str = Field(pattern="^(admin|member)$")
 
@@ -273,6 +290,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         app.state.ready_cache = None
         chats.audit = app.state.audit
         runner.resume_all()
+        app.state.studies.surrogates.interrupted()
         # chats interrupted by a restart are not resumable mid-turn
         for c in chats.store.all_with_status("thinking"):
             chats.store.update(c.id, status="error")
@@ -999,6 +1017,43 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         audit_note(request, study_id=study_id, target_id=trial.id, kind=body.kind,
                    cluster=body.cluster, runs=[r.id for r in runs])
         return {"trial": trial.to_dict(), "runs": [_public(r) for r in runs]}
+
+    @app.get("/api/studies/{study_id}/surrogates")
+    def list_surrogates(study_id: str, request: Request, user: UserDep) -> list[dict]:
+        return [sg.to_dict() for sg in _study_call(_studies(request).surrogates.list, user, study_id)]
+
+    @app.post("/api/studies/{study_id}/surrogates", status_code=202)
+    def train_surrogate(study_id: str, body: SurrogateCreate, request: Request, user: UserDep) -> dict:
+        """Fit a surrogate to the study's completed runs (in the background; poll its status)."""
+        sg = _study_call(_studies(request).surrogates.train, user, study_id, body.kind)
+        audit_note(request, target_id=sg.id, kind=body.kind, runs=len(sg.training_run_ids),
+                   worker=sg.worker)
+        return sg.to_dict()
+
+    @app.get("/api/studies/{study_id}/surrogates/{surrogate_id}")
+    def read_surrogate(study_id: str, surrogate_id: str, request: Request, user: UserDep) -> dict:
+        """The surrogate, its cross-validated accuracy and the designs checked with the solver."""
+        return _study_call(_studies(request).surrogates.detail, user, study_id, surrogate_id)
+
+    @app.delete("/api/studies/{study_id}/surrogates/{surrogate_id}", status_code=204)
+    def delete_surrogate(study_id: str, surrogate_id: str, request: Request, user: UserDep) -> None:
+        _study_call(_studies(request).surrogates.delete, user, study_id, surrogate_id)
+
+    @app.post("/api/studies/{study_id}/surrogates/{surrogate_id}/predict")
+    def surrogate_predict(study_id: str, surrogate_id: str, body: SurrogatePredict, request: Request,
+                          user: UserDep) -> list[dict]:
+        """Predicted KPIs (mean, standard deviation) of designs; extrapolated = do not trust."""
+        return _study_call(_studies(request).surrogates.predict, user, study_id, surrogate_id,
+                           body.designs)
+
+    @app.post("/api/studies/{study_id}/surrogates/{surrogate_id}/screen")
+    def surrogate_screen(study_id: str, surrogate_id: str, body: SurrogateScreen, request: Request,
+                         user: UserDep) -> dict:
+        """Predict n random designs and return the best (predicted Pareto front for two
+        objectives), a sample for plots and each parameter's sensitivity."""
+        svc = _studies(request)
+        return _study_call(svc.surrogates.screen, user, study_id, surrogate_id, body.n, body.seed,
+                           body.top, svc.design_check(user, study_id, body.base_run_id))
 
     @app.patch("/api/studies/{study_id}/trials/{trial_id}")
     def patch_trial(study_id: str, trial_id: str, body: TrialPatch, request: Request,

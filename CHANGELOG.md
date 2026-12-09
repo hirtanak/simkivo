@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (in development) — surrogate models of a study
+## 0.5.0 — surrogate models of a study
 
 **English**
 
@@ -12,6 +12,8 @@
 - **Screening**: predict 20,000 (up to 100,000) random designs, keep the best (spread along the predicted Pareto front for two objectives), with each parameter's sensitivity. Designs outside the trained bounds or far from every run are flagged as extrapolated and not picked.
 - **Check with the solver**: new trial kind `surrogate` runs the picked designs and keeps the predictions; the Surrogate tab then shows predicted → computed with the error per design.
 - **Chat and MCP**: `train_surrogate`, `screen_surrogate`, `predict_designs`; `create_trial` takes kind `surrogate`. Over MCP, screening and predictions need the read scope, training the write scope.
+- **Verified** on the Docker Slurm cluster: on a crash-box study (22 runs), four designs picked from 20,000 screened ones were computed; the GP predicted the absorbed energy within 0.1 % and the peak force within 0.5 % on average. The neural-network ensemble was trained on an NVIDIA GTX 1070 host over SSH.
+- **Security** (CodeQL): a refused API token is answered with fixed texts looked up by reason, never the exception's text; the bench report builds its table headers with a string search instead of a regular expression that could backtrack exponentially. `.gitignore` now keeps every `local.env*` (e.g. backups) out of Git except `local.env.example`.
 - Audit: `surrogate.train`, `surrogate.delete`. Migration 0013 (`surrogates` table); fitted models are files in `<data>/surrogates/`.
 - **Upgrading from 0.4.2**: the database migrates on start (backup `simkivo.db.bak-0012`). Nothing else is needed for gp surrogates.
 
@@ -25,6 +27,8 @@
 - **スクリーニング**：ランダムな 2 万件（最大 10 万件）を予測し、良いもの（目的が 2 つなら予測したパレートフロントに沿って分散）と、各パラメータの感度を返す。学習の範囲の外や、どのランからも遠い設計は外挿として印を付け、選ばない。
 - **ソルバーでの確認**：試行の種類 `surrogate` で選んだ設計を計算し、予測値を残す。Surrogate タブに設計ごとの予測 → 計算値と誤差を表示する。
 - **Chat と MCP**：`train_surrogate`、`screen_surrogate`、`predict_designs`。`create_trial` は種類 `surrogate` を受け付ける。MCP では、スクリーニングと予測は read、学習は write のスコープが必要。
+- **確認済み**：Docker の Slurm 開発用クラスタで、クラッシュボックスのスタディ（22 ラン）を使用。2 万件から選んだ 4 案を計算し、GP の予測と計算値の平均の差は吸収エネルギー 0.1 %、ピーク荷重 0.5 %。ニューラルネットのアンサンブルは、SSH 先の NVIDIA GTX 1070 のホストで学習した。
+- **セキュリティ**（CodeQL）：拒否した API トークンへの応答は、例外の文字列ではなく、理由ごとに決めた固定の文言にした。ベンチのレポートの表の見出しは、指数関数的に遅くなりうる正規表現をやめ、文字列の検索で作る。`.gitignore` は `local.env.example` 以外のすべての `local.env*`（バックアップなど）を Git から除外する。
 - 監査：`surrogate.train`、`surrogate.delete`。マイグレーション 0013（`surrogates` テーブル）。学習したモデルは `<data>/surrogates/` のファイル。
 - **0.4.2 からの更新**：起動時に DB を更新する（元は `simkivo.db.bak-0012`）。gp のサロゲートにはほかの作業は不要。
 

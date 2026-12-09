@@ -8,9 +8,11 @@
 
 ▶ **[紹介動画（60 秒、MP4）](docs/assets/simkivo-overview.mp4?raw=true)**：Dashboard の各ページ、統合しているソルバー、ログインから結果確認までの流れ。
 
+▶ **[v0.5.0 の新機能：サロゲートモデル（60 秒、MP4）](docs/assets/simkivo-surrogates-v0.5.mp4?raw=true)**：ランから KPI を学習、精度の判断、2 万件のスクリーニング、選んだ案をソルバーで確認。GTX 1070 での学習と次の版の予定（日本語の字幕付き）。
+
 ▶ **[v0.1.0 から v0.4.0 までの新機能（30 秒、MP4）](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**：設計スタディ、Azure CycleCloud、ベイズ最適化とジョブ配列、シングルサインオンと共有、LLM ベンチ（日本語の字幕付き）。
 
-**Simkivo** は HPC シミュレーションの統合プラットフォームです。バージョンは **0.4.2** です。次のことができます。
+**Simkivo** は HPC シミュレーションの統合プラットフォームです。バージョンは **0.5.0** です。次のことができます。
 
 - 製品のパラメータから、CAD・メッシュ・ソルバーのケースを作る（クラッシュは OpenCourant、CFD は OpenFOAM）
 - SSH 経由で Slurm / PBS クラスタに投入して計算する（社内、Azure CycleCloud、AWS ParallelCluster）
@@ -76,7 +78,9 @@ scripts/services.sh start                      # https://localhost:8443
 
 OpenCourant、TLS、実クラスタを含む完全な手順は [docs/SETUP.ja.md](docs/SETUP.ja.md) を参照してください。
 
-## 現状と既知の制限（v0.4.2）
+## 現状と既知の制限（v0.5.0）
+
+- **サロゲートの予測は推定値です。** スタディの KPI のガウス過程とニューラルネットのサロゲートを、Docker の Slurm 開発用クラスタで確認しました（クラッシュボックス：スクリーニングで選んだ 4 案の予測と計算値の差は、吸収エネルギー 0.1 %、ピーク荷重 0.5 %）。ニューラルネットは SSH 先の NVIDIA GTX 1070 のホストで学習できることも確認済みです。学習するのはスカラーの KPI だけで、先に DOE が必要です。精度は交差検証の値が目安なので、選んだ案はソルバーで確かめてください。
 
 - **Azure CycleCloud は新しい機能です。** CycleCloud サーバーと Slurm・OpenPBS クラスタの作成、停止・起動・削除を Azure（japaneast）で確認しました。クラッシュボックスの 8 ランク・2 ノード計算を Slurm（Ubuntu 22.04、Open MPI 4.1.2）と OpenPBS（AlmaLinux 8、HPC-X）で、Ahmed body（OpenFOAM）を Slurm で、ノードイメージからのノード起動も確認済みです。InfiniBand のサイズはまだ確認していません。Dashboard から作れるのは Azure だけです。
 - **AWS ParallelCluster は実験的な機能です。** プロバイダ（既存クラスタの起動・停止・状態の取得）は模擬応答に対してだけテストしています。

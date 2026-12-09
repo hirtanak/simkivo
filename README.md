@@ -8,9 +8,11 @@
 
 ▶ **[Overview video (60 s, MP4)](docs/assets/simkivo-overview.mp4?raw=true)**: dashboard pages, integrated solvers, and a run from login to results.
 
+▶ **[New in v0.5.0: surrogate models (60 s, MP4)](docs/assets/simkivo-surrogates-v0.5.mp4?raw=true)**: learn a study's KPIs from its runs, judge the accuracy, screen 20,000 designs, check the picks with the solver; GPU training on a GTX 1070 and what comes next (Japanese captions).
+
 ▶ **[What's new, v0.1.0 → v0.4.0 (30 s, MP4)](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**: design studies, Azure CycleCloud, Bayesian optimisation and job arrays, single sign-on and sharing, the LLM bench (Japanese captions).
 
-**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.4.2**. It:
+**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.5.0**. It:
 
 - turns product parameters into CAD, meshes and solver cases: OpenCourant for crash, OpenFOAM for CFD
 - runs them on Slurm or PBS clusters over SSH: on-premises, Azure CycleCloud or AWS ParallelCluster
@@ -76,7 +78,9 @@ scripts/services.sh start                      # https://localhost:8443
 
 See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant, TLS and real clusters.
 
-## Status and known limitations (v0.4.2)
+## Status and known limitations (v0.5.0)
+
+- **Surrogates are estimates.** Gaussian-process and neural-network surrogates of a study's KPIs were verified on the Docker Slurm cluster (crash box: predictions of four screened designs within 0.1 % of the computed absorbed energy and 0.5 % of the peak force), and neural networks were trained on an NVIDIA GTX 1070 host over SSH. They learn scalar KPIs only, need a DOE first, and are as good as their cross-validated accuracy says; check what they pick with the solver.
 
 - **Azure CycleCloud is new.** Creating a CycleCloud server and Slurm and OpenPBS clusters, stopping, starting and deleting them have been tested in Azure (japaneast), with the crash box on 8 ranks over 2 nodes on Slurm (Ubuntu 22.04, Open MPI 4.1.2) and OpenPBS (AlmaLinux 8, HPC-X), the Ahmed body (OpenFOAM) on Slurm, and nodes booted from a prebuilt node image. InfiniBand sizes are not verified yet. Only Azure can be created from the dashboard.
 - **AWS ParallelCluster is experimental.** Its provider (start, stop and status of an existing cluster) has only been tested against mocked responses.

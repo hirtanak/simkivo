@@ -106,7 +106,7 @@ def test_worker_reports_errors_as_json():
 def test_ssh_worker_commands(monkeypatch):
     calls = []
 
-    def fake_run(args, input, **kw):  # noqa: A002 - subprocess's name
+    def fake_run(args, input, **kw):
         calls.append((args, input))
         out = json.dumps({"device": "cuda (GTX)", "torch": "2", "cv": [], "model": {}}) if len(calls) == 2 else ""
         return subprocess.CompletedProcess(args, 0, out, "")

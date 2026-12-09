@@ -11,7 +11,6 @@ import html
 import json
 import math
 import random
-import re
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -647,13 +646,21 @@ table.matrix td, table.matrix th { text-align: center; } table.matrix td:first-c
 
 
 def _theads(doc: str) -> str:
-    """The first row of every table (its <th> cells) becomes a <thead>: repeated on each printed page."""
-    def fix(m: re.Match) -> str:
-        return f"{m.group(1)}<thead><tr>{m.group(2)}</tr></thead><tbody>{m.group(3)}</tbody></table>"
-    # (?:(?!</th>).)* cannot run past a cell's end, so the repeated cells match one way only
-    # (a plain .*? there backtracks exponentially on a header row that never closes)
-    return re.sub(r"(<table[^>]*>(?:<caption>.*?</caption>)?)<tr>((?:<th[^>]*>(?:(?!</th>).)*</th>)+)</tr>(.*?)</table>",
-                  fix, doc, flags=re.DOTALL)
+    """The first row of every table (its <th> cells) becomes a <thead>: repeated on each printed page.
+    Plain string search, no regular expression: linear in the size of the document."""
+    out, pos = [], 0
+    while (start := doc.find("<table", pos)) != -1 and (end := doc.find("</table>", start)) != -1:
+        j = doc.find(">", start) + 1
+        if doc.startswith("<caption>", j) and 0 <= (c := doc.find("</caption>", j)) < end:
+            j = c + len("</caption>")
+        r = doc.find("</tr>", j)
+        if doc.startswith("<tr><th", j) and 0 <= r < end and "<td" not in doc[j:r]:
+            out += [doc[pos:j], "<thead>", doc[j:r + 5], "</thead><tbody>", doc[r + 5:end], "</tbody></table>"]
+        else:
+            out.append(doc[pos:end + len("</table>")])
+        pos = end + len("</table>")
+    out.append(doc[pos:])
+    return "".join(out)
 
 
 def page(manifest: dict, summary: dict, trials: list[dict], oracle: dict | None, lang: str = "en") -> str:

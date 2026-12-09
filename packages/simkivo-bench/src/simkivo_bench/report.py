@@ -416,21 +416,40 @@ SPEED_NOTES = {
            "thinking/reasoning tokens, queueing and network: it is the speed a user feels, not the raw decoding speed."),
            ("Output tokens include thinking/reasoning tokens (Claude effort medium, OpenAI reasoning medium, local "
            "models' own thinking)."),
-           ("The three local models ran one after another on one Mac Studio (M5 Max, 128 GB, Ollama), alternating with "
-           "the scripted user's judge (gpt-oss:120b): for the qwen models a model swap (load) can fall into the LLM "
-           "time; gpt-oss:120b is the judge itself and never swaps. The four cloud models ran at the same time on "
-           "their providers' APIs."),
            ("Only per-trial token totals were recorded, so per-call speed is not available; tools & solver time "
            "includes the simulation runs and cluster queueing.")],
     "ja": [("実効出力速度 = 出力トークン ÷ LLM 時間。LLM 時間は会話のメッセージ時刻（直前のメッセージ → モデルの応答）から"
            "測るので、入力の処理・思考（推論）トークン・待ち行列・ネットワークを含む。生成そのものの速度ではなく、利用者が体感する速さ。"),
            "出力トークンには思考・推論のトークンを含む（Claude は effort medium、OpenAI は reasoning medium、ローカルは各モデルの思考）。",
-           ("ローカルの 3 モデルは 1 台の Mac Studio（M5 Max、128 GB、Ollama）で順番に動き、ユーザー役の判定（gpt-oss:120b）と"
-           "交互に呼ばれた。qwen 系ではモデルの入れ替え（読み込み）が LLM 時間に入ることがある。gpt-oss:120b は判定と同じモデルなので"
-           "入れ替えがない。クラウドの 4 モデルは各社の API で同時に動いた。"),
            ("トークンは試行ごとの合計しか記録していないため、呼び出しごとの速度は出せない。ツール・解析の時間には解析の実行と"
            "クラスタの待ちを含む。")],
 }
+
+
+def speed_notes(models: list[str], judge: str | None, lang: str) -> list[str]:
+    """SPEED_NOTES plus where the models ran, worded from the models of this run."""
+    local = [m for m in models if m.startswith("ollama:")]
+    cloud = [m for m in models if not m.startswith("ollama:")]
+    judge_tested = bool(judge) and f"ollama:{judge}" in local
+    where = []
+    if lang == "en":
+        if local:
+            where.append(f"The {len(local)} local model{'s' if len(local) > 1 else ''} ran one after another on one "
+                         f"Mac Studio (M5 Max, 128 GB, Ollama), alternating with the scripted user's judge ({judge}): "
+                         "a model swap (load) can fall into the LLM time"
+                         + (f"; {judge} is the judge itself and never swaps." if judge_tested else "."))
+        if cloud:
+            where.append(f"The {len(cloud)} cloud model{'s' if len(cloud) > 1 else ''} ran at the same time on "
+                         "their providers' APIs.")
+    else:
+        if local:
+            where.append(f"ローカルの {len(local)} モデルは 1 台の Mac Studio（M5 Max、128 GB、Ollama）で順番に動き、"
+                         f"ユーザー役の判定（{judge}）と交互に呼ばれた。モデルの入れ替え（読み込み）が LLM 時間に入ることがある。"
+                         + (f"{judge} は判定と同じモデルなので入れ替えがない。" if judge_tested else ""))
+        if cloud:
+            where.append(f"クラウドの {len(cloud)} モデルは各社の API で同時に動いた。")
+    notes = SPEED_NOTES[lang]
+    return notes[:2] + ([" ".join(where)] if where else []) + notes[2:]
 
 
 def bar_svg(rows: list[tuple[str, float | None, str]], unit: str, width: int = 680) -> str:
@@ -544,7 +563,7 @@ def markdown(manifest: dict, summary: dict, trials: list[dict], oracle: dict | N
         for m, s in summary.items():
             sp = s.get("speed") or {}
             L.append(f"| {m} | " + " | ".join(_fmt(sp.get(c[0])) for c in SPEED_COLS) + " |")
-        L += [""] + [f"- {x}" for x in SPEED_NOTES[lang]]
+        L += [""] + [f"- {x}" for x in speed_notes(list(summary), manifest["judge"].get("model"), lang)]
     L += ["", f"## {t('failures', lang)}", ""]
     for m, s in summary.items():
         L.append(f"- **{m}**: gate " + (", ".join(f"{k} {v}" for k, v in s["gate_failures"].items()) or "–")
@@ -740,7 +759,9 @@ def _page(manifest: dict, summary: dict, trials: list[dict], oracle: dict | None
             f"<figure><figcaption>{'Median latency per LLM call' if en else 'LLM 呼び出し 1 回の待ち時間（中央値）'}</figcaption>{lat}</figure>"
             f"<figure><figcaption>{'Where a trial spends its time (mean seconds per trial)' if en else '1 試行の時間の内訳（平均秒）'}</figcaption>{stack}</figure>"
             f"<div class=wrap><table><tr><th>{t('model', lang)}</th>{head}</tr>{rows}</table></div>"
-            "<ul class=notes>" + "".join(f"<li>{e(x)}</li>" for x in SPEED_NOTES[lang]) + "</ul>")
+            "<ul class=notes>" + "".join(f"<li>{e(x)}</li>"
+                                         for x in speed_notes(list(summary), manifest["judge"].get("model"), lang))
+            + "</ul>")
     models, mrows = matrix(trials)
     matrix_html = ("<div class=wrap><table class=matrix><tr><th>case / pattern / utterance / lang</th>"
                    + "".join(f"<th>{e(short(m))}</th>" for m in models) + "</tr>"

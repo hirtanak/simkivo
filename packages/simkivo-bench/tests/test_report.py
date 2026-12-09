@@ -1,0 +1,17 @@
+from simkivo_bench.report import speed_notes
+
+
+def test_speed_notes_describe_the_models_of_the_run():
+    mixed = speed_notes(["anthropic:claude-opus-5-5", "openai:gpt-6.2-sol", "ollama:qwen3.5:35b-a3b",
+                         "ollama:gpt-oss:120b"], "gpt-oss:120b", "en")
+    where = mixed[2]
+    assert "The 2 local models" in where and "gpt-oss:120b is the judge itself" in where
+    assert "The 2 cloud models" in where
+
+    local_only = speed_notes(["ollama:qwen4:35b-a3b", "ollama:qwen3.6:35b-a3b"], "gpt-oss:120b", "ja")
+    assert "ローカルの 2 モデル" in local_only[2]
+    assert not any("クラウド" in n for n in local_only)  # no cloud model ran
+    assert not any("入れ替えがない" in n for n in local_only)  # the judge was not a tested model
+
+    cloud_only = speed_notes(["openai:gpt-6.2-sol"], "gpt-oss:120b", "en")
+    assert "The 1 cloud model ran" in cloud_only[2] and not any("Mac Studio" in n for n in cloud_only)

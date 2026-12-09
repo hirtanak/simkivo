@@ -152,6 +152,9 @@ chmod 600 local.env
 | `SIMKIVO_CLAUDE_MODEL` / `SIMKIVO_CLAUDE_EFFORT` | `claude-opus-5-5` / `medium` | オンラインの会話で使う Claude のモデルと effort（`low`〜`max`） |
 | `SIMKIVO_OPENAI_MODEL` / `SIMKIVO_OPENAI_EFFORT` | `gpt-6.2-sol` / `medium` | オンラインの会話で使う OpenAI のモデルと推論の effort |
 | `SIMKIVO_STUDY_BUDGET_USD` / `SIMKIVO_STUDY_MAX_RUNS` | `100` / `1000` | スタディの予算の既定値（スタディごとに変更できる） |
+| `SIMKIVO_SURROGATE_HOST` | – | ニューラルネットのサロゲートを SSH で学習させるホスト（`user@host`、鍵認証、`BatchMode`）。未設定なら API と同じマシンで学習し、`torch` が必要 |
+| `SIMKIVO_SURROGATE_PYTHON` | `python3` | そのホストの numpy と PyTorch の入った Python（例：`~/venv/bin/python`）。Pascal 世代の GPU には CUDA 12.6 版を使う |
+| `SIMKIVO_SURROGATE_SSH_KEY` / `SIMKIVO_SURROGATE_DEVICE` / `SIMKIVO_SURROGATE_TIMEOUT_S` | – / `auto` / `900` | SSH の鍵、`auto`・`cpu`・`cuda`、1 回の学習の時間の上限 |
 | `SIMKIVO_CLUSTERS` | `examples/clusters.yaml` | クラスタの登録ファイル。実際の設定はリポジトリの外に置く（例：`~/.config/simkivo/clusters.yaml`） |
 | `SIMKIVO_HTTPS_PORT` / `SIMKIVO_HTTP_PORT` | `8443` / `8080` | Dashboard のポート（`SIMKIVO_HTTP_PORT=` で転送を無効化） |
 

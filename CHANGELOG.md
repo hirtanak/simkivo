@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.0 (in development) — surrogate models of a study
+
+**English**
+
+- **Surrogates** (Studies > Surrogate tab, `/api/studies/{id}/surrogates`): a model of the study's KPIs fitted to its completed runs, which predicts new designs in milliseconds. Inputs are the numeric parameters the study varies; outputs are its objectives and the product's other KPIs.
+  - **gp** (default): one Gaussian process per KPI, fitted inside the API (numpy/scipy). Suits the tens of runs a study usually has; its standard deviation is a real uncertainty.
+  - **nn**: an ensemble of five small fully connected networks (PyTorch). Trained by a standalone worker, either next to the API (needs `torch` there) or on a GPU host over SSH (`SIMKIVO_SURROGATE_HOST`, `SIMKIVO_SURROGATE_PYTHON`); the API predicts with numpy. Measured on an NVIDIA GTX 1070 (Pascal, PyTorch cu126): for studies of tens to thousands of runs the CPU is faster (22 runs: GPU 16.9 s, Apple M-series CPU 3.3 s); from about 20,000 rows and wider networks the GPU wins (31 s vs 111 s).
+- **Accuracy you can judge**: k-fold cross-validation per KPI (R², mean error in %, grade good / fair / poor, or *flat* when the KPI varies by less than 1 % in the study, where R² says little), and predicted-vs-computed plots.
+- **What if**: sliders over the trained ranges, predicted KPIs with ±.
+- **Screening**: predict 20,000 (up to 100,000) random designs, keep the best (spread along the predicted Pareto front for two objectives), with each parameter's sensitivity. Designs outside the trained bounds or far from every run are flagged as extrapolated and not picked.
+- **Check with the solver**: new trial kind `surrogate` runs the picked designs and keeps the predictions; the Surrogate tab then shows predicted → computed with the error per design.
+- **Chat and MCP**: `train_surrogate`, `screen_surrogate`, `predict_designs`; `create_trial` takes kind `surrogate`. Over MCP, screening and predictions need the read scope, training the write scope.
+- Audit: `surrogate.train`, `surrogate.delete`. Migration 0013 (`surrogates` table); fitted models are files in `<data>/surrogates/`.
+- **Upgrading from 0.4.2**: the database migrates on start (backup `simkivo.db.bak-0012`). Nothing else is needed for gp surrogates.
+
+**日本語**
+
+- **サロゲート**（Studies の Surrogate タブ、`/api/studies/{id}/surrogates`）：スタディの完了したランから KPI を学習し、新しい設計の KPI をミリ秒で予測するモデル。入力はスタディで変えている数値パラメータ、出力は目的と製品のほかの KPI。
+  - **gp**（既定）：KPI ごとのガウス過程。API の中で学習する（numpy/scipy）。数十ランというスタディの規模に向き、標準偏差がそのまま不確かさになる。
+  - **nn**：小さな全結合ネットワーク 5 個のアンサンブル（PyTorch）。単体の学習スクリプトが、API と同じマシン（`torch` が必要）か、SSH 先の GPU ホスト（`SIMKIVO_SURROGATE_HOST`、`SIMKIVO_SURROGATE_PYTHON`）で学習する。予測は API が numpy で行う。NVIDIA GTX 1070（Pascal、PyTorch cu126）での実測：数十〜数千ランなら CPU のほうが速い（22 ラン：GPU 16.9 秒、Apple の M シリーズの CPU 3.3 秒）。2 万行前後で幅の広いネットワークなら GPU が速い（31 秒対 111 秒）。
+- **精度を判断できる**：KPI ごとの k 分割交差検証（R²、平均誤差 %、good / fair / poor の目安。スタディの中で 1 % 未満しか変わらない KPI は R² が意味を持たないので *flat*）と、予測値と計算値の散布図。
+- **What if**：学習した範囲のスライダーで、予測値と ± を表示。
+- **スクリーニング**：ランダムな 2 万件（最大 10 万件）を予測し、良いもの（目的が 2 つなら予測したパレートフロントに沿って分散）と、各パラメータの感度を返す。学習の範囲の外や、どのランからも遠い設計は外挿として印を付け、選ばない。
+- **ソルバーでの確認**：試行の種類 `surrogate` で選んだ設計を計算し、予測値を残す。Surrogate タブに設計ごとの予測 → 計算値と誤差を表示する。
+- **Chat と MCP**：`train_surrogate`、`screen_surrogate`、`predict_designs`。`create_trial` は種類 `surrogate` を受け付ける。MCP では、スクリーニングと予測は read、学習は write のスコープが必要。
+- 監査：`surrogate.train`、`surrogate.delete`。マイグレーション 0013（`surrogates` テーブル）。学習したモデルは `<data>/surrogates/` のファイル。
+- **0.4.2 からの更新**：起動時に DB を更新する（元は `simkivo.db.bak-0012`）。gp のサロゲートにはほかの作業は不要。
+
 ## 0.4.2 — shipping logs to VictoriaLogs (Vector or syslog), one history across switches
 
 **English**

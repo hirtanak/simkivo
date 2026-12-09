@@ -238,7 +238,7 @@ function ScreenCard({ sg, base, study, product, runs, trials, canEdit, onTrial }
         ? [top1, (p) => p[res.inputs.indexOf(top1)], kpiLabel(objs[0]), (_p, o) => o[res.outputs.indexOf(objs[0])]]
         : null;
   const groups: ScatterGroup[] = [
-    { name: "Screened (predicted)", color: "var(--grid)", r: 2 },
+    { name: "Screened (predicted)", color: "var(--text-muted)", r: 1.5 },
     { name: "Computed runs", color: "var(--series-1)" },
     { name: "Picked (predicted)", color: "var(--series-2)" },
   ];

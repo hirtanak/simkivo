@@ -31,7 +31,8 @@ log = logging.getLogger(__name__)
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 MCP_WAIT_LIMIT_S = min(120, WAIT_LIMIT_S)
 READ_TOOLS = ("get_product", "list_runs", "get_run", "compare_runs", "check_design", "rank_runs",
-              "list_studies", "get_study", "wait_for_runs", "screen_surrogate", "predict_designs")
+              "list_studies", "get_study", "wait_for_runs", "screen_surrogate", "predict_designs",
+              "predict_field", "get_surrogate")
 WRITE_TOOLS = ("create_study", "train_surrogate")  # no cluster time: run at once with the write scope
 APPROVAL_NOTE = (" From MCP this does not run: it puts an approval card to the user in the Simkivo "
                  "dashboard and returns an approval_id; follow it with get_approval.")

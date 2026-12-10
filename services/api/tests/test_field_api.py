@@ -1,6 +1,7 @@
 """Field surrogates through the API: train (POD + GP), predict a new design, compare a run."""
 
 import numpy as np
+import pytest
 from conftest import FIXTURES
 from simkivo_api import field_models
 from test_field_surrogate import plate
@@ -83,3 +84,32 @@ def test_field_surrogate_needs_fields_and_reports_worker_failures(make_client, m
         sg = client.get(f"/api/studies/{sid}/surrogates/{r['id']}").json()
         assert sg["status"] == "failed" and "out of memory" in sg["error"]
         assert sg["worker"] == "local" and sg["progress"]["epoch"] == 5
+
+
+def test_chat_tools_predict_the_field(make_client):
+    import asyncio
+
+    from simkivo_api.chat import Toolbox
+    from simkivo_api.mcp import READ_TOOLS
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        sid, ids = _study_with_fields(client)
+        owner = client.app.state.db.get(ids[0]).owner_id
+        tb = Toolbox(client.app.state.runner, owner)
+
+        async def go():
+            with pytest.raises(ValueError, match="field-pod or field-nn"):
+                await tb.predict_field({"length": 0.2, "rake_deg": 35}, study_id=sid)
+            t = await tb.train_surrogate(study_id=sid, kind="field-pod", timeout_s=60)
+            assert t["status"] == "ready" and "cp_error_pct_median" in t["accuracy"]
+            g = await tb.get_surrogate(t["surrogate_id"], study_id=sid)
+            assert g["status"] == "ready" and g["accuracy"]["held_out_runs"] == 2
+            p = await tb.predict_field({"length": 0.2, "rake_deg": 35}, study_id=sid)
+            assert set(p["pressure_drag_by_group"]) >= {"screen", "bike"} and p["url"].endswith("tab=surrogate")
+            assert abs(p["pressure_drag"] - sum(p["pressure_drag_by_group"].values())) < 1e-4
+            # KPI tools do not pick the field surrogate
+            with pytest.raises(ValueError, match="no ready surrogate"):
+                await tb.screen_surrogate(study_id=sid)
+        asyncio.run(go())
+        assert {"predict_field", "get_surrogate"} <= set(READ_TOOLS)
+        assert "field-nn" in tb.tools["train_surrogate"].spec.parameters["properties"]["kind"]["enum"]

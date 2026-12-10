@@ -42,7 +42,7 @@ export default function FieldSurrogate({ sg, base, runs }: { sg: Surrogate; base
 function PartsTable({ cols }: { cols: [string, Record<string, number>][] }) {
   const keys = Array.from(new Set(cols.flatMap(([, v]) => Object.keys(v))));
   return (
-    <table className="data" style={{ width: "auto" }}>
+    <table className="data" style={{ width: "auto", alignSelf: "start" }}>
       <thead><tr><th>Pressure drag</th>{cols.map(([c]) => <th key={c} className="num">{c}</th>)}</tr></thead>
       <tbody>
         {keys.map((k) => <tr key={k}><td>{k}</td>{cols.map(([c, v]) => <td key={c} className="num">{fmt(v[k])}</td>)}</tr>)}

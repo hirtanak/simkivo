@@ -334,9 +334,12 @@ class Toolbox:
                 "Fit a surrogate model of a study's KPIs to its completed runs (no cluster time; "
                 "needs a DOE first) and return its cross-validated accuracy per KPI (r2, err_pct). "
                 "kind 'gp' (Gaussian processes, default) or 'nn' (neural-network ensemble, trained "
-                "on the GPU host if one is configured). Waits up to timeout_s.",
+                "on the GPU host if one is configured). kind 'field-pod' / 'field-nn' learn the "
+                "surface pressure field instead (products that keep it; field-nn takes about 30 min "
+                "on the GPU host: it returns while training, look again with get_surrogate later). "
+                "Waits up to timeout_s.",
                 _obj({"study_id": {"type": "string"},
-                      "kind": {"type": "string", "enum": ["gp", "nn"]},
+                      "kind": {"type": "string", "enum": ["gp", "nn", "field-pod", "field-nn"]},
                       "timeout_s": {"type": "integer", "minimum": 10, "maximum": 600}})),
                      self.train_surrogate),
             ChatTool(ToolSpec(
@@ -358,6 +361,23 @@ class Toolbox:
                       "designs": {"type": "array", "items": {"type": "object"}, "minItems": 1,
                                   "maxItems": 50, "description": "[{parameter: value}] for every "
                                   "parameter the surrogate uses"}}, ["designs"])), self.predict_designs),
+            ChatTool(ToolSpec(
+                "predict_field",
+                "The surface pressure (Cp on every face of the body) of a design that has not been "
+                "computed, from the study's newest ready field surrogate (no mesh, no solver), "
+                "summarised as the pressure drag per surface group (e.g. screen, helmet, rider, "
+                "bike) with the model's accuracy; the user sees the field in 3D at the returned url. "
+                "An estimate: check it with a run before relying on it.",
+                _obj({"design": {"type": "object", "description": "{parameter: value} for every "
+                                 "parameter the field surrogate uses"},
+                      "study_id": {"type": "string"}, "surrogate_id": {"type": "string"}},
+                     ["design"])), self.predict_field),
+            ChatTool(ToolSpec(
+                "get_surrogate",
+                "One surrogate of a study: status (training with its progress, ready, failed), "
+                "kind, accuracy and the device it was trained on.",
+                _obj({"surrogate_id": {"type": "string"}, "study_id": {"type": "string"}},
+                     ["surrogate_id"])), self.get_surrogate),
             ChatTool(ToolSpec(
                 "restart_run",
                 "Run a finished (usually failed) run again. mode 'retry': fresh case and job. mode "
@@ -501,20 +521,54 @@ class Toolbox:
                            for t in d["trials"]],
                 "url": f"/studies?id={st.id}"}
 
-    def _surrogate(self, st: Study, surrogate_id: str | None) -> Any:
+    def _surrogate(self, st: Study, surrogate_id: str | None, field: bool = False) -> Any:
+        """The given surrogate, else the study's newest ready one of the right family (field or
+        KPI surrogates)."""
         svc = self.studies.surrogates
         if surrogate_id:
             return svc.get(self.owner, st.id, surrogate_id)
-        ready = [sg for sg in svc.list(self.owner, st.id) if sg.status == "ready"]
+        ready = [sg for sg in svc.list(self.owner, st.id)
+                 if sg.status == "ready" and sg.kind.startswith("field-") == field]
         if not ready:
-            raise ValueError("the study has no ready surrogate: call train_surrogate first")
+            raise ValueError(f"the study has no ready {'field ' if field else ''}surrogate: call "
+                             f"train_surrogate{' with kind field-pod or field-nn' if field else ''} first")
         return ready[0]
 
     @staticmethod
     def _accuracy(sg: Any) -> dict:
+        if sg.kind.startswith("field-"):
+            m = sg.metrics
+            return {"cp_error_pct_median": m.get("field"), "pressure_drag_error_pct": m.get("cd"),
+                    "held_out_runs": m.get("holdout")}
         return {k: {"r2": m["r2"], "err_pct": m["err_pct"], "spread_pct": m.get("spread_pct"),
                     "grade": m["grade"]}
                 for k, m in sg.metrics.items()}
+
+    async def get_surrogate(self, surrogate_id: str, study_id: str | None = None) -> dict:
+        st = self._study(study_id)
+        sg = self.studies.surrogates.get(self.owner, st.id, surrogate_id)
+        out = {"surrogate_id": sg.id, "kind": sg.kind, "status": sg.status, "device": sg.device,
+               "url": f"/studies?id={st.id}&tab=surrogate"}
+        if sg.status == "training" and sg.progress:
+            out["progress"] = sg.progress
+        if sg.status == "ready":
+            out["accuracy"] = self._accuracy(sg)
+        if sg.error:
+            out["error"] = sg.error
+        return out
+
+    async def predict_field(self, design: dict, study_id: str | None = None,
+                            surrogate_id: str | None = None) -> dict:
+        st = self._study(study_id)
+        sg = self._surrogate(st, surrogate_id, field=True)
+        p = await asyncio.to_thread(self.studies.surrogates.fields.predict_design, self.owner, st.id,
+                                    sg.id, design)
+        return {"surrogate_id": sg.id, "kind": sg.kind, "design": design,
+                "pressure_drag": p["cd_pressure"], "pressure_drag_by_group": p["cd_parts"],
+                "extrapolated": p["extrapolated"], "accuracy": self._accuracy(sg),
+                "note": "pressure part of the drag coefficient integrated from the predicted field "
+                        "(the solver's Cd adds a few % of friction); an estimate, not a result",
+                "url": f"/studies?id={st.id}&tab=surrogate"}
 
     async def train_surrogate(self, study_id: str | None = None, kind: str = "gp",
                               timeout_s: int = 300) -> dict:
@@ -808,7 +862,10 @@ How to work:
   when the user asks for the next best designs. A surrogate (train_surrogate, then
   screen_surrogate / predict_designs) predicts KPIs of many designs at once from the completed
   runs; quote its cross-validated accuracy with its predictions, never present predictions as
-  results, and check the promising designs with create_trial kind surrogate. submit_study (new study + first trial in one call) also works. Then
+  results, and check the promising designs with create_trial kind surrogate. For where the
+  drag comes from (screen, helmet, rider, bike), a field surrogate (train_surrogate kind
+  field-pod or field-nn) predicts the surface pressure of a design with predict_field; give its
+  url so the user can see the field in 3D. submit_study (new study + first trial in one call) also works. Then
   wait_for_runs (call again if not all finished) and rank_runs with study_id/trial_id; give the
   study_url so the user can open the scatter / Pareto view.
 - A run that failed at its wall-clock limit (failure "walltime" in get_run) can continue with

@@ -228,6 +228,7 @@ def design_surface(reference: dict, screen: tuple[np.ndarray, np.ndarray]) -> di
     out = {k: np.concatenate([reference[k][keep], screen[k]]) for k in ("center", "normal", "area")}
     out["group"] = np.concatenate([reference["group"][keep], np.full(len(screen["area"]), SCREEN, np.uint8)])
     out["cp"] = np.full(len(out["area"]), np.nan, np.float32)
+    out["groups"] = reference["groups"]
     return out
 
 

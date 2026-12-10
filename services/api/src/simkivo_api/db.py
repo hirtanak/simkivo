@@ -400,6 +400,8 @@ class Surrogate(Base):
     device: Mapped[str] = mapped_column(String(100), default="")
     seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # while training: the worker's last report, e.g. {"epoch": 40, "epochs": 200, "loss": ...}
+    progress: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

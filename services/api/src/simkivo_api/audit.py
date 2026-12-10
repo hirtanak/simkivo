@@ -65,7 +65,8 @@ SKIP = {("POST", "/api/auth/login"), ("POST", "/api/chats/{chat_id}/messages"),
         ("POST", "/api/cloud/preflight"), ("POST", "/api/cloud/plan"),
         ("POST", "/api/studies/{study_id}/trials/preview"), ("POST", "/api/mcp"),
         ("POST", "/api/studies/{study_id}/surrogates/{surrogate_id}/predict"),
-        ("POST", "/api/studies/{study_id}/surrogates/{surrogate_id}/screen")}
+        ("POST", "/api/studies/{study_id}/surrogates/{surrogate_id}/screen"),
+        ("POST", "/api/studies/{study_id}/surrogates/{surrogate_id}/field")}
 
 
 def action_for(method: str, route: str) -> str | None:

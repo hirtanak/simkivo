@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-KINDS = ("gp", "nn")
+KINDS = ("gp", "nn", "field-pod", "field-nn")  # field-*: surface fields (field_models.py)
 MAX_OUTPUTS = 8
 MAX_SCREEN = 100_000
 SAMPLE = 600  # screened designs returned for plotting
@@ -323,6 +323,8 @@ class Surrogates:
         self.background = True  # tests train inline
         self._cache: dict[str, Any] = {}
         self._lock = threading.Lock()
+        from .field_models import FieldModels
+        self.fields = FieldModels(self)
 
     # records --------------------------------------------------------------------------------
 
@@ -343,6 +345,8 @@ class Surrogates:
     def _update(self, sid: str, **fields: Any) -> None:
         with self.db.session() as s:
             sg = s.get(Surrogate, sid)
+            if sg is None:  # deleted while it was training
+                return
             for k, v in fields.items():
                 setattr(sg, k, v)
             s.commit()
@@ -353,6 +357,7 @@ class Surrogates:
             s.delete(s.get(Surrogate, sid))
             s.commit()
         self._cache.pop(sid, None)
+        self.fields._cache.pop(sid, None)
         (self.dir / f"{sid}.npz").unlink(missing_ok=True)
 
     def interrupted(self) -> int:
@@ -381,11 +386,17 @@ class Surrogates:
         """Check the study has enough data, record the surrogate and fit it (in the background)."""
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {KINDS}")
-        self.studies.get(user, study_id, "edit")
-        keys, ranges, outputs, objs, done = self._training_set(study_id)  # fails early
-        if not outputs:
-            raise ValueError("the study's runs have no numeric KPIs to learn")
-        worker = "api" if kind == "gp" else self.worker_factory().name
+        st = self.studies.get(user, study_id, "edit")
+        if kind.startswith("field-"):
+            keys, ranges, done = self.fields.training_set(st)  # fails early
+            outputs, objs = ["Cp"], []
+            worker = "api" if kind == "field-pod" else (
+                f"ssh:{h}" if (h := os.environ.get("SIMKIVO_SURROGATE_HOST")) else "local")
+        else:
+            keys, ranges, outputs, objs, done = self._training_set(study_id)  # fails early
+            if not outputs:
+                raise ValueError("the study's runs have no numeric KPIs to learn")
+            worker = "api" if kind == "gp" else self.worker_factory().name
         with self.db.session() as s:
             sg = Surrogate(study_id=study_id, owner_id=user, kind=kind, status="training",
                            inputs=keys, ranges=ranges, outputs=outputs, objectives=objs,
@@ -405,6 +416,14 @@ class Surrogates:
         with self.db.session() as s:
             sg = s.get(Surrogate, sid)
         try:
+            if sg.kind.startswith("field-"):
+                t0 = time.monotonic()
+                stored = self.fields.fit(sg)
+                self._update(sid, status="ready", progress=None, seconds=round(time.monotonic() - t0, 2),
+                             finished_at=_now(), **stored)
+                log.info("surrogate %s (%s, %d runs) ready in %.1f s on %s", sid, sg.kind,
+                         len(sg.training_run_ids), time.monotonic() - t0, stored["device"])
+                return
             runs = {r.id: r for r in self.db.list(None, study_id=sg.study_id, limit=5000)}
             done = [runs[i] for i in sg.training_run_ids if i in runs]
             x = np.array([[(r.params[k] - sg.ranges[k][0]) / ((sg.ranges[k][1] - sg.ranges[k][0]) or 1.0)
@@ -437,6 +456,8 @@ class Surrogates:
     # use ------------------------------------------------------------------------------------
 
     def model(self, sg: Surrogate) -> GPModel | NNModel:
+        if sg.kind.startswith("field-"):
+            raise ValueError("a field surrogate predicts surface fields: use its field view (predict_field)")
         if sg.status != "ready":
             raise ValueError(f"surrogate {sg.id} is {sg.status}" + (f": {sg.error}" if sg.error else ""))
         with self._lock:
@@ -451,6 +472,10 @@ class Surrogates:
         runs = {r.id: r for r in self.db.list(None, study_id=sg.study_id, limit=5000)}
         return np.array([[(runs[i].params[k] - sg.ranges[k][0]) / ((sg.ranges[k][1] - sg.ranges[k][0]) or 1.0)
                           for k in sg.inputs] for i in sg.training_run_ids if i in runs])
+
+    def trust_of(self, sg: Surrogate, xs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(novelty, extrapolated) of scaled designs against the surrogate's training runs."""
+        return trust(xs, self._x_train(sg))
 
     def _predict_x(self, sg: Surrogate, xs: np.ndarray) -> list[dict]:
         mean, sd = self.model(sg).predict(xs)

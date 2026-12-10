@@ -178,6 +178,43 @@ def surface_field(vtk_dir: Path, velocity: float, groups: list[tuple[str, str]])
     return out
 
 
+def boundary_surface(vtk_dir: Path, skip: tuple[str, ...] = ("lowerWall",)) -> tuple[np.ndarray, np.ndarray, dict]:
+    """Triangulated boundary patches of the last write time: (points, triangle indices, point
+    fields); patches whose name contains one of `skip` are left out."""
+    append = vtk.vtkAppendPolyData()
+    n = 0
+    for f in _last_boundary(vtk_dir):
+        if any(k in f.stem for k in skip):
+            continue
+        r = vtk.vtkXMLPolyDataReader()
+        r.SetFileName(str(f))
+        r.Update()
+        append.AddInputData(r.GetOutput())
+        n += 1
+    if not n:
+        return np.zeros((0, 3), np.float32), np.zeros(0, np.uint32), {}
+    append.Update()
+    return _arrays(_surface(append.GetOutput()))
+
+
+def pack_surface(points: np.ndarray, indices: np.ndarray, fields: list[tuple[str, str, np.ndarray]],
+                 same_range: tuple[str, ...] = ()) -> dict:
+    """A triangle mesh for the viewer from per-point fields [(name, kind, values)]; the fields in
+    `same_range` share one colour range (e.g. computed and predicted Cp side by side). Without
+    triangles (no result files to show) the mesh is empty."""
+    if len(indices) == 0:
+        return _pack("m", None, [], {})
+    mesh = _pack("m", np.asarray(indices, np.uint32), [{"label": "final", "positions": points}],
+                 {(name, kind, ""): [np.asarray(v, np.float32)] for name, kind, v in fields})
+    shared = [mesh["fields"][n]["range"] for n in same_range if n in mesh["fields"]]
+    if shared:
+        lo, hi = min(r[0] for r in shared), max(r[1] for r in shared)
+        for n in same_range:
+            if n in mesh["fields"]:
+                mesh["fields"][n]["range"] = [lo, hi]
+    return mesh
+
+
 def _pack(units: str, indices, frames, fields) -> dict:
     if indices is None or not frames:
         return {"units": units, "indices": "", "frames": [], "fields": {}}

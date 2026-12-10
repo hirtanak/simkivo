@@ -135,13 +135,19 @@ class TrialCreate(BaseModel):
 
 
 class SurrogateCreate(BaseModel):
-    kind: str = Field("gp", pattern="^(gp|nn)$", description="gp: Gaussian processes (in the API); "
-                      "nn: neural-network ensemble (PyTorch, locally or on SIMKIVO_SURROGATE_HOST)")
+    kind: str = Field("gp", pattern="^(gp|nn|field-pod|field-nn)$",
+                      description="gp: Gaussian processes (in the API); nn: neural-network ensemble (PyTorch, "
+                      "locally or on SIMKIVO_SURROGATE_HOST); field-pod / field-nn: the surface pressure "
+                      "field (POD + GP in the API / neural field on the worker)")
 
 
 class SurrogatePredict(BaseModel):
     designs: list[dict] = Field(min_length=1, max_length=1000,
                                 description="[{parameter: value} for every input of the surrogate]")
+
+
+class FieldDesign(BaseModel):
+    design: dict = Field(description="{parameter: value} for every input of the surrogate")
 
 
 class SurrogateScreen(BaseModel):
@@ -1045,6 +1051,21 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         """Predicted KPIs (mean, standard deviation) of designs; extrapolated = do not trust."""
         return _study_call(_studies(request).surrogates.predict, user, study_id, surrogate_id,
                            body.designs)
+
+    @app.post("/api/studies/{study_id}/surrogates/{surrogate_id}/field")
+    def surrogate_field(study_id: str, surrogate_id: str, body: FieldDesign, request: Request,
+                        user: UserDep) -> dict:
+        """A field surrogate's surface Cp for a design not computed yet (viewer mesh), with the
+        pressure drag per surface group."""
+        return _study_call(_studies(request).surrogates.fields.predict_design, user, study_id,
+                           surrogate_id, body.design)
+
+    @app.get("/api/studies/{study_id}/surrogates/{surrogate_id}/field/runs/{run_id}")
+    def surrogate_field_run(study_id: str, surrogate_id: str, run_id: str, request: Request,
+                            user: UserDep) -> dict:
+        """A computed run's Cp, the field surrogate's prediction for it and their difference."""
+        return _study_call(_studies(request).surrogates.fields.compare_run, user, study_id,
+                           surrogate_id, run_id)
 
     @app.post("/api/studies/{study_id}/surrogates/{surrogate_id}/screen")
     def surrogate_screen(study_id: str, surrogate_id: str, body: SurrogateScreen, request: Request,

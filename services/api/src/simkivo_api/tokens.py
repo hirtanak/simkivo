@@ -161,6 +161,6 @@ def required_scope(method: str, path: str) -> str:
     """The scope a token needs for a request."""
     if path.startswith("/api/admin/"):
         return "admin"
-    if method == "POST" and "/surrogates/" in path and path.endswith(("/predict", "/screen")):
+    if method == "POST" and "/surrogates/" in path and path.endswith(("/predict", "/screen", "/field")):
         return "read"  # computes, changes nothing
     return "read" if method in ("GET", "HEAD", "OPTIONS") else "write"

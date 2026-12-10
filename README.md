@@ -12,7 +12,7 @@
 
 ▶ **[What's new, v0.1.0 → v0.4.0 (30 s, MP4)](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**: design studies, Azure CycleCloud, Bayesian optimisation and job arrays, single sign-on and sharing, the LLM bench (Japanese captions).
 
-**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.5.0**. It:
+**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.5.1**. It:
 
 - turns product parameters into CAD, meshes and solver cases: OpenCourant for crash, OpenFOAM for CFD
 - runs them on Slurm or PBS clusters over SSH: on-premises, Azure CycleCloud or AWS ParallelCluster
@@ -78,7 +78,7 @@ scripts/services.sh start                      # https://localhost:8443
 
 See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant, TLS and real clusters.
 
-## Status and known limitations (v0.5.0)
+## Status and known limitations (v0.5.1)
 
 - **Surrogates are estimates.** Gaussian-process and neural-network surrogates of a study's KPIs were verified on the Docker Slurm cluster (crash box: predictions of four screened designs within 0.1 % of the computed absorbed energy and 0.5 % of the peak force), and neural networks were trained on an NVIDIA GTX 1070 host over SSH. They learn scalar KPIs only, need a DOE first, and are as good as their cross-validated accuracy says; check what they pick with the solver.
 

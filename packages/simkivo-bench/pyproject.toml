@@ -1,6 +1,6 @@
 [project]
 name = "simkivo-bench"
-version = "0.5.0"
+version = "0.5.1"
 description = "LLM bench: how well LLM models run CAE analyses through the simkivo chat tools, against reference solutions"
 requires-python = ">=3.12"
 license = "GPL-3.0-only"

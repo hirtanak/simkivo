@@ -1,16 +1,20 @@
 # Changelog
 
-## 0.6.0 (in development)
+## 0.5.1 — SSH channel limit, GPU check before training
 
 **English**
 
+- **Fix: runs failing with `ChannelOpenError` when many run at once.** Commands and file copies on one SSH connection to a cluster are limited to 8 channels at once (`max_channels`), below OpenSSH's default MaxSessions (10), and a refused channel is tried again after 1, 3 and 10 s. Before, a study of tens of runs monitored together lost the monitoring of most of them (the jobs themselves kept running). Reproduced and verified on the Docker Slurm cluster with 60 concurrent commands.
 - **GPU check before training**: the neural-network worker uses the GPU only when it has `SIMKIVO_SURROGATE_MIN_GPU_MB` (1024) free, waiting up to `SIMKIVO_SURROGATE_GPU_WAIT_S` (0) seconds; otherwise `auto` trains on the CPU and the surrogate's device says why, and `cuda` fails with the reason.
 - `SIMKIVO_SURROGATE_PYTHON` is a command line, so a site can put its own wrapper in front of the Python (for example one that frees the GPU from other services for the duration of the job). Simkivo knows nothing about such services.
+- **Upgrading from 0.5.0**: nothing to do. Runs that ended in `ChannelOpenError` with a job id kept running on the cluster; their results are still in the job directories.
 
 **日本語**
 
+- **修正：多数のランを同時に動かすと `ChannelOpenError` で失敗する。** クラスタへの 1 本の SSH 接続で同時に開くチャネル（コマンドとファイルの転送）を 8 本まで（`max_channels`）にした。OpenSSH の既定の MaxSessions（10）より少ない。拒否されたチャネルは 1・3・10 秒後に再試行する。これまでは、数十ランのスタディを一度に監視すると、多くのランの監視が失われた（ジョブ自体は動き続けていた）。Docker の Slurm 開発用クラスタで、60 本を同時に投げて再現と修正を確認した。
 - **学習の前の GPU の確認**：ニューラルネットのワーカーは、GPU に `SIMKIVO_SURROGATE_MIN_GPU_MB`（1024）の空きがあるときだけ GPU を使う。`SIMKIVO_SURROGATE_GPU_WAIT_S`（0）秒まで空くのを待つ。空かなければ、`auto` は CPU で学習し、サロゲートのデバイスの欄に理由を出す。`cuda` は理由付きでエラーにする。
 - `SIMKIVO_SURROGATE_PYTHON` をコマンドとして扱うので、サイトが独自のラッパーを Python の前に置ける（例：ジョブの間、ほかのサービスから GPU を空けるもの）。Simkivo はそのサービスについて何も知らない。
+- **0.5.0 からの更新**：作業は不要。`ChannelOpenError` で終わったランのうちジョブ ID のあるものは、クラスタ上では計算が続いていた。結果はジョブのディレクトリに残っている。
 
 ## 0.5.0 — surrogate models of a study
 

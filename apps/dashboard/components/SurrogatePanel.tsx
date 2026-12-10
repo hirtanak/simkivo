@@ -1,13 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import FieldSurrogate from "@/components/FieldSurrogate";
 import ScatterChart, { type ScatterGroup, type ScatterPoint } from "@/components/ScatterChart";
 import TrialForm from "@/components/TrialForm";
 import { api, type Prediction, type Product, type Run, type Screen, type Study, type Surrogate, type Trial } from "@/lib/api";
 import { pollWhileVisible } from "@/lib/events";
 import { ago, fmt, kpiLabel } from "@/lib/format";
 
-const KIND_LABEL = { gp: "Gaussian process", nn: "Neural-network ensemble" } as const;
+const KIND_LABEL = { gp: "Gaussian process", nn: "Neural-network ensemble",
+  "field-pod": "Surface field: POD + GP", "field-nn": "Surface field: neural (GPU)" } as const;
+type Kind = keyof typeof KIND_LABEL;
 const GRADE_COLOR = { good: "var(--delta-good)", fair: undefined, poor: "var(--delta-bad)", flat: undefined, "n/a": undefined };
 
 /** Surrogate models of a study: train, judge their accuracy, predict, screen many designs and
@@ -19,7 +22,7 @@ export default function SurrogatePanel({ study, product, runs, trials, canEdit, 
   const [list, setList] = useState<Surrogate[] | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [detail, setDetail] = useState<Surrogate | null>(null);
-  const [kind, setKind] = useState<"gp" | "nn">("gp");
+  const [kind, setKind] = useState<Kind>("gp");
   const [error, setError] = useState<string | null>(null);
   const base = `/studies/${study.id}/surrogates`;
 
@@ -59,9 +62,9 @@ export default function SurrogatePanel({ study, product, runs, trials, canEdit, 
           <h2 style={{ margin: 0 }}>Surrogate models</h2>
           {canEdit && (
             <div className="row">
-              <select value={kind} aria-label="Surrogate kind" onChange={(e) => setKind(e.target.value as "gp" | "nn")}>
-                <option value="gp">{KIND_LABEL.gp}</option>
-                <option value="nn">{KIND_LABEL.nn}</option>
+              <select value={kind} aria-label="Surrogate kind" onChange={(e) => setKind(e.target.value as Kind)}>
+                {(product.surface_field ? Object.keys(KIND_LABEL) : ["gp", "nn"]).map((k) => (
+                  <option key={k} value={k}>{KIND_LABEL[k as Kind]}</option>))}
               </select>
               <button className="primary" onClick={train} disabled={training}>Train on completed runs</button>
             </div>
@@ -69,7 +72,8 @@ export default function SurrogatePanel({ study, product, runs, trials, canEdit, 
         </div>
         <span className="secondary" style={{ fontSize: 13 }}>
           A surrogate learns the KPIs from this study&apos;s completed runs and predicts new designs in
-          milliseconds instead of hours. Its predictions are estimates: check the promising designs with the solver.
+          milliseconds instead of hours; a surface-field surrogate predicts the pressure on every face of the body.
+          Its predictions are estimates: check the promising designs with the solver.
         </span>
         {error && <p className="error">{error}</p>}
         {list && list.length > 0 && (
@@ -83,7 +87,7 @@ export default function SurrogatePanel({ study, product, runs, trials, canEdit, 
                     <td><button className="link" onClick={() => setSel(s.id)}>{KIND_LABEL[s.kind]}</button></td>
                     <td className="num">{s.training_run_ids.length}</td>
                     <td className={s.status === "failed" ? "error" : s.status === "training" ? "secondary" : undefined}>
-                      {s.status === "training" ? "training…" : s.status}</td>
+                      {s.status === "training" ? `training…${s.progress ? ` epoch ${s.progress.epoch}/${s.progress.epochs}` : ""}` : s.status}</td>
                     <td className="secondary">{s.device || s.worker}</td>
                     <td className="num">{s.seconds != null ? `${fmt(s.seconds)} s` : "–"}</td>
                     <td className="muted">{ago(s.created_at)}</td>
@@ -98,7 +102,10 @@ export default function SurrogatePanel({ study, product, runs, trials, canEdit, 
       </div>
 
       {detail?.status === "failed" && <p className="error">Training failed: {detail.error}</p>}
-      {detail?.status === "ready" && (
+      {detail?.status === "ready" && detail.kind.startsWith("field-") && (
+        <FieldSurrogate sg={detail} base={`${base}/${detail.id}`} runs={runs} />
+      )}
+      {detail?.status === "ready" && !detail.kind.startsWith("field-") && (
         <>
           <Accuracy sg={detail} runs={runs} />
           <WhatIf sg={detail} base={`${base}/${detail.id}`} />

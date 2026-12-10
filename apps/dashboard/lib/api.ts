@@ -54,6 +54,8 @@ export interface Product {
   walltime: string;
   /** the job can continue from its last checkpoint in the same directory */
   resumable: boolean;
+  /** keeps its surface field, so field surrogates can learn it */
+  surface_field?: boolean;
 }
 
 export interface CloudStatus {
@@ -412,14 +414,18 @@ export interface Surrogate {
   id: string;
   study_id: string;
   owner_id: string;
-  kind: "gp" | "nn";
+  /** gp / nn: scalar KPIs; field-pod / field-nn: the surface pressure field */
+  kind: "gp" | "nn" | "field-pod" | "field-nn";
   status: "training" | "ready" | "failed";
   inputs: string[];
   ranges: Record<string, [number, number]>;
   outputs: string[];
   objectives: string[];
   training_run_ids: string[];
+  /** scalar kinds: per KPI; field kinds: FieldMetrics */
   metrics: Record<string, SurrogateMetric>;
+  /** while training a neural field: the worker's last report */
+  progress?: { epoch: number; epochs: number; loss: number; elapsed_s: number } | null;
   /** run id -> KPI -> out-of-fold prediction */
   cv: Record<string, Record<string, number | null>>;
   worker: string;
@@ -430,6 +436,30 @@ export interface Surrogate {
   finished_at: string | null;
   /** detail only: designs run to check the surrogate */
   verification?: Verification[];
+}
+
+/** Accuracy of a field surrogate on its held-out runs. */
+export interface FieldMetrics {
+  /** median relative L2 error of Cp in %, overall ("all") and per surface group */
+  field: Record<string, number>;
+  /** error of the pressure drag integrated from the predicted field, in % */
+  cd: { mean_abs_pct: number; max_abs_pct: number };
+  holdout: number; train: number; reference: string; modes?: number; train_s?: number; peak_mb?: number | null;
+}
+
+export interface FieldPrediction {
+  mesh: import("@/components/MeshViewer").MeshData;
+  cd_pressure: number;
+  /** pressure drag per surface group */
+  cd_parts: Record<string, number>;
+  novelty: number; extrapolated: boolean; reference_run_id: string;
+}
+
+export interface FieldComparison {
+  mesh: import("@/components/MeshViewer").MeshData;
+  errors: Record<string, number>;
+  cd_parts: { computed: Record<string, number>; predicted: Record<string, number> };
+  trained_on: boolean; held_out: boolean;
 }
 
 export interface Verification {

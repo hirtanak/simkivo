@@ -77,6 +77,7 @@ class Product:
             "defaults": {"params": self.params().model_dump(), "options": self.options().model_dump()},
             "kpi_columns": [{"key": k, "unit": u, "better": b} for k, u, b in self.kpi_columns],
             "objectives": self.objectives, "walltime": self.walltime, "resumable": self.resumable,
+            "surface_field": self.field is not None and self.field_parts is not None,
         }
 
     @property

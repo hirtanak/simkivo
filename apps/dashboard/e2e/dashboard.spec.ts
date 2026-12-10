@@ -470,3 +470,26 @@ test("studies: train a surrogate, read its accuracy, screen designs and check tw
   await expect(page.getByText("2 of 2 designs computed.")).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("studies: a surface-field surrogate shows its accuracy, a new design's field and a computed run", async ({ page }) => {
+  const api = new MockApi();
+  api.studies.push({ id: "s1", name: "Screen", product: "motorbike_screen", budget: null,
+                     trials: [{ id: "t1", study_id: "s1", seq: 1, kind: "doe", label: "T1 doe", spec: {}, note: "" }] });
+  api.runs = [0.1, 0.2, 0.3].map((l, i) => run(`r${i}`, `Screen T1 D0${i + 1}`,
+    { product: "motorbike_screen", study_id: "s1", trial_id: "t1", params: { length: l, rake_deg: 40 }, kpis: { Cd: 0.45 } }));
+  const errors = await open(page, api, "/studies?id=s1&tab=surrogate");
+  await page.getByLabel("Surrogate kind").selectOption("field-nn");
+  await page.getByRole("button", { name: "Train on completed runs" }).click();
+  await expect(page.getByRole("heading", { name: "How accurate is the field?" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "14.1 %" })).toBeVisible();
+  await expect(page.getByText("0.89 %")).toBeVisible();
+  // a new design: predicted pressure drag per surface group
+  await expect(page.getByRole("heading", { name: "Surface pressure of a new design" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "0.266" })).toBeVisible();
+  // a computed run next to the prediction
+  await expect(page.getByLabel("Run to compare")).toBeVisible();
+  await expect(page.getByText("The model never saw this run.")).toBeVisible();
+  const calls = api.calls.filter((c) => c.path.includes("/field"));
+  expect(calls.some((c) => c.method === "POST")).toBe(true);
+  expect(errors.filter((e) => !e.includes("WebGL"))).toEqual([]);
+});

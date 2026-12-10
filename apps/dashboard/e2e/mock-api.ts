@@ -107,7 +107,7 @@ export class MockApi {
       this.tokens.find((t) => t.id === g![1])!.revoked_at = NOW;
       return route.fulfill({ status: 204 });
     }
-    if (path === "/products") return ok(products);
+    if (path === "/products") return ok(products.map((p) => ({ ...p, surface_field: p.name === "motorbike_screen" })));
     if (path === "/clusters") return ok([
       { name: "dev-slurm", scheduler: "slurm", provider: "onprem", description: "test", host: "127.0.0.1",
         defaults: { queue: null, walltime: "00:30:00" }, price_per_core_hour: null, max_tasks_per_node: 8 },
@@ -178,6 +178,18 @@ export class MockApi {
       return ok(this.members[g[1]] ?? []);
     }
     if ((g = m(/^\/studies\/(\w+)\/surrogates$/))) {
+      if (method === "POST" && String(body.kind).startsWith("field-")) {
+        const done = this.runs.filter((r) => r.study_id === g![1] && r.state === "COMPLETED");
+        const sg = { id: this.id("g"), study_id: g[1], owner_id: "tester", kind: body.kind, status: "ready",
+          inputs: ["length", "rake_deg"], ranges: { length: [0.08, 0.4], rake_deg: [15, 65] }, outputs: ["Cp"], objectives: [],
+          training_run_ids: done.map((r) => r.id), cv: { [done[0].id]: { all: 0.14 } }, progress: null,
+          metrics: { field: { all: 14.1, screen: 19.0, helmet: 9.2, rider: 10.3, bike: 15.6 }, cd: { mean_abs_pct: 0.89, max_abs_pct: 2.42 },
+                     holdout: 16, train: 64, reference: done[0].id, train_s: 1800 },
+          worker: "ssh:gpu-host", device: "cuda (NVIDIA GeForce GTX 1070), torch 2.14", seconds: 1820, error: null,
+          created_at: NOW, finished_at: NOW };
+        this.surrogates.unshift(sg);
+        return ok(sg, 202);
+      }
       if (method === "POST") {  // trains at once in the mock
         const done = this.runs.filter((r) => r.study_id === g![1] && r.state === "COMPLETED");
         const sg = { id: this.id("g"), study_id: g[1], owner_id: "tester", kind: body.kind, status: "ready",
@@ -195,6 +207,19 @@ export class MockApi {
         return ok(sg, 202);
       }
       return ok(this.surrogates.filter((x) => x.study_id === g![1]));
+    }
+    if ((g = m(/^\/studies\/(\w+)\/surrogates\/(\w+)\/field(?:\/runs\/(\w+))?$/))) {
+      const b64 = (a: Float32Array | Uint32Array) => Buffer.from(a.buffer).toString("base64");
+      const mesh = (names: string[]) => ({ units: "m", indices: b64(new Uint32Array([0, 1, 2])),
+        frames: [{ label: "final", positions: b64(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])) }],
+        fields: Object.fromEntries(names.map((n) => [n, { kind: "diverging", unit: "", range: [-1, 1],
+          frames: [b64(new Float32Array([-0.5, 0.2, 0.9]))] }])) });
+      if (g[3]) return ok({ mesh: mesh(["Cp (computed)", "Cp (predicted)", "Cp error (predicted - computed)"]),
+        errors: { all: 0.141, screen: 0.19, cd_pred: 0.49, cd_true: 0.48 }, held_out: true, trained_on: false,
+        cd_parts: { computed: { screen: 0.1, bike: 0.38 }, predicted: { screen: 0.105, bike: 0.385 } } });
+      const d = (body.design ?? {}) as { length: number };
+      return ok({ mesh: mesh(["Cp (predicted)"]), cd_pressure: 0.3 + d.length, novelty: 0.4, extrapolated: false,
+        reference_run_id: "r0", cd_parts: { screen: d.length, helmet: -0.006, rider: 0.04, bike: 0.266 } });
     }
     if ((g = m(/^\/studies\/(\w+)\/surrogates\/(\w+)(\/predict|\/screen)?$/))) {
       const sg = this.surrogates.find((x) => x.id === g![2]);

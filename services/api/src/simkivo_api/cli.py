@@ -231,6 +231,46 @@ def logs_command(argv: list[str]) -> int:
     return 0
 
 
+def fields_command(argv: list[str]) -> int:
+    """Save results/field.npz (the surface field for field surrogates) for runs that lack it."""
+    from sqlalchemy import select
+
+    from .db import Run
+    from .products import PRODUCTS
+    from .runner import write_field
+
+    ap = argparse.ArgumentParser(prog="simkivo-api fields")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("backfill", help="extract the surface field of completed runs that have none")
+    b.add_argument("--product", help="only runs of this product")
+    b.add_argument("--force", action="store_true", help="extract again where field.npz exists")
+    args = ap.parse_args(argv)
+
+    data = _data_dir()
+    db = Database(f"sqlite:///{data / 'simkivo.db'}")
+    with db.session() as s:
+        runs = list(s.scalars(select(Run).where(Run.state == "COMPLETED")))
+    done = skipped = failed = 0
+    for run in runs:
+        product = PRODUCTS.get(run.product)
+        if product is None or product.field is None or (args.product and run.product != args.product):
+            continue
+        res = data / "runs" / run.id / "results"
+        if not res.is_dir() or ((res / "field.npz").exists() and not args.force):
+            skipped += 1
+            continue
+        try:
+            if write_field(product, res, run.options):
+                done += 1
+            else:
+                skipped += 1
+        except Exception as e:  # noqa: BLE001 - report and go on with the other runs
+            failed += 1
+            print(f"{run.id}: {type(e).__name__}: {e}", file=sys.stderr)
+    print(f"surface fields saved for {done} runs ({skipped} skipped, {failed} failed)")
+    return 1 if failed else 0
+
+
 def doctor_command(argv: list[str]) -> int:
     from . import backup, health
     from .logs import log_dir

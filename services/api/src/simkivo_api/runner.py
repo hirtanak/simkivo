@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+import numpy as np
 from simkivo_scheduler import Cluster, JobSpec, JobState, Resources
 from simkivo_scheduler.config import Config
 from sqlalchemy import select
@@ -41,6 +42,15 @@ def _pack(archive: Path, cases: list[Path]) -> None:
         for i, case in enumerate(cases):
             tar.add(case, arcname=f"d{i}")
 
+
+
+def write_field(product, res_dir: Path, options: dict) -> bool:
+    """results/field.npz from the product's surface field (field surrogates); False if none."""
+    arrays = product.field(res_dir, options)
+    if not arrays:
+        return False
+    np.savez_compressed(res_dir / "field.npz", **arrays)
+    return True
 
 class Runner:
     def __init__(self, db: Database, config: Config, data_dir: Path, broker: Broker,
@@ -368,6 +378,11 @@ class Runner:
             except Exception:
                 log.warning("run %s: 3D view not available", run_id, exc_info=True)
                 kpis["_warnings"] = [*kpis.get("_warnings", []), "3D view could not be built"]
+            if product.field and st.state == JobState.COMPLETED:
+                try:
+                    await asyncio.to_thread(write_field, product, res_dir, run.options)
+                except Exception:
+                    log.warning("run %s: surface field not saved", run_id, exc_info=True)
             final = st.state.value
             if st.state == JobState.COMPLETED and kpis.get("normal_termination") is False:
                 final = "FAILED"

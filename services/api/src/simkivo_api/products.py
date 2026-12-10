@@ -53,6 +53,9 @@ class Product:
     objectives: list[str] = field(default_factory=list)
     # 3D views for the viewer: (results dir, options) -> {view name: mesh json}
     meshes: Callable[[Path, dict], dict[str, dict]] | None = None
+    # the full-resolution surface field kept for field surrogates (results/field.npz):
+    # (results dir, options) -> arrays (results.surface_field), {} when there is none
+    field: Callable[[Path, dict], dict] | None = None
     # live progress while RUNNING: a shell command run in the job workdir, and a parser
     # (stdout, options, params, previous progress) -> (progress, live series or None)
     progress_cmd: str | None = None
@@ -136,6 +139,16 @@ def _aero_meshes(res: Path, options: dict) -> dict[str, dict]:
     vtk_dir = res / "VTK"
     velocity = float(options.get("velocity_ms", 40.0))
     return {"Surface pressure": results.aero_mesh(vtk_dir, velocity)} if vtk_dir.exists() else {}
+
+
+# surface groups of the motorbike (patch-name regexes, first match wins)
+SCREEN_GROUPS = [("ground", r"lowerWall"), ("screen", r"motorBike_screen.*"),
+                 ("helmet", r"motorBike_rider-(helmet|visor).*"), ("rider", r"motorBike_rider-.*"),
+                 ("bike", r"motorBike_.*")]
+
+
+def _screen_field(res: Path, options: dict) -> dict:
+    return results.surface_field(res / "VTK", float(options.get("velocity_ms", 20.0)), SCREEN_GROUPS)
 
 
 def _cells(res: Path) -> dict:
@@ -434,7 +447,7 @@ PRODUCTS: dict[str, Product] = {
         name="motorbike_screen", title="Motorbike windscreen (steady aero)", solver="openfoam",
         params=ScreenParams, options=ScreenOptions, build_args=_screen_build,
         results=["postProcessing/forceCoeffs*/0/coefficient.dat", "log.checkMesh", "VTK", "job*.out"],
-        kpis=_screen_kpis, series=_aero_series, meshes=_aero_meshes,
+        kpis=_screen_kpis, series=_aero_series, meshes=_aero_meshes, field=_screen_field,
         kpi_columns=[("Cd", "", "lower"), ("Cl", "", "lower"), ("Cd_screen", "", "lower"),
                      ("Cd_helmet", "", "lower"), ("Cd_rider", "", "lower"), ("cells", "", "none")],
         objectives=["Cd", "Cd_helmet"],

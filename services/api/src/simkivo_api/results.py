@@ -114,6 +114,70 @@ def aero_mesh(vtk_dir: Path, velocity: float, skip=("lowerWall",)) -> dict:
     return _pack("m", polys, [{"label": "final", "positions": pts}], fields)
 
 
+def _last_boundary(vtk_dir: Path) -> list[Path]:
+    """The patch files (.vtp) of the last write time of a foamToVTK output."""
+    def time_of(d: Path) -> float:
+        m = re.search(r"_(\d+(?:\.\d+)?)$", d.name)
+        return float(m.group(1)) if m else -1.0
+    dirs = [d for d in vtk_dir.iterdir() if d.is_dir() and (d / "boundary").is_dir()] if vtk_dir.is_dir() else []
+    return sorted((max(dirs, key=time_of) / "boundary").glob("*.vtp")) if dirs else []
+
+
+def surface_field(vtk_dir: Path, velocity: float, groups: list[tuple[str, str]]) -> dict[str, np.ndarray]:
+    """The full-resolution surface pressure of a steady CFD run, one row per boundary face, for
+    field surrogates: center, normal, area, Cp = p / (0.5 U^2), group (index into `groups`, a list
+    of (name, patch-name regex), first match wins; unmatched patches are left out) and patch."""
+    cols: dict[str, list] = {k: [] for k in ("center", "normal", "area", "cp", "group", "patch")}
+    patches: list[str] = []
+    for f in _last_boundary(vtk_dir):
+        name = f.stem.split("%")[0]
+        g = next((i for i, (_, rx) in enumerate(groups) if re.fullmatch(rx, name)), None)
+        if g is None:
+            continue
+        rd = vtk.vtkXMLPolyDataReader()
+        rd.SetFileName(str(f))
+        rd.Update()
+        poly = rd.GetOutput()
+        p = poly.GetCellData().GetArray("p")
+        if poly.GetNumberOfCells() == 0 or p is None:
+            continue
+        normals = vtk.vtkPolyDataNormals()
+        normals.SetInputData(poly)
+        normals.ComputeCellNormalsOn()
+        normals.ComputePointNormalsOff()
+        normals.SplittingOff()
+        normals.ConsistencyOff()
+        normals.AutoOrientNormalsOff()
+        normals.Update()
+        sizes = vtk.vtkCellSizeFilter()
+        sizes.SetInputData(poly)
+        sizes.ComputeAreaOn()
+        sizes.ComputeVolumeOff()
+        sizes.ComputeLengthOff()
+        sizes.ComputeVertexCountOff()
+        sizes.Update()
+        centers = vtk.vtkCellCenters()
+        centers.SetInputData(poly)
+        centers.Update()
+        n = poly.GetNumberOfCells()
+        cols["center"].append(vtk_to_numpy(centers.GetOutput().GetPoints().GetData()))
+        cols["normal"].append(vtk_to_numpy(normals.GetOutput().GetCellData().GetNormals()))
+        cols["area"].append(vtk_to_numpy(sizes.GetOutput().GetCellData().GetArray("Area")))
+        cols["cp"].append(vtk_to_numpy(p) / (0.5 * velocity**2))
+        cols["group"].append(np.full(n, g, np.uint8))
+        cols["patch"].append(np.full(n, len(patches), np.uint16))
+        patches.append(name)
+    if not patches:
+        return {}
+    out = {k: np.concatenate(v) for k, v in cols.items()}
+    for k in ("center", "normal", "area", "cp"):
+        out[k] = out[k].astype(np.float32)
+    out["patches"] = np.array(patches)
+    out["groups"] = np.array([n for n, _ in groups])
+    out["velocity"] = np.float32(velocity)
+    return out
+
+
 def _pack(units: str, indices, frames, fields) -> dict:
     if indices is None or not frames:
         return {"units": units, "indices": "", "frames": [], "fields": {}}

@@ -111,12 +111,14 @@ def test_ssh_worker_commands(monkeypatch):
         out = json.dumps({"device": "cuda (GTX)", "torch": "2", "cv": [], "model": {}}) if len(calls) == 2 else ""
         return subprocess.CompletedProcess(args, 0, out, "")
     monkeypatch.setattr(sg_mod.subprocess, "run", fake_run)
-    w = SSHWorker("me@gpu", "~/ai/venv/bin/python", key="/k")
+    w = SSHWorker("me@gpu", "~/bin/gpu-wrapper --x ~/venv/bin/python", key="/k")
     assert w.run({"x": []})["device"] == "cuda (GTX)"
     (copy, script), (train, data) = calls
     assert copy[:7] == ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-i", "/k"]
     assert copy[7] == "me@gpu" and "cat >" in copy[8] and "def run(" in script
-    assert train[8].startswith('"$HOME"/ai/venv/bin/python ') and json.loads(data) == {"x": []}
+    # a command line: a site wrapper in front of the Python, each word quoted, ~/ expandable
+    assert train[8].startswith('"$HOME"/bin/gpu-wrapper --x "$HOME"/venv/bin/python "$HOME"/.cache/')
+    assert json.loads(data) == {"x": []}
     assert _remote_path("/usr/bin/python3") == "/usr/bin/python3"
     assert w.name == "ssh:me@gpu"
 
@@ -300,3 +302,40 @@ def test_chat_tools_train_screen_and_predict(make_client):
         assert {"screen_surrogate", "predict_designs"} <= set(READ_TOOLS)
         assert "train_surrogate" in WRITE_TOOLS
         assert "surrogate" in tb.tools["create_trial"].spec.parameters["properties"]["kind"]["enum"]
+
+
+def test_worker_uses_the_gpu_only_with_enough_free_memory():
+    from simkivo_api.surrogate_worker import _device
+
+    class Cuda:
+        def __init__(self, free_mb):
+            self.free = list(free_mb)
+
+        def is_available(self):
+            return True
+
+        def mem_get_info(self):
+            mb = self.free.pop(0) if len(self.free) > 1 else self.free[0]
+            return mb << 20, 8192 << 20
+
+    class Torch:
+        def __init__(self, free_mb):
+            self.cuda = Cuda(free_mb)
+
+        def zeros(self, *a, **k):
+            class T:
+                def add_(self, x):
+                    return self
+            return T()
+
+    assert _device(Torch([7000]), "auto", 1024) == ("cuda", "")
+    dev, note = _device(Torch([300]), "auto", 1024)
+    assert dev == "cpu" and note == "the GPU had 300 MB free, 1024 MB needed"
+    with pytest.raises(RuntimeError, match="300 MB free"):
+        _device(Torch([300]), "cuda", 1024)
+    # waits (every 5 s) until another job frees the GPU
+    sleeps = []
+    assert _device(Torch([300, 300, 7000]), "auto", 1024, wait_s=60, sleep=sleeps.append) == ("cuda", "")
+    assert sleeps == [5, 5]
+    assert _device(Torch([7000]), "cpu", 1024) == ("cpu", "")
+    assert sg_mod.gpu_request() == {"min_gpu_mb": 1024, "gpu_wait_s": 0.0}

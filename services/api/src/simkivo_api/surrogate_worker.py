@@ -3,11 +3,12 @@ on stdout.
 
 A standalone script: it imports nothing from Simkivo and needs only numpy and PyTorch, so the API can
 run it locally or copy it to a GPU host and run it there over SSH (SIMKIVO_SURROGATE_HOST). It uses
-CUDA when PyTorch sees a GPU it was built for, else the CPU.
+CUDA when PyTorch sees a GPU it was built for and the GPU has `min_gpu_mb` free (waiting up to
+`gpu_wait_s` for that); otherwise "auto" falls back to the CPU and "cuda" fails, saying why.
 
 Request: {"x": [[...]] (n, d) scaled to [0, 1], "y": [[...]] (n, m), "folds": [[test indices], ...],
           "members": 5, "hidden": [64, 64], "epochs": 1500, "lr": 0.01, "weight_decay": 1e-4,
-          "seed": 1, "device": "auto" | "cpu" | "cuda"}
+          "seed": 1, "device": "auto" | "cpu" | "cuda", "min_gpu_mb": 1024, "gpu_wait_s": 0}
 Answer:  {"device": "...", "torch": "...", "seconds": ..., "cv": [[...]] (n, m) out-of-fold mean,
           "model": {"y_mu": [...], "y_sd": [...], "members": [{"W0": ..., "b0": ..., ...}, ...]}}
 The model is plain lists: the API predicts with numpy (SiLU between the layers, linear output).
@@ -20,21 +21,34 @@ import sys
 import time
 
 
-def _device(torch, want: str) -> str:
+def _device(torch, want: str, min_mb: int = 0, wait_s: float = 0,
+            sleep=time.sleep) -> tuple[str, str]:
+    """(device, note): the GPU when it works and has min_mb free (checked every 5 s for up to
+    wait_s), else the CPU for "auto"; the note says why the GPU was not used."""
     if want == "cpu":
-        return "cpu"
+        return "cpu", ""
+    note = "PyTorch sees no usable GPU"
     if torch.cuda.is_available():
         # a wheel without kernels for this GPU (e.g. Pascal sm_61 with a CUDA 12.8+ build) fails at
         # the first kernel, not at is_available()
         try:
             torch.zeros(1, device="cuda").add_(1)
-            return "cuda"
-        except Exception:  # any CUDA error means: use the CPU
+            deadline = time.monotonic() + wait_s
+            while True:
+                free = torch.cuda.mem_get_info()[0] >> 20
+                if free >= min_mb:
+                    return "cuda", ""
+                if time.monotonic() >= deadline:
+                    break
+                sleep(5)
+            note = f"the GPU had {free} MB free, {min_mb} MB needed"
+        except Exception as e:  # any CUDA error means: use the CPU
             if want == "cuda":
                 raise
+            note = f"CUDA failed: {e}"
     if want == "cuda":
-        raise RuntimeError("CUDA was asked for but PyTorch sees no usable GPU")
-    return "cpu"
+        raise RuntimeError(f"CUDA was asked for but {note}")
+    return "cpu", note
 
 
 def _net(torch, d: int, m: int, hidden: list[int]):
@@ -77,7 +91,8 @@ def run(req: dict) -> dict:
     import torch
 
     t0 = time.monotonic()
-    device = _device(torch, req.get("device", "auto"))
+    device, note = _device(torch, req.get("device", "auto"), int(req.get("min_gpu_mb", 0)),
+                           float(req.get("gpu_wait_s", 0)))
     x_all = np.asarray(req["x"], dtype=np.float32)
     y_all = np.asarray(req["y"], dtype=np.float32)
     n, m = y_all.shape
@@ -100,7 +115,7 @@ def run(req: dict) -> dict:
         cv[test] = pred * sd + mu
     nets, mu, sd = ensemble(np.arange(n), members, seed)
     name = torch.cuda.get_device_name(0) if device == "cuda" else "cpu"
-    return {"device": f"cuda ({name})" if device == "cuda" else "cpu", "torch": torch.__version__,
+    return {"device": f"cuda ({name})" if device == "cuda" else f"cpu ({note})" if note else "cpu", "torch": torch.__version__,
             "seconds": round(time.monotonic() - t0, 2),
             "cv": [[None if np.isnan(v) else float(v) for v in row] for row in cv],
             "model": {"y_mu": mu.tolist(), "y_sd": sd.tolist(),

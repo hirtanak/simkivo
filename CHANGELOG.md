@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 (in development)
+
+**English**
+
+- **GPU check before training**: the neural-network worker uses the GPU only when it has `SIMKIVO_SURROGATE_MIN_GPU_MB` (1024) free, waiting up to `SIMKIVO_SURROGATE_GPU_WAIT_S` (0) seconds; otherwise `auto` trains on the CPU and the surrogate's device says why, and `cuda` fails with the reason.
+- `SIMKIVO_SURROGATE_PYTHON` is a command line, so a site can put its own wrapper in front of the Python (for example one that frees the GPU from other services for the duration of the job). Simkivo knows nothing about such services.
+
+**日本語**
+
+- **学習の前の GPU の確認**：ニューラルネットのワーカーは、GPU に `SIMKIVO_SURROGATE_MIN_GPU_MB`（1024）の空きがあるときだけ GPU を使う。`SIMKIVO_SURROGATE_GPU_WAIT_S`（0）秒まで空くのを待つ。空かなければ、`auto` は CPU で学習し、サロゲートのデバイスの欄に理由を出す。`cuda` は理由付きでエラーにする。
+- `SIMKIVO_SURROGATE_PYTHON` をコマンドとして扱うので、サイトが独自のラッパーを Python の前に置ける（例：ジョブの間、ほかのサービスから GPU を空けるもの）。Simkivo はそのサービスについて何も知らない。
+
 ## 0.5.0 — surrogate models of a study
 
 **English**

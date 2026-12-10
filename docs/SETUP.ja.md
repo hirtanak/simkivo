@@ -153,7 +153,8 @@ chmod 600 local.env
 | `SIMKIVO_OPENAI_MODEL` / `SIMKIVO_OPENAI_EFFORT` | `gpt-6.2-sol` / `medium` | オンラインの会話で使う OpenAI のモデルと推論の effort |
 | `SIMKIVO_STUDY_BUDGET_USD` / `SIMKIVO_STUDY_MAX_RUNS` | `100` / `1000` | スタディの予算の既定値（スタディごとに変更できる） |
 | `SIMKIVO_SURROGATE_HOST` | – | ニューラルネットのサロゲートを SSH で学習させるホスト（`user@host`、鍵認証、`BatchMode`）。未設定なら API と同じマシンで学習し、`torch` が必要 |
-| `SIMKIVO_SURROGATE_PYTHON` | `python3` | そのホストの numpy と PyTorch の入った Python（例：`~/venv/bin/python`）。Pascal 世代の GPU には CUDA 12.6 版を使う |
+| `SIMKIVO_SURROGATE_PYTHON` | `python3` | そのホストで Python を動かすコマンド。numpy と PyTorch が必要（例：`~/venv/bin/python`。Pascal 世代の GPU には CUDA 12.6 版）。サイト独自のラッパーを前に置ける（例：学習の間ほかのサービスから GPU を空けるもの。`~/bin/gpu-wrapper ~/venv/bin/python`） |
+| `SIMKIVO_SURROGATE_MIN_GPU_MB` / `SIMKIVO_SURROGATE_GPU_WAIT_S` | `1024` / `0` | 学習を始めるときに必要な GPU の空きメモリと、空くのを待つ秒数。空かなければ `auto` は CPU で学習し（理由を表示）、`cuda` はエラーにする |
 | `SIMKIVO_SURROGATE_SSH_KEY` / `SIMKIVO_SURROGATE_DEVICE` / `SIMKIVO_SURROGATE_TIMEOUT_S` | – / `auto` / `900` | SSH の鍵、`auto`・`cpu`・`cuda`、1 回の学習の時間の上限 |
 | `SIMKIVO_CLUSTERS` | `examples/clusters.yaml` | クラスタの登録ファイル。実際の設定はリポジトリの外に置く（例：`~/.config/simkivo/clusters.yaml`） |
 | `SIMKIVO_HTTPS_PORT` / `SIMKIVO_HTTP_PORT` | `8443` / `8080` | Dashboard のポート（`SIMKIVO_HTTP_PORT=` で転送を無効化） |

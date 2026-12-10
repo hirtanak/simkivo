@@ -179,9 +179,17 @@ def _remote_path(path: str) -> str:
     return f'"$HOME"/{shlex.quote(path[2:])}' if path.startswith("~/") else shlex.quote(path)
 
 
+def _remote_command(command: str) -> str:
+    """A command line (e.g. a site wrapper followed by a Python) for the remote shell, each word
+    quoted, leading ~/ kept expandable."""
+    return " ".join(_remote_path(word) for word in shlex.split(command))
+
+
 class SSHWorker:
     """surrogate_worker.py on another host (e.g. one with a GPU), copied there and run over SSH
-    with the host's Python, which needs numpy and PyTorch."""
+    with the host's Python, which needs numpy and PyTorch. `python` is a command line: a site may
+    put its own wrapper in front (e.g. one that frees the GPU for the job); Simkivo only checks
+    that the GPU has enough free memory when the training starts."""
 
     REMOTE = ".cache/simkivo/surrogate_worker.py"
 
@@ -202,9 +210,15 @@ class SSHWorker:
                          WORKER_SCRIPT.read_text(), 60)
         if copy.returncode != 0:
             raise WorkerError(f"cannot reach {self.host} over SSH: {copy.stderr.strip()[-300:]}")
-        p = self._ssh(f'{_remote_path(self.python)} "$HOME"/{self.REMOTE}', json.dumps(request),
+        p = self._ssh(f'{_remote_command(self.python)} "$HOME"/{self.REMOTE}', json.dumps(request),
                       self.timeout_s)
         return _parse(p.stdout, p.stderr, p.returncode)
+
+
+def gpu_request() -> dict:
+    """GPU memory a training needs free when it starts, and how long it may wait for it."""
+    return {"min_gpu_mb": int(os.environ.get("SIMKIVO_SURROGATE_MIN_GPU_MB", "1024")),
+            "gpu_wait_s": float(os.environ.get("SIMKIVO_SURROGATE_GPU_WAIT_S", "0"))}
 
 
 def worker_from_env() -> LocalWorker | SSHWorker:
@@ -403,7 +417,8 @@ class Surrogates:
             else:
                 out = self.worker_factory().run(
                     {"x": x.tolist(), "y": y.tolist(), "folds": [f.tolist() for f in folds(len(x))],
-                     "device": os.environ.get("SIMKIVO_SURROGATE_DEVICE", "auto"), "seed": 1, **NN})
+                     "device": os.environ.get("SIMKIVO_SURROGATE_DEVICE", "auto"), "seed": 1,
+                     **gpu_request(), **NN})
                 cv = np.array([[np.nan if v is None else v for v in row] for row in out["cv"]], float)
                 model = NNModel.from_worker(out["model"])
                 device = f"{out['device']}, torch {out['torch']}"

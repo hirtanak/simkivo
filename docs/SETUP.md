@@ -147,7 +147,8 @@ chmod 600 local.env
 | `SIMKIVO_OPENAI_MODEL` / `SIMKIVO_OPENAI_EFFORT` | `gpt-6.2-sol` / `medium` | OpenAI model and reasoning effort for online chats |
 | `SIMKIVO_STUDY_BUDGET_USD` / `SIMKIVO_STUDY_MAX_RUNS` | `100` / `1000` | Default study budget (each study can override it) |
 | `SIMKIVO_SURROGATE_HOST` | – | `user@host` that trains neural-network surrogates over SSH (key-based, `BatchMode`); unset: next to the API, which then needs `torch` |
-| `SIMKIVO_SURROGATE_PYTHON` | `python3` | Python on that host with numpy and PyTorch (e.g. `~/venv/bin/python`); for a Pascal GPU use a CUDA 12.6 build |
+| `SIMKIVO_SURROGATE_PYTHON` | `python3` | Command that runs Python on that host, with numpy and PyTorch (e.g. `~/venv/bin/python`; for a Pascal GPU a CUDA 12.6 build). A site may put its own wrapper in front, e.g. one that frees the GPU from other services for the job: `~/bin/gpu-wrapper ~/venv/bin/python` |
+| `SIMKIVO_SURROGATE_MIN_GPU_MB` / `SIMKIVO_SURROGATE_GPU_WAIT_S` | `1024` / `0` | Free GPU memory a training needs when it starts, and how long it waits for it; then `auto` trains on the CPU (the device column says why) and `cuda` fails |
 | `SIMKIVO_SURROGATE_SSH_KEY` / `SIMKIVO_SURROGATE_DEVICE` / `SIMKIVO_SURROGATE_TIMEOUT_S` | – / `auto` / `900` | SSH key; `auto`, `cpu` or `cuda`; time limit of one training |
 | `SIMKIVO_CLUSTERS` | `examples/clusters.yaml` | Cluster registry. Keep your real one outside the repository, for example `~/.config/simkivo/clusters.yaml` |
 | `SIMKIVO_HTTPS_PORT` / `SIMKIVO_HTTP_PORT` | `8443` / `8080` | Dashboard ports (`SIMKIVO_HTTP_PORT=` disables the redirect) |

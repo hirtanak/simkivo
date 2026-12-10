@@ -21,6 +21,12 @@ class TransportError(RuntimeError):
     pass
 
 
+# Channels (commands, file copies) open at once on one SSH connection: OpenSSH refuses more than
+# MaxSessions (10 by default), which a study of tens of runs monitored together reaches.
+MAX_CHANNELS = 8
+CHANNEL_RETRIES = (1.0, 3.0, 10.0)  # seconds to wait before trying a refused channel again
+
+
 @dataclass
 class CommandResult:
     returncode: int
@@ -147,6 +153,7 @@ class SSHTransport(Transport):
         jump_host: str | None = None,
         known_hosts: str | None = None,
         strict_host_key: bool = True,
+        max_channels: int = MAX_CHANNELS,
     ) -> None:
         self.host, self.user, self.port = host, user, port
         self.key_file = os.path.expanduser(key_file) if key_file else None
@@ -156,6 +163,20 @@ class SSHTransport(Transport):
         self._conn: asyncssh.SSHClientConnection | None = None
         self._jump: asyncssh.SSHClientConnection | None = None
         self._lock = asyncio.Lock()
+        self._channels = asyncio.Semaphore(max_channels)
+
+    async def _on_channel(self, fn):
+        """Run fn(conn) holding one of the connection's channels; a channel the server refuses
+        (asyncssh.ChannelOpenError, e.g. over MaxSessions) is tried again after a pause."""
+        for wait in (*CHANNEL_RETRIES, None):
+            conn = await self._connection()
+            async with self._channels:
+                try:
+                    return await fn(conn)
+                except asyncssh.ChannelOpenError:
+                    if wait is None:
+                        raise
+            await asyncio.sleep(wait)
 
     async def _connection(self) -> asyncssh.SSHClientConnection:
         async with self._lock:
@@ -186,12 +207,12 @@ class SSHTransport(Transport):
             return self._conn
 
     async def run(self, cmd: str, check: bool = True, input: str | None = None) -> CommandResult:
-        conn = await self._connection()
         # Login shell so that `module`, scheduler PATH and site profiles are loaded.
         # stdin closed unless input is given: a command that falls back to reading stdin
         # (e.g. `tail` with no file) must not hang the connection
         stdin = {"input": input} if input is not None else {"stdin": asyncssh.DEVNULL}
-        proc = await conn.run(f"bash -lc {shlex.quote(cmd)}", check=False, **stdin)
+        proc = await self._on_channel(
+            lambda c: c.run(f"bash -lc {shlex.quote(cmd)}", check=False, **stdin))
         result = CommandResult(
             proc.exit_status if proc.exit_status is not None else -1,
             str(proc.stdout or ""),
@@ -200,23 +221,24 @@ class SSHTransport(Transport):
         return result.check(cmd) if check else result
 
     async def write_text(self, remote_path: str, content: str, mode: int = 0o644) -> None:
-        conn = await self._connection()
         parent = remote_path.rsplit("/", 1)[0] if "/" in remote_path else "."
         await self.run(f"mkdir -p {shlex.quote(parent)}")
-        async with conn.start_sftp_client() as sftp:
-            async with sftp.open(remote_path, "w") as f:
-                await f.write(content)
-            await sftp.chmod(remote_path, mode)
+
+        async def write(conn):
+            async with conn.start_sftp_client() as sftp:
+                async with sftp.open(remote_path, "w") as f:
+                    await f.write(content)
+                await sftp.chmod(remote_path, mode)
+        await self._on_channel(write)
 
     async def put(self, local_path: Path, remote_path: str) -> None:
-        conn = await self._connection()
         await self.run(f"mkdir -p {shlex.quote(remote_path.rsplit('/', 1)[0] or '/')}")
-        await asyncssh.scp(str(local_path), (conn, remote_path), recurse=local_path.is_dir())
+        await self._on_channel(lambda c: asyncssh.scp(str(local_path), (c, remote_path),
+                                                      recurse=local_path.is_dir()))
 
     async def get(self, remote_path: str, local_path: Path) -> None:
-        conn = await self._connection()
         local_path.parent.mkdir(parents=True, exist_ok=True)
-        await asyncssh.scp((conn, remote_path), str(local_path), recurse=True)
+        await self._on_channel(lambda c: asyncssh.scp((c, remote_path), str(local_path), recurse=True))
 
     async def open_shell(self, cols: int, rows: int, command: str | None = None) -> Shell:
         """Login shell (or `command`) on a PTY. Closing the shell closes this transport's

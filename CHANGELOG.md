@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.6.0 (in development) — surface-field surrogates
+
+**English**
+
+- **Surface-field surrogates** (Surrogate tab, kinds `field-pod` and `field-nn`): predict the pressure (Cp) on every boundary face of a design, not just a few KPIs, for products that keep their surface field (`motorbike_screen`).
+  - Runs keep their full-resolution surface field (`results/field.npz`: center, normal, area, Cp and surface group per boundary face); `simkivo-api fields backfill` adds it to older runs.
+  - `field-pod`: POD + GP on a common layout (body faces matched by position and orientation, the screen on its own (u, v, side) grid), fitted inside the API in seconds.
+  - `field-nn`: a Transolver-style neural field trained by `field_worker.py` on the GPU host (or locally), with its progress per epoch; the API predicts with numpy. `SIMKIVO_FIELD_EPOCHS` (200), `SIMKIVO_FIELD_TIMEOUT_S` (7200).
+  - Accuracy on a fifth of the runs kept out of training: Cp error per surface group and the error of the pressure drag integrated from the field.
+  - A new design is predicted without meshing: the body of a computed run plus the product's CAD of the parts it changes. The dashboard shows its Cp in 3D with the drag per surface group; a computed run can be shown next to its prediction and their difference.
+  - Measured on an 80-design screen DOE (Docker Slurm cluster): Cp error 14 % overall (17 % on the screen; POD + GP 16 % and 27 %), drag within 0.7 % on average; the neural field trained in 30 min on an NVIDIA GTX 1070 (2.7x the Mac mini's CPU). The solver's own field still moves by about 5 to 7 % between 500 and 1500 iterations, which bounds what any model can match.
+- Migration 0014 (`surrogates.progress`).
+
+**日本語**
+
+- **表面の場のサロゲート**（Surrogate タブ、種類 `field-pod` と `field-nn`）：KPI 数個ではなく、境界のすべての面の圧力（Cp）を予測する。表面の場を保存する製品（`motorbike_screen`）が対象。
+  - ランは元の解像度の表面の場を保存する（`results/field.npz`：境界の面ごとの中心、法線、面積、Cp、グループ）。古いランには `simkivo-api fields backfill` で追加する。
+  - `field-pod`：共通の表現（車体の面は位置と向きで対応付け、風防は (u, v, 面) の格子）の上の POD + GP。API の中で数秒で学習する。
+  - `field-nn`：Transolver 系のニューラルな場。`field_worker.py` が GPU ホスト（または手元）で学習し、エポックごとの進み具合を表示する。予測は API が numpy で行う。`SIMKIVO_FIELD_EPOCHS`（200）、`SIMKIVO_FIELD_TIMEOUT_S`（7200）。
+  - 精度は、学習に使わない 2 割のランで測る：表面のグループごとの Cp の誤差と、場から積分した圧力抗力の誤差。
+  - 新しい設計はメッシュを作らずに予測する：計算済みのランの車体に、製品の CAD で作った変わる部分を組み合わせる。ダッシュボードで Cp を 3D 表示し、表面のグループごとの抗力を出す。計算済みのランは、予測と差分を並べて見られる。
+  - 風防の 80 案の DOE（Docker の Slurm クラスタ）での実測：Cp の誤差は全体 14 %（風防 17 %。POD + GP は 16 % と 27 %）、抗力は平均 0.7 % 以内。ニューラルな場の学習は NVIDIA GTX 1070 で 30 分（Mac mini の CPU の 2.7 倍の速さ）。ソルバー自身の場も 500〜1500 反復の間で 5〜7 % 動き続けるため、どのモデルもそれ以上には合わせられない。
+- マイグレーション 0014（`surrogates.progress`）。
+
 ## 0.5.1 — SSH channel limit, GPU check before training
 
 **English**

@@ -80,6 +80,8 @@ claude mcp add --transport http simkivo https://<server>:8443/api/mcp \
 | ツール | scope | 内容 |
 |---|---|---|
 | `list_studies`、`get_study`、`list_runs`、`get_run`、`compare_runs`、`rank_runs`、`get_product`、`check_design` | read | Chat のアシスタントと同じ |
+| `screen_surrogate`、`predict_designs`、`predict_field`、`get_surrogate` | read | スタディのサロゲートによる予測（多数の設計の KPI。設計の表面の圧力を、表面のグループごとの抗力にまとめたもの）と、サロゲートの状態 |
+| `train_surrogate` | write | スタディの KPI または表面の場のサロゲートを学習する（クラスタの時間は使わない。ニューラルなものは、設定があれば GPU ホストで） |
 | `wait_for_runs` | read | ランの終了を待つ。1 回の呼び出しで最大 120 秒（続きはもう一度呼ぶ） |
 | `create_study` | write | 空のスタディを作る（クラスタの時間は使わない） |
 | `submit_run`、`submit_study`、`create_trial`、`restart_run`、`cancel_run` | write | 操作を**提案する**。`status: pending_approval`、`approval_id`、承認する画面へのリンク、ダッシュボードと同じプレビューを返す |

@@ -12,7 +12,7 @@
 
 ▶ **[What's new, v0.1.0 → v0.4.0 (30 s, MP4)](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**: design studies, Azure CycleCloud, Bayesian optimisation and job arrays, single sign-on and sharing, the LLM bench (Japanese captions).
 
-**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.5.1**. It:
+**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.6.0**. It:
 
 - turns product parameters into CAD, meshes and solver cases: OpenCourant for crash, OpenFOAM for CFD
 - runs them on Slurm or PBS clusters over SSH: on-premises, Azure CycleCloud or AWS ParallelCluster
@@ -31,7 +31,7 @@ Design studies keep the search for a better design together: trials of runs (a D
 | Dashboard | Run list with live state, run detail with live progress, charts and 3D animations, comparison, retry and resume of failed runs, chat (delete a conversation from its list) |
 | API and MCP | Personal API tokens (read / write / admin scopes, expiry, rate limit) for scripts and CI; an MCP server at `/api/mcp` so AI assistants (Claude Code, Claude Desktop, ...) read runs and studies and propose runs, which wait for your approval in the dashboard; OpenAPI at `/api/docs` |
 | Operations | JSON Lines logs per kind (app, access, LLM, cloud, audit) with request ids and masked secrets, shipped to VictoriaLogs by Vector or syslog (switchable, each record once, backfill); an audit trail page; LLM usage per user and model; `/api/healthz` and `/api/readyz`; scheduled database backups; `simkivo-api doctor` |
-| Studies | Studies with trial threads (DOE, hand-picked, refine around the best, suggested by Bayesian optimisation with predicted KPIs), surrogate models (Gaussian process or neural-network ensemble, optionally trained on a GPU host; cross-validated accuracy, what-if, screening of 20,000 designs, predicted vs computed), trials as job arrays, Pareto front for objectives in either direction, per-study budget (cost and run count), chats per study |
+| Studies | Studies with trial threads (DOE, hand-picked, refine around the best, suggested by Bayesian optimisation with predicted KPIs), surrogate models (Gaussian process or neural-network ensemble, optionally trained on a GPU host; cross-validated accuracy, what-if, screening of 20,000 designs, predicted vs computed), surface-field surrogates (the pressure on every face of a design not computed yet, POD + GP or a neural field trained on the GPU host, shown in 3D with the drag per surface group), trials as job arrays, Pareto front for objectives in either direction, per-study budget (cost and run count), chats per study |
 | Users | Single sign-on (OpenID Connect) or local passwords, administrators, studies shared with users or groups as viewer or editor, chats shared read-only |
 | LLM | Ollama (local models), the Claude API or the OpenAI API, kept apart by an offline / online / hybrid mode (offline by default); tool calling with schema validation and approval gates |
 | LLM bench | How well LLMs run a CAE request from a conversation to a verified result: scripted conversations (Japanese / English), checks on six axes against reference solutions and the runs, resumable runs with budgets and estimates, reports in English and Japanese (HTML, PDF) |
@@ -78,7 +78,9 @@ scripts/services.sh start                      # https://localhost:8443
 
 See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant, TLS and real clusters.
 
-## Status and known limitations (v0.5.1)
+## Status and known limitations (v0.6.0)
+
+- **Surface-field surrogates are estimates, for `motorbike_screen` so far.** On an 80-design screen DOE computed on the Docker Slurm cluster, the neural field reproduced held-out runs' Cp within 14 % overall (17 % on the screen) and their pressure drag within 0.7 % on average; it trained in 30 min on an NVIDIA GTX 1070. The solver's own steady field still moves by 5 to 7 % between 500 and 1500 iterations, which no model can beat. Other products need a surface field and CAD of the parts they change.
 
 - **Surrogates are estimates.** Gaussian-process and neural-network surrogates of a study's KPIs were verified on the Docker Slurm cluster (crash box: predictions of four screened designs within 0.1 % of the computed absorbed energy and 0.5 % of the peak force), and neural networks were trained on an NVIDIA GTX 1070 host over SSH. They learn scalar KPIs only, need a DOE first, and are as good as their cross-validated accuracy says; check what they pick with the solver.
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (in development) — surface-field surrogates
+## 0.6.0 — surface-field surrogates
 
 **English**
 
@@ -11,7 +11,9 @@
   - Accuracy on a fifth of the runs kept out of training: Cp error per surface group and the error of the pressure drag integrated from the field.
   - A new design is predicted without meshing: the body of a computed run plus the product's CAD of the parts it changes. The dashboard shows its Cp in 3D with the drag per surface group; a computed run can be shown next to its prediction and their difference.
   - Measured on an 80-design screen DOE (Docker Slurm cluster): Cp error 14 % overall (17 % on the screen; POD + GP 16 % and 27 %), drag within 0.7 % on average; the neural field trained in 30 min on an NVIDIA GTX 1070 (2.7x the Mac mini's CPU). The solver's own field still moves by about 5 to 7 % between 500 and 1500 iterations, which bounds what any model can match.
+- **Chat and MCP**: `predict_field` (a design's pressure drag per surface group from the newest field surrogate, with its accuracy and the link to the 3D view) and `get_surrogate` (a surrogate's state and training progress); `train_surrogate` takes kinds `field-pod` and `field-nn`. The MCP documentation now lists the surrogate tools.
 - Migration 0014 (`surrogates.progress`).
+- **Upgrading from 0.5.1**: the database migrates on start (backup `simkivo.db.bak-0013`). New `motorbike_screen` runs keep their surface field; run `simkivo-api fields backfill` once to add it to completed ones. A neural field needs at least 2500 MB of free GPU memory.
 
 **日本語**
 
@@ -22,7 +24,9 @@
   - 精度は、学習に使わない 2 割のランで測る：表面のグループごとの Cp の誤差と、場から積分した圧力抗力の誤差。
   - 新しい設計はメッシュを作らずに予測する：計算済みのランの車体に、製品の CAD で作った変わる部分を組み合わせる。ダッシュボードで Cp を 3D 表示し、表面のグループごとの抗力を出す。計算済みのランは、予測と差分を並べて見られる。
   - 風防の 80 案の DOE（Docker の Slurm クラスタ）での実測：Cp の誤差は全体 14 %（風防 17 %。POD + GP は 16 % と 27 %）、抗力は平均 0.7 % 以内。ニューラルな場の学習は NVIDIA GTX 1070 で 30 分（Mac mini の CPU の 2.7 倍の速さ）。ソルバー自身の場も 500〜1500 反復の間で 5〜7 % 動き続けるため、どのモデルもそれ以上には合わせられない。
+- **Chat と MCP**：`predict_field`（最新の場のサロゲートで、設計の表面のグループごとの圧力抗力を、精度と 3D 表示へのリンク付きで返す）と `get_surrogate`（サロゲートの状態と学習の進み具合）。`train_surrogate` は種類 `field-pod` と `field-nn` を受け付ける。MCP の文書にサロゲートのツールを載せた。
 - マイグレーション 0014（`surrogates.progress`）。
+- **0.5.1 からの更新**：起動時に DB を更新する（元は `simkivo.db.bak-0013`）。新しい `motorbike_screen` のランは表面の場を保存する。完了済みのランには `simkivo-api fields backfill` を一度実行して追加する。ニューラルな場の学習には、GPU の空きが 2500 MB 以上必要。
 
 ## 0.5.1 — SSH channel limit, GPU check before training
 

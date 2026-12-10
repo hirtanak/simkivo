@@ -16,6 +16,7 @@ from simkivo_model.products.ahmed import AhmedParams
 from simkivo_model.products.crashbox import CrashBoxParams
 from simkivo_model.products.motorbike_les import LesParams
 from simkivo_model.products.motorbike_screen import ScreenParams
+from simkivo_model.products.motorbike_screen import solid as screen_solid
 from simkivo_model.products.motorbike_splash import SplashParams
 
 from . import results
@@ -56,6 +57,9 @@ class Product:
     # the full-resolution surface field kept for field surrogates (results/field.npz):
     # (results dir, options) -> arrays (results.surface_field), {} when there is none
     field: Callable[[Path, dict], dict] | None = None
+    # the parts of the surface a design changes, built without meshing (to predict its field):
+    # params -> {group name: (vertices, triangles)} wound outwards; the rest comes from a computed run
+    field_parts: Callable[[dict], dict] | None = None
     # live progress while RUNNING: a shell command run in the job workdir, and a parser
     # (stdout, options, params, previous progress) -> (progress, live series or None)
     progress_cmd: str | None = None
@@ -145,6 +149,13 @@ def _aero_meshes(res: Path, options: dict) -> dict[str, dict]:
 SCREEN_GROUPS = [("ground", r"lowerWall"), ("screen", r"motorBike_screen.*"),
                  ("helmet", r"motorBike_rider-(helmet|visor).*"), ("rider", r"motorBike_rider-.*"),
                  ("bike", r"motorBike_.*")]
+
+
+def _screen_parts(params: dict) -> dict:
+    import numpy as np
+    shape = screen_solid(ScreenParams.model_validate(params)).val()
+    verts, tris = shape.tessellate(0.0005, 0.1)
+    return {"screen": (np.array([(q.x, q.y, q.z) for q in verts]), np.array(tris))}
 
 
 def _screen_field(res: Path, options: dict) -> dict:
@@ -448,6 +459,7 @@ PRODUCTS: dict[str, Product] = {
         params=ScreenParams, options=ScreenOptions, build_args=_screen_build,
         results=["postProcessing/forceCoeffs*/0/coefficient.dat", "log.checkMesh", "VTK", "job*.out"],
         kpis=_screen_kpis, series=_aero_series, meshes=_aero_meshes, field=_screen_field,
+        field_parts=_screen_parts,
         kpi_columns=[("Cd", "", "lower"), ("Cl", "", "lower"), ("Cd_screen", "", "lower"),
                      ("Cd_helmet", "", "lower"), ("Cd_rider", "", "lower"), ("cells", "", "none")],
         objectives=["Cd", "Cd_helmet"],

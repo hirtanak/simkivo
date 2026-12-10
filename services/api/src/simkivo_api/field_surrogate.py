@@ -178,3 +178,123 @@ class PodGp:
     def predict(self, x: np.ndarray) -> np.ndarray:
         coef = np.stack([gp.predict(x)[0] for gp in self.gps], 1)
         return self.mean + coef @ self.modes
+
+
+# --- the surface of a design that has not been computed ------------------------------------------
+
+def subdivide(v: np.ndarray, t: np.ndarray, max_area: float) -> tuple[np.ndarray, np.ndarray]:
+    """Halve triangles across their longest edge until none is larger than max_area, so that a CAD
+    surface has about as many faces as the solver's (the T-junctions do not matter here)."""
+    pts, t = [np.asarray(v, float)], np.asarray(t)
+    n = len(pts[0])
+    for _ in range(40):
+        p = np.concatenate(pts)
+        area = np.linalg.norm(np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]), axis=1) / 2
+        big = area > max_area
+        if not big.any():
+            break
+        tb = t[big]
+        # rotate each triangle so that its longest edge runs from corner 0 to corner 1
+        e = np.stack([np.linalg.norm(p[tb[:, i]] - p[tb[:, (i + 1) % 3]], axis=1) for i in range(3)], 1)
+        r = e.argmax(1)
+        tb = np.stack([tb[np.arange(len(tb)), (r + k) % 3] for k in range(3)], 1)
+        mid = n + np.arange(len(tb))
+        pts.append((p[tb[:, 0]] + p[tb[:, 1]]) / 2)
+        n += len(tb)
+        t = np.concatenate([t[~big], np.c_[tb[:, 0], mid, tb[:, 2]], np.c_[mid, tb[:, 1], tb[:, 2]]])
+    return np.concatenate(pts), t
+
+
+def triangle_faces(v: np.ndarray, t: np.ndarray, inward: bool = True) -> dict[str, np.ndarray]:
+    """center, normal, area per triangle; normals into the solid (as OpenFOAM's boundary faces)
+    when the triangles are wound outwards (as CAD tessellations are)."""
+    a, b, c = v[t[:, 0]], v[t[:, 1]], v[t[:, 2]]
+    cr = np.cross(b - a, c - a)
+    area = np.linalg.norm(cr, axis=1) / 2
+    normal = cr / np.maximum(2 * area, 1e-30)[:, None]
+    return {"center": ((a + b + c) / 3).astype(np.float32), "area": area.astype(np.float32),
+            "normal": (-normal if inward else normal).astype(np.float32)}
+
+
+def design_surface(reference: dict, screen: tuple[np.ndarray, np.ndarray]) -> dict[str, np.ndarray]:
+    """The faces of a new design: the reference design's body (and ground) with its screen replaced
+    by the new one (CAD vertices and triangles, wound outwards), split to faces about as large as
+    the solver's (twice the median screen face of the reference), so a field model can predict on
+    it without meshing."""
+    s = reference["group"] == SCREEN
+    max_area = 2 * float(np.median(reference["area"][s])) if s.any() else 1.5e-4
+    screen = triangle_faces(*subdivide(*screen, max_area))
+    keep = ~s
+    out = {k: np.concatenate([reference[k][keep], screen[k]]) for k in ("center", "normal", "area")}
+    out["group"] = np.concatenate([reference["group"][keep], np.full(len(screen["area"]), SCREEN, np.uint8)])
+    out["cp"] = np.full(len(out["area"]), np.nan, np.float32)
+    return out
+
+
+# --- neural fields (Transolver-lite, trained by field_worker.py, evaluated here with numpy) ---------
+
+N_FEATURES = 16  # position 3, normal 3, group one-hot 4 (screen, helmet, rider, bike), params 5, distance 1
+
+
+def face_features(f: dict, x: np.ndarray) -> np.ndarray:
+    """Per-face inputs of a neural field for the faces of f that are not ground: position,
+    normal, group one-hot, the design's scaled parameters (x, same for every face) and the
+    distance to the nearest screen face."""
+    keep = f["group"] != GROUND
+    c, n, g = f["center"][keep], f["normal"][keep], f["group"][keep]
+    scr = f["center"][f["group"] == SCREEN]
+    dist = cKDTree(scr).query(c)[0] if len(scr) else np.ones(len(c))
+    return np.c_[c, n, np.eye(5)[g][:, 1:], np.repeat(np.asarray(x, float)[None], len(c), 0), dist].astype(np.float32)
+
+
+def _layer_norm(h, w, b, eps=1e-5):
+    mu = h.mean(-1, keepdims=True)
+    var = ((h - mu) ** 2).mean(-1, keepdims=True)
+    return (h - mu) / np.sqrt(var + eps) * w + b
+
+
+def _gelu(h):
+    from scipy.special import erf
+    return 0.5 * h * (1 + erf(h / np.sqrt(2)))
+
+
+def _softmax(h, axis):
+    h = h - h.max(axis, keepdims=True)
+    e = np.exp(h)
+    return e / e.sum(axis, keepdims=True)
+
+
+class NeuralField:
+    """A trained Transolver-lite (weights as exported by field_worker.py) evaluated with numpy:
+    the API needs no PyTorch to predict."""
+
+    def __init__(self, w: dict[str, np.ndarray]) -> None:
+        self.w = {k: np.asarray(v, np.float32) for k, v in w.items()
+                  if np.asarray(v).dtype.kind in "fiu" and not k.startswith("pred_")}
+        self.heads = int(self.w["heads"])
+        self.layers = sum(1 for k in self.w if k.startswith("blocks.") and k.endswith(".n1.weight"))
+
+    def _lin(self, h, name):
+        return h @ self.w[name + ".weight"].T + self.w[name + ".bias"]
+
+    def predict(self, feats: np.ndarray) -> np.ndarray:
+        w = self.w
+        h = (feats - w["x_mu"]) / w["x_sd"]
+        h = self._lin(_gelu(self._lin(h, "pre.0")), "pre.2")
+        n, dim = h.shape
+        dh = dim // self.heads
+        for i in range(self.layers):
+            p = f"blocks.{i}."
+            z = _layer_norm(h, w[p + "n1.weight"], w[p + "n1.bias"])
+            f = self._lin(z, p + "att.inp").reshape(n, self.heads, dh).transpose(1, 0, 2)  # H N dh
+            s = _softmax((f @ w[p + "att.slice.weight"].T + w[p + "att.slice.bias"])
+                         / np.maximum(w[p + "att.temp"].reshape(self.heads, 1, 1), 0.05), -1)  # H N M
+            tok = (s.transpose(0, 2, 1) @ f) / (s.sum(1)[:, :, None] + 1e-5)  # H M dh
+            q, k, v = np.split(tok @ w[p + "att.qkv.weight"].T, 3, axis=-1)
+            tok = _softmax(q @ k.transpose(0, 2, 1) / np.sqrt(dh), -1) @ v
+            y = (s @ tok).transpose(1, 0, 2).reshape(n, dim)
+            h = h + self._lin(y, p + "att.out")
+            z = _layer_norm(h, w[p + "n2.weight"], w[p + "n2.bias"])
+            h = h + self._lin(_gelu(self._lin(z, p + "mlp.0")), p + "mlp.2")
+        h = _layer_norm(h, w["head.0.weight"], w["head.0.bias"])
+        return self._lin(h, "head.1")[:, 0] * float(w["y_sd"]) + float(w["y_mu"])

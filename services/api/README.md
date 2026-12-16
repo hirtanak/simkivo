@@ -11,7 +11,7 @@ FastAPI backend. It provides:
 
 ```bash
 SIMKIVO_CLUSTERS=examples/clusters.yaml SIMKIVO_DATA=var \
-SIMKIVO_OLLAMA_URL=http://OLLAMA_HOST:11434 SIMKIVO_LLM_MODEL=qwen3.5:35b-a3b-q4_K_M \
+SIMKIVO_OLLAMA_URL=http://OLLAMA_HOST:11434 SIMKIVO_LLM_MODEL=qwen4-ja:35b-a3b-iq4xs \
 uv run simkivo-api                      # 127.0.0.1:8000
 uv run simkivo-api user add NAME        # logins: add | passwd | delete | list
 uv run simkivo-api token create NAME    # API tokens: create | list | revoke

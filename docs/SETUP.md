@@ -97,10 +97,25 @@ The cluster only needs SSH access. Nothing on the cluster connects back to the s
 | Item | Requirement |
 |---|---|
 | Software | [Ollama](https://ollama.com) |
-| Model | The default `qwen3.5:35b-a3b-q4_K_M` is a 22 GB download and needs about 24 GB of free GPU or unified memory. Any Ollama model with tool calling can be chosen per chat |
+| Model | The default `qwen4-ja:35b-a3b-iq4xs` is a 32 GB download (two GGUF files) and takes about 32 GB of GPU or unified memory when loaded. It is not in the Ollama library: build it once as below. `qwen3.5:35b-a3b-q4_K_M` (`ollama pull`, about 24 GB) is simpler but answers fewer CAE tasks correctly. Any Ollama model with tool calling can be chosen per chat |
 | Placement | The same machine as the server (simplest), or another machine on the LAN |
 
 Without an LLM, everything except the Chat page works.
+
+**The default local model.** `qwen4-ja:35b-a3b-iq4xs` is the community build [mattyatea/Qwen4-35B-A3B-UD-IQ4_XS-JA-NoZhLeak-GGUF](https://huggingface.co/mattyatea/Qwen4-35B-A3B-UD-IQ4_XS-JA-NoZhLeak-GGUF) (Apache 2.0) of Qwen4-35B-A3B: it cannot write simplified Chinese or Hangul into Japanese answers and otherwise behaves like Qwen4. On the [LLM bench](BENCH.md) it passed 60/72 Japanese and 63/72 English trials, against 38 and 35 for `qwen3.5:35b-a3b-q4_K_M` ([results](https://github.com/hirtanak/simkivo/wiki/Local-LLM-Upgrade-Benchmark)). It needs Ollama 0.40.21 or later. Import it once on the LLM host:
+
+```bash
+hf download mattyatea/Qwen4-35B-A3B-UD-IQ4_XS-JA-NoZhLeak-GGUF --include "*-of-00002.gguf" --local-dir ~/models/qwen4-ja
+cat > ~/models/qwen4-ja/Modelfile <<'MF'
+FROM ./Qwen4-35B-A3B-UD-IQ4_XS-JA-NoZhLeak-00001-of-00002.gguf
+RENDERER qwen4
+PARSER qwen4
+PARAMETER min_p 0.05
+MF
+cd ~/models/qwen4-ja && ollama create qwen4-ja:35b-a3b-iq4xs -f Modelfile
+```
+
+`min_p` must stay at 0.01 or more (or `top_k` at 40 or less): that is what keeps the removed tokens out of the answer. Japanese answers still contain some English words (about 1 trial in 5).
 
 **Offline and online LLMs.** `SIMKIVO_LLM_MODE` decides where chat conversations may go:
 
@@ -140,7 +155,7 @@ chmod 600 local.env
 |---|---|---|
 | `SIMKIVO_ALLOW` | `127.0.0.1/32,::1/128` | Comma-separated CIDRs that may connect to the dashboard. Add your LAN, for example `127.0.0.1/32,::1/128,192.168.1.0/24`, or single client addresses. Other sources are refused and logged |
 | `SIMKIVO_OLLAMA_URL` | `http://localhost:11434` | Ollama endpoint, for example `http://192.168.1.20:11434` |
-| `SIMKIVO_LLM_MODEL` | `qwen3.5:35b-a3b-q4_K_M` | Default local chat model |
+| `SIMKIVO_LLM_MODEL` | `qwen4-ja:35b-a3b-iq4xs` | Default local chat model (built from a GGUF, see section 2, LLM host); `qwen3.5:35b-a3b-q4_K_M` is the simpler choice that `ollama pull` fetches |
 | `SIMKIVO_LLM_MAX_TOKENS` | `16000` | Longest answer a local model may generate (Ollama `num_predict`); stops a model that keeps repeating itself |
 | `SIMKIVO_LLM_MODE` | `offline` | `offline`, `online` or `hybrid` (see section 2, LLM host) |
 | `SIMKIVO_CLAUDE_MODEL` / `SIMKIVO_CLAUDE_EFFORT` | `claude-opus-5-5` / `medium` | Claude model and effort (`low` to `max`) for online chats |

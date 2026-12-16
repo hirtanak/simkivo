@@ -59,7 +59,7 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-DEFAULT_MODEL = os.environ.get("SIMKIVO_LLM_MODEL", "qwen3.5:35b-a3b-q4_K_M")
+DEFAULT_MODEL = os.environ.get("SIMKIVO_LLM_MODEL", "qwen4-ja:35b-a3b-iq4xs")
 
 
 def default_kind() -> str:

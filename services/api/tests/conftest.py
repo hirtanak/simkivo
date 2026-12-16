@@ -85,10 +85,12 @@ class FakeCluster:
 USER, PASSWORD = "tester", "correct horse battery"
 
 
-def add_user(data_dir: Path, name: str = USER, password: str = PASSWORD) -> None:
+def add_user(data_dir: Path, name: str = USER, password: str = PASSWORD, role: str = "member") -> None:
     data_dir.mkdir(parents=True, exist_ok=True)
-    Auth(Database(f"sqlite:///{data_dir / 'simkivo.db'}"), load_secret(data_dir)).set_password(
-        name, password, create=True)
+    auth = Auth(Database(f"sqlite:///{data_dir / 'simkivo.db'}"), load_secret(data_dir))
+    auth.set_password(name, password, create=True)
+    if role != "member":
+        auth.update_user(name, role=role)
 
 
 class LoggedInClient(TestClient):
@@ -111,14 +113,14 @@ def make_client(tmp_path):
     clusters.write_text("clusters:\n  dev:\n    scheduler: slurm\n    transport: {type: local}\n")
 
     def factory(result_dir: Path | None, final=JobState.COMPLETED, llm=None, reason=None,
-                cloud_loader=None):
+                cloud_loader=None, admin=False):
         fake = FakeCluster(result_dir, final, reason)
 
         def runner_factory(db, config, data_dir, broker):
             return Runner(db, config, data_dir, broker, cluster_factory=lambda name: fake)
 
         if not (tmp_path / "data" / "simkivo.db").exists():
-            add_user(tmp_path / "data")
+            add_user(tmp_path / "data", role="admin" if admin else "member")
         app = create_app(tmp_path / "data", str(clusters), runner_factory=runner_factory,
                          llm_factory=llm, cloud_loader=cloud_loader)
         return LoggedInClient(app), fake

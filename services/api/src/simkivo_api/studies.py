@@ -636,8 +636,7 @@ class Studies:
         planned = self.plan(owner, study_id, kind, {**spec, "include_baseline": include_baseline},
                             parent_trial_id)
         spec = {**planned["spec"], "cluster": cluster, "ntasks": ntasks, "options": options or {}}
-        if cluster not in self.runner.config.clusters:
-            raise ValueError(f"unknown cluster {cluster!r} (known: {', '.join(self.runner.config.clusters)})")
+        self.runner.require_cluster(owner, cluster)
         self.runner.check_ranks(cluster, ntasks)
         base = spec.get("base_run_id")
         # validate everything before the first run is queued

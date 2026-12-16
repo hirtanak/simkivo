@@ -92,7 +92,7 @@ See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant
 - **Resume needs a restartable job script.** Only the transient motorBike (DDES) continues a stopped job from its last checkpoint; other products are retried from scratch.
 - **Study budgets in money need a price.** The cost limit applies to clusters with `price_per_core_hour`; elsewhere only the run limit applies.
 - **Trusted network only.** Simkivo is designed for a trusted internal network. It is not hardened for direct exposure to the Internet (see [SECURITY.md](SECURITY.md)).
-- **No per-user cluster permissions.** Every logged-in user can use every configured cluster. Runs, studies and chats are private to their owner unless a study (or a study's chat) is shared.
+- **Clusters are open unless restricted.** Every logged-in user can use a cluster until an administrator or the cluster's manager restricts it to its members (Clusters page, **Access**). Runs, studies and chats are private to their owner unless a study (or a study's chat) is shared. The browser terminal still logs everyone in as the cluster's admin user.
 - **Single sign-on tested with Keycloak.** OIDC follows the standard and was verified with Keycloak 26; Microsoft Entra ID and others are expected to work but have not been tried.
 - **MCP clients.** The MCP server was tested with its own client (`simkivo-mcp`) and the protocol's handshake, tools, resources and prompts; connect other clients with care and give them `read` tokens unless they should propose runs.
 - **LLM prompt injection.** Text that the chat assistant reads, such as run labels, could try to steer it. Submitting and cancelling jobs always stop for your approval, which limits the impact, but the risk is inherent to LLM agents.

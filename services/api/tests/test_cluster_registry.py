@@ -5,7 +5,7 @@ SSH = {"scheduler": "slurm", "transport": {"type": "ssh", "host": "10.0.0.5", "u
 
 
 def test_add_update_delete_and_reload(make_client, tmp_path):
-    client, _ = make_client(None)
+    client, _ = make_client(None, admin=True)
     with client:
         r = client.post("/api/clusters", json={"name": "azure-hpc", "config": SSH})
         assert r.status_code == 201, r.text
@@ -37,7 +37,7 @@ def test_add_update_delete_and_reload(make_client, tmp_path):
 
 
 def test_rules(make_client):
-    client, _ = make_client(None)
+    client, _ = make_client(None, admin=True)
     with client:
         bad_name = client.post("/api/clusters", json={"name": "Azure_HPC", "config": SSH})
         assert bad_name.status_code == 422
@@ -52,7 +52,7 @@ def test_rules(make_client):
 
 
 def test_busy_cluster_cannot_change(make_client):
-    client, _ = make_client(None)
+    client, _ = make_client(None, admin=True)
     with client:
         client.post("/api/clusters", json={"name": "c1", "config": {"scheduler": "slurm",
                                                                      "transport": {"type": "local"}}})

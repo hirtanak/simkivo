@@ -143,6 +143,8 @@ class TerminalService:
         self.db, self.config, self.registry, self.runner = db, config, registry, runner
         self.auth, self.cloud, self.autostop = auth, cloud, autostop
         self.settings = settings or Settings.from_env()
+        # (user, cluster) -> may the user use it (set by the app; None = everyone may)
+        self.may_use: Any = None
         self.dir = data_dir / "terminal"
         self._tickets: dict[str, Target] = {}
         self._open: dict[str, tuple[str, str]] = {}  # session id -> (user, cluster)
@@ -160,6 +162,9 @@ class TerminalService:
     def allowed(self, user: str) -> bool:
         return self.settings.enabled and user in self.settings.users
 
+    def _may_use(self, user: str, cluster: str) -> bool:
+        return self.may_use is None or self.may_use(user, cluster)
+
     def eligible(self, name: str) -> bool:
         cfg = self.config.clusters.get(name)
         if cfg is None or cfg.transport.type != "ssh":
@@ -172,7 +177,8 @@ class TerminalService:
     def info(self, user: str) -> dict[str, Any]:
         ok = self.allowed(user)
         return {"enabled": ok,
-                "clusters": [n for n in self.config.clusters if self.eligible(n)] if ok else [],
+                "clusters": [n for n in self.config.clusters
+                             if self.eligible(n) and self._may_use(user, n)] if ok else [],
                 "record_days": self.settings.record_days,
                 "idle_minutes": self.settings.idle_s / 60, "max_hours": self.settings.max_s / 3600,
                 "open": sum(1 for u, _ in self._open.values() if u == user)}
@@ -189,7 +195,7 @@ class TerminalService:
                      node: str = "scheduler") -> dict[str, Any]:
         if not self.allowed(user):
             raise TerminalError(403, "the terminal is not enabled for this login")
-        if not self.eligible(cluster):
+        if not self.eligible(cluster) or not self._may_use(user, cluster):
             raise TerminalError(404, f"no terminal for cluster {cluster!r}")
         self._limits(user)
         cfg = self.config.clusters[cluster]

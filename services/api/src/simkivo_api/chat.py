@@ -199,7 +199,7 @@ class Toolbox:
         self.chat_id = chat.id if chat else None
         self.study_id = chat.study_id if chat else None
         products = list(PRODUCTS)
-        clusters = list(runner.config.clusters)
+        clusters = runner.clusters_for(owner)
         params_any = {"type": "object", "description": "parameter values; omitted keys keep defaults"}
         self.tools: dict[str, ChatTool] = {t.spec.name: t for t in [
             ChatTool(ToolSpec("get_product", "Parameter schema, solver options and KPI meaning of a product.",
@@ -734,8 +734,8 @@ class Toolbox:
             try:
                 params, options = self._resolve(a["product"], a.get("params"), a.get("options"),
                                                 a.get("base_run_id"))
-                if a.get("cluster") in self.runner.config.clusters:
-                    self.runner.check_ranks(a["cluster"], a.get("ntasks", 4))
+                self.runner.require_cluster(self.owner, a.get("cluster", ""))
+                self.runner.check_ranks(a["cluster"], a.get("ntasks", 4))
             except (ValidationError, ValueError) as e:
                 return {"error": str(e)}
             base = self._run(a["base_run_id"]) if a.get("base_run_id") else None
@@ -759,8 +759,8 @@ class Toolbox:
                     planned = self.studies.plan(self.owner, study.id, a["kind"], a["spec"],
                                                 a.get("parent_trial_id"))
                     patches, spec = planned["designs"], planned["spec"]
-                if a.get("cluster") in self.runner.config.clusters:
-                    self.runner.check_ranks(a["cluster"], a.get("ntasks", 4))
+                self.runner.require_cluster(self.owner, a.get("cluster", ""))
+                self.runner.check_ranks(a["cluster"], a.get("ntasks", 4))
             except (ValidationError, ValueError, KeyError) as e:
                 return {"error": str(e)}
             n = len(patches) + bool(a.get("include_baseline"))
@@ -835,14 +835,15 @@ turn started: call get_study for current numbers. Trials so far:
 """
 
 
-def system_prompt(runner: Runner, study: str = "") -> str:
+def system_prompt(runner: Runner, study: str = "", owner: str | None = None) -> str:
     products = "\n".join(f"- {p.name}: {p.title} (solver {p.solver}); KPIs: "
                          + ", ".join(f"{k} [{u or '-'}] " + (f"{b} is better" if b != "none"
                                                              else "diagnostic")
                                      for k, u, b in p.kpi_columns)
                          for p in PRODUCTS.values())
-    clusters = "\n".join(f"- {n}: {c.scheduler}, {c.description}"
-                         for n, c in runner.config.clusters.items())
+    names = runner.clusters_for(owner) if owner is not None else list(runner.config.clusters)
+    clusters = "\n".join(f"- {n}: {runner.config.clusters[n].scheduler}, "
+                         f"{runner.config.clusters[n].description}" for n in names)
     return f"""You are the simulation engineer inside the simkivo dashboard. You design products,
 run crash and CFD simulations on HPC clusters, and explain the results.
 
@@ -1159,7 +1160,7 @@ class ChatService:
         chat = self.store.get(chat_id)
         toolbox, suffix = self._toolbox(chat)
         specs = [t.spec for t in toolbox.tools.values()]
-        system = system_prompt(self.runner, study_context(toolbox)) + suffix
+        system = system_prompt(self.runner, study_context(toolbox), chat.owner_id) + suffix
         try:
             for _ in range(MAX_STEPS):
                 chat = self._set_status(self.store.get(chat_id), "thinking")

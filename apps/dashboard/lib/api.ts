@@ -74,6 +74,10 @@ export interface Cluster {
   source: "yaml" | "db";
   auto_stop_idle_minutes: number | null;
   cloud_status: CloudStatus | null;
+  /** the signed-in user's role on it: user runs on it; manager and admin also manage it */
+  role: "user" | "manager" | "admin";
+  /** only its members (and administrators) see it */
+  restricted: boolean;
 }
 
 export interface CloudProvisionerInfo {

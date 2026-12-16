@@ -734,6 +734,8 @@ class Toolbox:
             try:
                 params, options = self._resolve(a["product"], a.get("params"), a.get("options"),
                                                 a.get("base_run_id"))
+                if a.get("cluster") in self.runner.config.clusters:
+                    self.runner.check_ranks(a["cluster"], a.get("ntasks", 4))
             except (ValidationError, ValueError) as e:
                 return {"error": str(e)}
             base = self._run(a["base_run_id"]) if a.get("base_run_id") else None
@@ -757,6 +759,8 @@ class Toolbox:
                     planned = self.studies.plan(self.owner, study.id, a["kind"], a["spec"],
                                                 a.get("parent_trial_id"))
                     patches, spec = planned["designs"], planned["spec"]
+                if a.get("cluster") in self.runner.config.clusters:
+                    self.runner.check_ranks(a["cluster"], a.get("ntasks", 4))
             except (ValidationError, ValueError, KeyError) as e:
                 return {"error": str(e)}
             n = len(patches) + bool(a.get("include_baseline"))

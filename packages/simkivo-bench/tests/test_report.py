@@ -29,3 +29,14 @@ def test_header_rows_become_theads_without_backtracking():
     t0 = time.monotonic()
     assert _theads(bad) == bad
     assert time.monotonic() - t0 < 1.0
+
+
+def test_speed_per_call_from_the_usage_records():
+    from simkivo_bench.report import speed
+    transcript = [{"role": "user", "ts": "2026-12-16T00:00:00+00:00"},
+                  {"role": "assistant", "ts": "2026-12-16T00:00:10+00:00"}]
+    calls = [{"output_tokens": 100, "latency_ms": 2000}, {"output_tokens": 300, "latency_ms": 3000},
+             {"output_tokens": 0, "latency_ms": 500}]  # an empty answer does not count
+    tr = {"transcript": transcript, "usage": {"output_tokens": 400}, "score": {"passed": True}}
+    assert speed([tr | {"llm_calls": calls}])["call_tok_per_s_p50"] == 50.0  # median of 50 and 100 (lower)
+    assert speed([tr])["call_tok_per_s_p50"] is None  # trials recorded before the usage records

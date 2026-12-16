@@ -638,6 +638,7 @@ class Studies:
         spec = {**planned["spec"], "cluster": cluster, "ntasks": ntasks, "options": options or {}}
         if cluster not in self.runner.config.clusters:
             raise ValueError(f"unknown cluster {cluster!r} (known: {', '.join(self.runner.config.clusters)})")
+        self.runner.check_ranks(cluster, ntasks)
         base = spec.get("base_run_id")
         # validate everything before the first run is queued
         designs = [(patch, *resolve_design(self.db, owner, st.product, patch, options, base,

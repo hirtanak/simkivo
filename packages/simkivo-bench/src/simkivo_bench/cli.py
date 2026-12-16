@@ -246,7 +246,7 @@ async def run_bench(a) -> Path:
         print("warning: no oracle for this cluster; run `simkivo-bench oracle` first", flush=True)
     elif not oracle_data["ok"]:
         sys.exit("the oracle failed on this cluster: fix the environment before benchmarking models")
-    limits = Limits(max_cost_usd=a.max_cost)
+    limits = Limits(max_cost_usd=a.max_cost, max_runs=a.max_runs)
     rd.event(kind="session_start", pending=len(todo), predicted_wall_s=pred["wall_seconds"],
              predicted_cost=pred["cost_usd_by_provider"])
     paused: set[str] = set()
@@ -396,6 +396,8 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--utterances", type=int, help="first N utterances per pattern (default: all)")
     r.add_argument("--repeat", type=int, default=1)
     r.add_argument("--max-cost", type=float, default=3.0, help="per trial, USD")
+    r.add_argument("--max-runs", type=int, default=10,
+                   help="runs one trial may submit; more ends the trial (run limit)")
     r.add_argument("--budget", help="spending cap per provider over the whole run, e.g. anthropic=100,openai=100")
     r.add_argument("--out")
     r.add_argument("--resume", help="run directory to continue")

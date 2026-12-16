@@ -139,6 +139,22 @@ def test_pbs_qstat_json(state, exit_status, expected, reason):
     assert (st.state, st.reason) == (expected, reason)
 
 
+async def test_jobs_that_can_never_start():
+    line = "JobId=9 JobState=PENDING Reason=PartitionConfig ExitCode=0:0 NodeList=(null)"
+    st = await make_cluster("slurm", FakeTransport([("scontrol", ok(line))])).wait("9", poll=0)
+    assert (st.state, st.reason) == (JobState.PENDING, "unsatisfiable")
+    line = "JobId=9 JobState=PENDING Reason=Resources ExitCode=0:0 NodeList=(null)"
+    st = await make_cluster("slurm", FakeTransport([("scontrol", ok(line))])).status("9")
+    assert st.reason is None  # waits for nodes that exist: an ordinary queue
+
+    info = {"job_state": "Q", "comment": "Can Never Run: Insufficient amount of resource: ncpus "
+            "(R: 16 A: 4 T: 4)"}
+    st = parse_qstat_json("123", json.dumps({"Jobs": {"123.pbs-dev": info}}))
+    assert (st.state, st.reason) == (JobState.PENDING, "unsatisfiable")
+    info["comment"] = "Not Running: Insufficient amount of resource: ncpus"
+    assert parse_qstat_json("123", json.dumps({"Jobs": {"123.pbs-dev": info}})).reason is None
+
+
 async def test_wait_until_terminal():
     states = iter(["PENDING", "RUNNING", "COMPLETED"])
 

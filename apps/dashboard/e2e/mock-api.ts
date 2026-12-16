@@ -38,6 +38,8 @@ export class MockApi {
     server_schema: { type: "object", properties: { region: { type: "string", title: "Region", default: "japaneast" } } },
     cluster_schema: { type: "object", properties: { scheduler: { type: "string", title: "Scheduler", enum: ["slurm", "pbs"], default: "slurm" } } } }];
   cloudClusters: Json[] = [];
+  /** cluster name -> its access rules (PUT /clusters/{name}/access) */
+  access: Record<string, Json> = {};
   operations: Json[] = [];
   terminal: Json = { enabled: false, clusters: [], record_days: 30, idle_minutes: 30, max_hours: 8, open: 0 };
   tokens: Json[] = [];
@@ -111,7 +113,12 @@ export class MockApi {
     if (path === "/clusters") return ok([
       { name: "dev-slurm", scheduler: "slurm", provider: "onprem", description: "test", host: "127.0.0.1",
         defaults: { queue: null, walltime: "00:30:00" }, price_per_core_hour: null, max_tasks_per_node: 8 },
-      ...this.cloudClusters]);
+      ...this.cloudClusters].map((c) => ({ role: this.role === "admin" ? "admin" : "user",
+                                           restricted: !!(this.access[c.name as string]?.restricted), ...c })));
+    if ((g = m(/^\/clusters\/([\w-]+)\/access$/))) {
+      if (method === "PUT") this.access[g[1]] = body;
+      return ok(this.access[g[1]] ?? { restricted: false, members: [] });
+    }
     if (path === "/cloud") return ok({ provisioners: this.provisioners, servers: this.servers });
     if (path === "/cloud/accounts") return ok([{ id: "00000000-0000-0000-0000-000000000000", name: "Test subscription", default: true, state: "Enabled" }]);
     if (path === "/cloud/preflight") return ok([{ name: "Login", ok: true, detail: "ok", fix: "" }]);

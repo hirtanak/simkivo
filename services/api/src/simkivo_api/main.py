@@ -52,6 +52,7 @@ from .auth import COOKIE, CSRF_HEADER, SESSION_TTL_S, Auth, load_secret
 from .autostop import AutoStop
 from .chat import MCP, ChatService, default_kind, default_model
 from .cloud import CloudService
+from .cluster_access import ClusterPolicy
 from .clusters import ClusterRegistry
 from .db import ChatSession, ChatStore, Database, LlmUsage, Run, Study
 from .events import Broker
@@ -171,6 +172,17 @@ class StudyMember(BaseModel):
     role: str = Field(pattern="^(viewer|editor)$")
 
 
+class ClusterMemberIn(BaseModel):
+    type: str = Field(pattern="^(user|group)$")
+    principal: str = Field(min_length=1, max_length=200)
+    role: str = Field(pattern="^(user|manager)$")
+
+
+class ClusterAccessIn(BaseModel):
+    restricted: bool = False
+    members: list[ClusterMemberIn] = Field(default_factory=list, max_length=200)
+
+
 class StudyMembers(BaseModel):
     members: list[StudyMember] = Field(default_factory=list, max_length=200)
 
@@ -281,6 +293,11 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         app.state.auth = Auth(db, load_secret(data_dir))
         app.state.studies.groups_of = app.state.auth.groups
         app.state.studies.users_in = app.state.auth.users_in
+        auth = app.state.auth
+        app.state.cluster_access = ClusterPolicy(
+            db, lambda u: (x := auth.get_user(u)) is not None and x.role == "admin", auth.groups)
+        runner.may_use = app.state.cluster_access.can_use
+        app.state.clusters.on_delete = app.state.cluster_access.forget
         broker.readers = app.state.studies.readers
         chats.groups_of = app.state.auth.groups
         # SIMKIVO_AUTH: password | oidc | both (default: both when OIDC is configured)
@@ -290,6 +307,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         app.state.terminal = TerminalService(db, config, app.state.clusters, runner,
                                              app.state.auth, data_dir, cloud=app.state.cloud,
                                              autostop=app.state.autostop)
+        app.state.terminal.may_use = app.state.cluster_access.can_use
         app.state.audit = Audit(db)
         app.state.tokens = Tokens(db)
         app.state.data_dir = data_dir
@@ -571,9 +589,34 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                            for c in checks + optional]}
         return JSONResponse(body, status_code=200 if ready else 503)
 
+    def require_admin(request: Request, user: UserDep) -> str:
+        u = request.app.state.auth.get_user(user)
+        if u is None or u.role != "admin":
+            raise HTTPException(403, "administrators only")
+        return user
+
+    AdminDep = Annotated[str, Depends(require_admin)]
+
+    def _access(request: Request):
+        return request.app.state.cluster_access
+
+    def _need(request: Request, user: str, name: str, need: str = "user") -> str:
+        """The user's role on a cluster, or 404 (may not use it, or no such cluster) / 403."""
+        if name not in request.app.state.config.clusters:
+            raise HTTPException(404, "cluster not found")
+        try:
+            return _access(request).require(user, name, need)
+        except KeyError as e:
+            raise HTTPException(404, "cluster not found") from e
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
+
     @app.get("/api/clusters")
-    def clusters(request: Request) -> list[dict]:
-        return [{"name": n, "scheduler": c.scheduler, "provider": c.provider,
+    def clusters(request: Request, user: UserDep) -> list[dict]:
+        acc = _access(request)
+        roles = {n: acc.role(user, n) for n in request.app.state.config.clusters}
+        return [{"name": n, "role": roles[n], "restricted": acc.get(n)["restricted"],
+                 "scheduler": c.scheduler, "provider": c.provider,
                  "description": c.description, "defaults": c.defaults.model_dump(),
                  "host": getattr(c.transport, "host", "local"),
                  "price_per_core_hour": c.price_per_core_hour,
@@ -584,7 +627,24 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                  # cloud clusters: last seen state and idle time (None on-premises)
                  "cloud_status": request.app.state.autostop.status(n),
                  "terminals": request.app.state.terminal.open_counts().get(n, 0)}
-                for n, c in request.app.state.config.clusters.items()]
+                for n, c in request.app.state.config.clusters.items() if roles[n] is not None]
+
+    @app.get("/api/clusters/{name}/access")
+    def cluster_access(name: str, request: Request, user: UserDep) -> dict:
+        """Who may use and manage the cluster (its managers and administrators)."""
+        _need(request, user, name, "manager")
+        return _access(request).get(name)
+
+    @app.put("/api/clusters/{name}/access")
+    def set_cluster_access(name: str, body: ClusterAccessIn, request: Request, user: UserDep) -> dict:
+        _need(request, user, name, "manager")
+        audit_note(request, restricted=body.restricted,
+                   members=[f"{m.type}:{m.principal}:{m.role}" for m in body.members])
+        try:
+            return _access(request).set(user, name, body.restricted,
+                                        [m.model_dump() for m in body.members])
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
 
     def _registry_call(fn, *args):
         try:
@@ -597,8 +657,9 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             raise HTTPException(422, str(e)) from e
 
     @app.get("/api/clusters/{name}/config")
-    def cluster_config(name: str, request: Request) -> dict:
+    def cluster_config(name: str, request: Request, user: UserDep) -> dict:
         """The full settings (for editing). Holds paths and host names, never key material."""
+        _need(request, user, name, "manager")
         reg = request.app.state.clusters
         source = _registry_call(reg.source, name)
         rec = reg.record(name)
@@ -627,7 +688,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         return {"provisioners": out, "servers": [x.to_dict() for x in _cloud(request).servers()]}
 
     @app.get("/api/cloud/accounts")
-    async def cloud_accounts(request: Request, kind: str = "azure-cyclecloud") -> list[dict]:
+    async def cloud_accounts(request: Request, _: AdminDep, kind: str = "azure-cyclecloud") -> list[dict]:
         """Subscriptions the server's cloud login can use (for the wizard to choose from)."""
         p = _registry_call(_cloud(request).provisioner, kind)
         try:
@@ -636,7 +697,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             raise HTTPException(422, str(e)) from e
 
     @app.post("/api/cloud/preflight")
-    async def cloud_preflight(body: CloudSpec, request: Request) -> list[dict]:
+    async def cloud_preflight(body: CloudSpec, request: Request, _: AdminDep) -> list[dict]:
         """Read-only checks (login, permissions, quota, terms)."""
         p = _registry_call(_cloud(request).provisioner, body.kind)
         try:
@@ -646,7 +707,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         return [vars(c) for c in checks]
 
     @app.post("/api/cloud/plan")
-    async def cloud_plan(body: CloudPlan, request: Request) -> dict:
+    async def cloud_plan(body: CloudPlan, request: Request, _: AdminDep) -> dict:
         """What would be created and what it costs per hour, for the user to approve."""
         svc = _cloud(request)
         server = None
@@ -665,7 +726,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             raise HTTPException(422, e.errors(include_url=False)) from e
 
     @app.post("/api/cloud/servers", status_code=202)
-    async def cloud_create_server(body: CloudCreate, request: Request, user: UserDep) -> dict:
+    async def cloud_create_server(body: CloudCreate, request: Request, user: AdminDep) -> dict:
         audit_note(request, target_id=body.name, kind=body.kind,
                    clusters=[c.name for c in body.clusters])
         return _registry_call(_cloud(request).create_server, user, body.kind, body.name,
@@ -683,39 +744,40 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             return {"power": "unknown"}
 
     @app.post("/api/cloud/servers/{name}/start", status_code=202)
-    async def cloud_server_start(name: str, request: Request, user: UserDep) -> dict:
+    async def cloud_server_start(name: str, request: Request, user: AdminDep) -> dict:
         return _registry_call(_cloud(request).server_power_op, user, name, "start",
                               request.app.state.runner).to_dict()
 
     @app.post("/api/cloud/servers/{name}/stop", status_code=202)
-    async def cloud_server_stop(name: str, request: Request, user: UserDep) -> dict:
+    async def cloud_server_stop(name: str, request: Request, user: AdminDep) -> dict:
         """Stops the server's clusters first, then deallocates its VM."""
         return _registry_call(_cloud(request).server_power_op, user, name, "stop",
                               request.app.state.runner).to_dict()
 
     @app.post("/api/cloud/servers/{name}/node-image", status_code=202)
-    async def cloud_build_image(name: str, request: Request, user: UserDep) -> dict:
+    async def cloud_build_image(name: str, request: Request, user: AdminDep) -> dict:
         """Build the server's node image (OpenFOAM preinstalled) for clusters created later."""
         return _registry_call(_cloud(request).build_image, user, name).to_dict()
 
     @app.delete("/api/cloud/servers/{name}", status_code=202)
-    async def cloud_delete_server(name: str, request: Request, user: UserDep) -> dict:
+    async def cloud_delete_server(name: str, request: Request, user: AdminDep) -> dict:
         return _registry_call(_cloud(request).delete_server, user, name).to_dict()
 
     @app.post("/api/cloud/servers/{name}/clusters", status_code=202)
     async def cloud_create_cluster(name: str, body: CloudClusterCreate, request: Request,
-                                   user: UserDep) -> dict:
+                                   user: AdminDep) -> dict:
         audit_note(request, target_id=body.name, server=name)
         return _registry_call(_cloud(request).create_cluster, user, name, body.name,
                               body.spec, request.app.state.runner, body.deploy_solvers).to_dict()
 
     @app.delete("/api/cloud/clusters/{name}", status_code=202)
-    async def cloud_delete_cluster(name: str, request: Request, user: UserDep) -> dict:
+    async def cloud_delete_cluster(name: str, request: Request, user: AdminDep) -> dict:
         return _registry_call(_cloud(request).delete_cluster, user, name).to_dict()
 
     @app.get("/api/clusters/{name}/disks")
-    async def cluster_disks(name: str, request: Request) -> list[dict]:
+    async def cluster_disks(name: str, request: Request, user: UserDep) -> list[dict]:
         """A cloud cluster's disks as the cloud lists them (read only)."""
+        _need(request, user, name)
         try:
             return await _cloud(request).cluster_disks(name)
         except KeyError as e:
@@ -728,6 +790,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     async def cluster_deploy_solvers(name: str, request: Request, user: UserDep,
                                      body: DeploySolvers | None = None) -> dict:
         """Copy the solver wrappers to the cluster (and install OpenCourant) as an operation."""
+        _need(request, user, name, "manager")
         return _registry_call(_cloud(request).deploy_solvers, user, name, request.app.state.runner,
                               (body or DeploySolvers()).opencourant).to_dict()
 
@@ -735,6 +798,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     async def cluster_power(name: str, action: str, request: Request, user: UserDep) -> dict:
         if action not in ("start", "stop"):
             raise HTTPException(404, "unknown action")
+        _need(request, user, name, "manager")
         return _registry_call(_cloud(request).power, user, name, action,
                               request.app.state.runner).to_dict()
 
@@ -778,19 +842,20 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         return _registry_call(_cloud(request).operation, user, op_id).to_dict()
 
     @app.post("/api/clusters", status_code=201)
-    async def add_cluster(body: ClusterIn, request: Request) -> dict:
+    async def add_cluster(body: ClusterIn, request: Request, _: AdminDep) -> dict:
         _registry_call(request.app.state.clusters.add, body.name, body.config)
         return {"name": body.name, "source": "db"}
 
     @app.put("/api/clusters/{name}")
-    async def update_cluster(name: str, body: ClusterIn, request: Request) -> dict:
+    async def update_cluster(name: str, body: ClusterIn, request: Request, user: UserDep) -> dict:
+        _need(request, user, name, "manager")
         if body.name != name:
             raise HTTPException(422, "renaming a cluster is not supported")
         _registry_call(request.app.state.clusters.update, name, body.config)
         return {"name": name, "source": "db"}
 
     @app.delete("/api/clusters/{name}", status_code=204)
-    async def delete_cluster(name: str, request: Request) -> None:
+    async def delete_cluster(name: str, request: Request, _: AdminDep) -> None:
         _registry_call(request.app.state.clusters.delete, name)
 
     def _cluster(request: Request, name: str):
@@ -799,13 +864,15 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         return request.app.state.runner.cluster(name)
 
     @app.get("/api/clusters/{name}/check")
-    async def cluster_check(name: str, request: Request) -> list[dict]:
+    async def cluster_check(name: str, request: Request, user: UserDep) -> list[dict]:
+        _need(request, user, name)
         """Readiness diagnosis (connection, scheduler, queue, workdir, solvers, MPI)."""
         return [i.to_dict() for i in await diagnose(_cluster(request, name))]
 
     @app.get("/api/clusters/{name}/state")
-    async def cluster_state(name: str, request: Request) -> dict:
+    async def cluster_state(name: str, request: Request, user: UserDep) -> dict:
         """Provider state: always READY on-prem; head node / fleet for cloud clusters."""
+        _need(request, user, name)
         try:
             return await _cluster(request, name).provider.detail()
         except (ProviderError, ValueError):
@@ -863,6 +930,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         checkpoint (products whose script can continue)."""
         run_for_change(request, run, user)
         try:
+            request.app.state.runner.require_cluster(user, run.cluster)
             if run.study_id:  # the new run counts against the study's budget
                 svc = _studies(request)
                 svc.check_budget(user, svc.get(user, run.study_id, "edit"), run.cluster, run.ntasks, 1,
@@ -935,13 +1003,6 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         return _study_call(_studies(request).set_members, user, study_id,
                            [m.model_dump() for m in body.members])
 
-    def require_admin(request: Request, user: UserDep) -> str:
-        u = request.app.state.auth.get_user(user)
-        if u is None or u.role != "admin":
-            raise HTTPException(403, "administrators only")
-        return user
-
-    AdminDep = Annotated[str, Depends(require_admin)]
 
     @app.get("/api/admin/users")
     def admin_users(request: Request, _: AdminDep) -> list[dict]:

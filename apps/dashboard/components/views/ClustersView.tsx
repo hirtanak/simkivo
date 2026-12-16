@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import SchemaForm from "@/components/SchemaForm";
 import {
-  api, openTerminal, useTerminalConfig, type CloudCheck, type CloudPlan, type CloudProvisionerInfo,
+  api, me, openTerminal, useTerminalConfig, type CloudCheck, type CloudPlan, type CloudProvisionerInfo,
   type CloudServer, type Cluster, type JsonSchema, type Operation, type TerminalSessionInfo,
 } from "@/lib/api";
 import { subscribe } from "@/lib/events";
@@ -72,6 +72,9 @@ export default function ClustersView() {
   }, [reload]);
 
   const term = useTerminalConfig();
+  // adding clusters and everything about cloud servers is for administrators
+  const [admin, setAdmin] = useState(false);
+  useEffect(() => { me().then((m) => setAdmin(m?.role === "admin")); }, []);
   const prov = cloud?.provisioners[0];
   const running = ops.filter((o) => o.state === "running");
   const awake = (clusters ?? []).filter((c) => c.cloud_status?.state === "READY");
@@ -91,7 +94,7 @@ export default function ClustersView() {
             other clusters before their first job (or after updating Simkivo).
           </p>
         </div>
-        <div className="row">
+        {admin && <div className="row">
           <button onClick={() => setPanel({ kind: "manual" })}>Add SSH cluster</button>
           {prov && (
             // everything created in the cloud through CycleCloud, apart from clusters reached over SSH
@@ -105,7 +108,7 @@ export default function ClustersView() {
                       onClick={() => setPanel({ kind: "cluster", scheduler: "pbs" })}>OpenPBS cluster</button>
             </div>
           )}
-        </div>
+        </div>}
       </div>
       {error && <p className="error">{error}</p>}
       {awake.length > 0 && (
@@ -151,7 +154,7 @@ export default function ClustersView() {
                     {s.record.allowed_ip && <span className="muted"> (open to {s.record.allowed_ip})</span>}</td>
                   <td className="secondary">{s.record.node_image_version ?? "–"}</td>
                   <td className="secondary">{ago(s.created_at)}</td>
-                  <td className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
+                  {admin ? <td className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
                     <button disabled={s.state !== "ready"} onClick={() => setPanel({ kind: "cluster", server: s })}>Add cluster</button>
                     <button disabled={s.state !== "ready"} onClick={() => start(api<Operation>(`/cloud/servers/${s.name}/start`, { method: "POST" }))}>Start</button>
                     <button disabled={s.state !== "ready"} title="Ubuntu 22.04 with OpenFOAM and Open MPI preinstalled, for clusters created afterwards: their nodes start minutes sooner"
@@ -164,7 +167,7 @@ export default function ClustersView() {
                       if (confirm(`Delete server ${s.name} and its resource group ${s.record.resource_group ?? ""}? This removes the CycleCloud VM and everything created with it.`))
                         start(api<Operation>(`/cloud/servers/${s.name}`, { method: "DELETE" }));
                     }}>Delete</button>
-                  </td>
+                  </td> : <td />}
                 </tr>
               ))}
             </tbody>
@@ -464,6 +467,79 @@ function ManualCluster({ onCancel, onDone }: { onCancel: () => void; onDone: () 
   );
 }
 
+/** Who may use (user) and manage (manager) a cluster: open to everyone, or only its members. */
+function AccessPanel({ cluster, onClose, onSaved }: { cluster: string; onClose: () => void; onSaved: () => void }) {
+  type Member = { type: "user" | "group"; principal: string; role: "user" | "manager" };
+  type Access = { restricted: boolean; members: Member[] };
+  const [acc, setAcc] = useState<Access | null>(null);
+  const [dir, setDir] = useState<{ users: { id: string; name: string }[]; groups: string[] }>({ users: [], groups: [] });
+  const [add, setAdd] = useState<Member>({ type: "user", principal: "", role: "user" });
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api<Access>(`/clusters/${cluster}/access`).then(setAcc).catch((e) => setError(String(e)));
+    api<typeof dir>("/directory").then(setDir).catch(() => {});
+  }, [cluster]);
+  async function save(next: Access) {
+    const before = acc;
+    setAcc(next);  // shown at once; put back if the server refuses it
+    try {
+      setAcc(await api<Access>(`/clusters/${cluster}/access`, { method: "PUT", body: JSON.stringify(next) }));
+      setError(""); onSaved();
+    } catch (e) { setAcc(before); setError(e instanceof Error ? e.message : String(e)); }
+  }
+  const options = add.type === "user" ? dir.users.map((u) => u.id) : dir.groups;
+  const listId = `access-${cluster}`;
+  if (!acc) return <div className="card">{error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>}</div>;
+  return (
+    <div className="stack" style={{ gap: 8, borderTop: "1px solid var(--border)", paddingTop: 10 }}>
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <b>Access</b>
+        <button className="ghost" onClick={onClose}>Close</button>
+      </div>
+      <div className="row" style={{ gap: 16 }}>
+        <label className="row" style={{ gap: 6 }}>
+          <input type="radio" name={`${listId}-mode`} checked={!acc.restricted} onChange={() => save({ ...acc, restricted: false })} />
+          Everyone signed in may run on it</label>
+        <label className="row" style={{ gap: 6 }}>
+          <input type="radio" name={`${listId}-mode`} checked={acc.restricted} onChange={() => save({ ...acc, restricted: true })} />
+          Only the members below</label>
+      </div>
+      <span className="secondary" style={{ fontSize: 13 }}>
+        Users run on the cluster and open its terminal. Managers also start and stop it, deploy solvers, change its
+        settings and this list. Administrators may do everything on every cluster. Runs already queued keep running
+        when someone is removed.
+      </span>
+      {acc.members.length > 0 && (
+        <table className="data" style={{ width: "auto" }}>
+          <tbody>
+            {acc.members.map((m) => (
+              <tr key={`${m.type}:${m.principal}`}>
+                <td className="secondary">{m.type}</td><td>{m.principal}</td>
+                <td><select aria-label={`Role of ${m.principal} on ${cluster}`} value={m.role}
+                            onChange={(e) => save({ ...acc, members: acc.members.map((x) => (x === m ? { ...x, role: e.target.value as Member["role"] } : x)) })}>
+                  <option value="user">user</option><option value="manager">manager</option></select></td>
+                <td><button className="link" onClick={() => save({ ...acc, members: acc.members.filter((x) => x !== m) })}>Remove</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="row" style={{ gap: 8 }}>
+        <select aria-label="Member type" value={add.type} onChange={(e) => setAdd({ ...add, type: e.target.value as Member["type"], principal: "" })}>
+          <option value="user">User</option><option value="group">Group</option></select>
+        <input list={listId} aria-label="Member name" placeholder={add.type === "user" ? "login name" : "group"}
+               value={add.principal} onChange={(e) => setAdd({ ...add, principal: e.target.value })} />
+        <datalist id={listId}>{options.map((o) => <option key={o} value={o} />)}</datalist>
+        <select aria-label="Member role" value={add.role} onChange={(e) => setAdd({ ...add, role: e.target.value as Member["role"] })}>
+          <option value="user">user</option><option value="manager">manager</option></select>
+        <button className="primary" disabled={!add.principal.trim()}
+                onClick={() => { save({ ...acc, members: [...acc.members, { ...add, principal: add.principal.trim() }] }); setAdd({ ...add, principal: "" }); }}>Add</button>
+      </div>
+      {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
+    </div>
+  );
+}
+
 function ClusterCard({ c, onChanged, onOperation, terminal }: {
   c: Cluster; onChanged: () => void; onOperation: (o: Promise<Operation>) => void; terminal: boolean;
 }) {
@@ -478,6 +554,8 @@ function ClusterCard({ c, onChanged, onOperation, terminal }: {
   const [error, setError] = useState("");
   const cloud = c.provider !== "onprem";
   const cs = c.cloud_status;
+  const manage = c.role === "manager" || c.role === "admin";
+  const [access, setAccess] = useState(false);
 
   useEffect(() => {
     if (cloud) api<ProviderState>(`/clusters/${c.name}/state`).then(setState).catch(() => {});
@@ -516,6 +594,8 @@ function ClusterCard({ c, onChanged, onOperation, terminal }: {
             <span className="num">walltime {c.defaults.walltime}</span>
             {c.price_per_core_hour != null && <span className="num">${c.price_per_core_hour} / core-hour</span>}
             <span className="muted">{c.source === "yaml" ? "clusters.yaml" : "added in Simkivo"}</span>
+            <span title={c.restricted ? "Only its members and administrators see this cluster" : "Every signed-in user may run on it"}>
+              {c.restricted ? "members only" : "open to everyone"}{c.role !== "user" && ` · you: ${c.role}`}</span>
           </div>
           {c.description && <div className="muted" style={{ fontSize: 13 }}>{c.description}</div>}
           {disks && disks.length > 0 && (
@@ -524,15 +604,16 @@ function ClusterCard({ c, onChanged, onOperation, terminal }: {
               Disks: {disks.map(diskLabel).join(", ")} · kept while stopped, reused when started</div>)}
         </div>
         <div className="row">
-          {cloud && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/start`, { method: "POST" }))}>Start</button>}
-          {cloud && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/stop`, { method: "POST" }))}>Stop</button>}
+          {cloud && manage && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/start`, { method: "POST" }))}>Start</button>}
+          {cloud && manage && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/stop`, { method: "POST" }))}>Stop</button>}
           {terminal && <button title="Open a shell on the scheduler node in a new tab (SSH through the CycleCloud VM; the session is recorded)"
                                onClick={() => openTerminal(c.name)}>Terminal</button>}
           <button onClick={check} disabled={busy}>{busy ? "Checking…" : "Run check"}</button>
-          <button title="Copy the solver wrappers to the cluster and install OpenCourant there"
+          {manage && <button title="Copy the solver wrappers to the cluster and install OpenCourant there"
             onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/deploy-solvers`,
-              { method: "POST", body: JSON.stringify({ opencourant: true }) }))}>Deploy solvers</button>
-          {c.source === "db" && <button className="ghost" onClick={remove}>Delete</button>}
+              { method: "POST", body: JSON.stringify({ opencourant: true }) }))}>Deploy solvers</button>}
+          {manage && <button aria-expanded={access} onClick={() => setAccess(!access)}>Access</button>}
+          {c.source === "db" && c.role === "admin" && <button className="ghost" onClick={remove}>Delete</button>}
         </div>
       </div>
       {cloud && (
@@ -547,6 +628,7 @@ function ClusterCard({ c, onChanged, onOperation, terminal }: {
             : <span className="error"> · no idle stop</span>}
         </div>
       )}
+      {access && <AccessPanel cluster={c.name} onClose={() => setAccess(false)} onSaved={onChanged} />}
       {error && <pre className="error">{error}</pre>}
       {items && (
         <>

@@ -71,6 +71,8 @@ class Runner:
         self._tasks: dict[str, asyncio.Task] = {}
         self._arrays: dict[asyncio.Task, list[str]] = {}  # job-array task -> its runs
         self._build_slots = asyncio.Semaphore(2)
+        # (user, cluster) -> may the user run on it (set by the app; None = everyone may)
+        self.may_use: Callable[[str, str], bool] | None = None
 
     # -- helpers -------------------------------------------------------------------------
 
@@ -87,6 +89,17 @@ class Runner:
                 asyncio.get_running_loop().create_task(cluster.close())
             except RuntimeError:  # no loop (CLI, tests): the transport is closed with the process
                 pass
+
+    def clusters_for(self, owner: str) -> list[str]:
+        """The clusters the user may run on."""
+        return [n for n in self.config.clusters if self.may_use is None or self.may_use(owner, n)]
+
+    def require_cluster(self, owner: str, cluster: str) -> None:
+        """ValueError unless the cluster exists and the user may run on it (one they may not
+        use is reported like an unknown one)."""
+        if cluster not in self.config.clusters or (self.may_use is not None
+                                                   and not self.may_use(owner, cluster)):
+            raise ValueError(f"unknown cluster {cluster!r} (known: {', '.join(self.clusters_for(owner))})")
 
     def run_dir(self, run_id: str) -> Path:
         return self.data_dir / "runs" / run_id
@@ -108,8 +121,7 @@ class Runner:
         p = PRODUCTS.get(product)
         if p is None:
             raise ValueError(f"unknown product {product!r} (known: {', '.join(PRODUCTS)})")
-        if cluster not in self.config.clusters:
-            raise ValueError(f"unknown cluster {cluster!r} (known: {', '.join(self.config.clusters)})")
+        self.require_cluster(owner, cluster)
         if not 1 <= ntasks <= 4096:
             raise ValueError("ntasks must be between 1 and 4096")
         have = self.config.clusters[cluster].solvers

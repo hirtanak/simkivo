@@ -82,7 +82,7 @@ def loader(kind, workdir):
 
 def test_server_and_cluster_lifecycle(make_client, monkeypatch):
     monkeypatch.setattr("simkivo_api.cloud.CloudService.kinds", staticmethod(lambda: ["fake"]))
-    client, _ = make_client(None, cloud_loader=loader)
+    client, _ = make_client(None, cloud_loader=loader, admin=True)
     with client:
         info = client.get("/api/cloud").json()
         assert info["provisioners"][0]["kind"] == "fake" and info["servers"] == []
@@ -127,7 +127,7 @@ def test_server_and_cluster_lifecycle(make_client, monkeypatch):
 def test_failed_operation_keeps_details_in_the_log(make_client, monkeypatch):
     FakeProvisioner.fail_cluster = True
     try:
-        client, _ = make_client(None, cloud_loader=loader)
+        client, _ = make_client(None, cloud_loader=loader, admin=True)
         with client:
             op = client.post("/api/cloud/servers", json={"kind": "fake", "name": "lab", "spec": {}}).json()
             wait_op(client, op["id"])
@@ -141,21 +141,21 @@ def test_failed_operation_keeps_details_in_the_log(make_client, monkeypatch):
 
 
 def test_restart_marks_running_operations_interrupted(make_client):
-    client, _ = make_client(None, cloud_loader=loader)
+    client, _ = make_client(None, cloud_loader=loader, admin=True)
     with client:
         from simkivo_api.cloud import Operation
         with client.app.state.db.session() as s:
             s.add(Operation(id="op1", owner_id="tester", action="create_server", target="x",
                             state="running", steps=[]))
             s.commit()
-    client2, _ = make_client(None, cloud_loader=loader)
+    client2, _ = make_client(None, cloud_loader=loader, admin=True)
     with client2:
         op = client2.get("/api/operations/op1").json()
         assert op["state"] == "interrupted" and "restarted" in op["error"]
 
 
 def test_stopping_a_server_stops_its_clusters_first(make_client):
-    client, _ = make_client(None, cloud_loader=loader)
+    client, _ = make_client(None, cloud_loader=loader, admin=True)
     with client:
         op = client.post("/api/cloud/servers", json={"kind": "fake", "name": "lab", "spec": {}}).json()
         wait_op(client, op["id"])
@@ -168,7 +168,7 @@ def test_stopping_a_server_stops_its_clusters_first(make_client):
 
 
 def test_deploy_solvers_operation(make_client):
-    client, _ = make_client(None, cloud_loader=loader)
+    client, _ = make_client(None, cloud_loader=loader, admin=True)
     with client:
         op = client.post("/api/clusters/dev/deploy-solvers", json={"opencourant": False}).json()
         op = wait_op(client, op["id"])
@@ -196,7 +196,7 @@ def test_node_image_operation_updates_the_server(make_client):
         return {"node_image": "/galleries/g/images/ubuntu22-simkivo/versions/1.1"}
     FakeProvisioner.build_image = build_image
     try:
-        client, _ = make_client(None, cloud_loader=loader)
+        client, _ = make_client(None, cloud_loader=loader, admin=True)
         with client:
             wait_op(client, client.post("/api/cloud/servers", json={"kind": "fake", "name": "lab",
                                                                     "spec": {}}).json()["id"])
@@ -216,7 +216,7 @@ def test_a_waiting_cloud_run_says_which_nodes_fail(make_client, monkeypatch):
         return ["lab-htc-1: cluster-init stage 'configure' for project 'simkivo' failed"]
     FakeProvisioner.node_problems = node_problems
     try:
-        client, fake = make_client(FIXTURES / "crashbox", cloud_loader=loader)
+        client, fake = make_client(FIXTURES / "crashbox", cloud_loader=loader, admin=True)
         with client:
             runner = client.app.state.runner
             runner.node_watch_after, runner.node_watch_every = 0.0, 0.05
@@ -253,7 +253,7 @@ def test_server_with_clusters_and_their_plan_before_it_exists(make_client):
                  "sku": {"name": "StandardSSD_LRS"}}]
     FakeProvisioner.cluster_disks = cluster_disks
     try:
-        client, _ = make_client(None, cloud_loader=loader)
+        client, _ = make_client(None, cloud_loader=loader, admin=True)
         with client:
             plan = client.post("/api/cloud/plan", json={"kind": "fake", "what": "cluster", "spec": {},
                                                         "server_spec": {"region": "japaneast", "name": "lab"}})

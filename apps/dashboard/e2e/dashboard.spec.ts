@@ -127,6 +127,7 @@ test("login: an expired session goes to the login page", async ({ page }) => {
 
 test("clusters: a cloud server and cluster, deploying solvers starts an operation", async ({ page }) => {
   const api = new MockApi();
+  api.role = "admin";
   api.servers.push({ name: "lab", kind: "azure-cyclecloud", state: "ready", created_at: NOW_ISO, spec: {},
     record: { region: "japaneast", resource_group: "simkivo-lab-rg", subscription_name: "Test subscription",
               public_ip: "198.51.100.7", url: "https://198.51.100.7/" } });
@@ -225,6 +226,7 @@ test("terminal: no buttons unless the terminal is enabled for the login", async 
 
 test("clusters: New OpenPBS cluster without a server creates one with the cluster, priced together", async ({ page }) => {
   const api = new MockApi();
+  api.role = "admin";
   const errors = await open(page, api, "/clusters");
   await page.getByRole("button", { name: "New Azure CycleCloud OpenPBS cluster" }).click();
   await page.getByRole("button", { name: "Create a server with an OpenPBS cluster" }).click();
@@ -242,6 +244,7 @@ test("clusters: New OpenPBS cluster without a server creates one with the cluste
 
 test("clusters: New Slurm cluster on a ready server; a cloud cluster shows the disks it keeps", async ({ page }) => {
   const api = new MockApi();
+  api.role = "admin";
   api.servers.push({ name: "lab", kind: "azure-cyclecloud", state: "ready", created_at: NOW_ISO, spec: {},
     record: { region: "japaneast", resource_group: "simkivo-lab-rg" } });
   api.cloudClusters.push({ name: "lab-pbs", scheduler: "pbs", provider: "cyclecloud", source: "db",
@@ -492,4 +495,37 @@ test("studies: a surface-field surrogate shows its accuracy, a new design's fiel
   const calls = api.calls.filter((c) => c.path.includes("/field"));
   expect(calls.some((c) => c.method === "POST")).toBe(true);
   expect(errors.filter((e) => !e.includes("WebGL"))).toEqual([]);
+});
+
+test("clusters: a member only runs; a cluster manager restricts it to a group", async ({ page }) => {
+  const api = new MockApi();
+  api.servers.push({ name: "lab", kind: "azure-cyclecloud", state: "ready", created_at: NOW_ISO, spec: {},
+    record: { region: "japaneast", resource_group: "simkivo-lab-rg" } });
+  api.cloudClusters.push({ name: "lab-slurm", scheduler: "slurm", provider: "cyclecloud", source: "db", role: "manager",
+    description: "Azure CycleCloud slurm on lab", host: "10.40.1.5", defaults: {}, price_per_core_hour: 0.01,
+    max_tasks_per_node: 4, cloud_status: { state: "STOPPED", busy: false } });
+  const errors = await open(page, api, "/clusters");
+  // adding clusters and cloud servers is for administrators
+  await expect(page.getByRole("heading", { name: "lab-slurm" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add SSH cluster" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Create with Azure CycleCloud" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add cluster" })).toHaveCount(0);
+  // on an open cluster a member only runs and checks
+  const dev = page.locator(".card").filter({ has: page.getByRole("heading", { name: "dev-slurm" }) });
+  await expect(dev.getByText("open to everyone")).toBeVisible();
+  await expect(dev.getByRole("button")).toHaveText(["Run check"]);
+  // the manager of lab-slurm starts it and sets who may use it
+  const lab = page.locator(".card").filter({ has: page.getByRole("heading", { name: "lab-slurm" }) });
+  await expect(lab.getByText("you: manager")).toBeVisible();
+  await expect(lab.getByRole("button", { name: "Delete" })).toHaveCount(0);
+  await lab.getByRole("button", { name: "Access" }).click();
+  await lab.getByRole("radio", { name: "Only the members below" }).check();
+  await lab.getByLabel("Member type").selectOption("group");
+  await lab.getByLabel("Member name").fill("cfd-team");
+  await lab.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(lab.getByLabel("Role of cfd-team on lab-slurm")).toHaveValue("user");
+  const puts = api.calls.filter((c) => c.path === "/clusters/lab-slurm/access" && c.method === "PUT");
+  expect(puts.at(-1)?.body).toEqual({ restricted: true, members: [{ type: "group", principal: "cfd-team", role: "user" }] });
+  await expect(lab.getByText("members only")).toBeVisible();
+  expect(errors).toEqual([]);
 });

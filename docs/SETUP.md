@@ -205,7 +205,10 @@ ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
 
 Notes:
 
-- Logged-in users share all configured clusters. Per-user cluster permissions are not implemented yet.
+- **Who may use a cluster.** A cluster is open (every logged-in user runs on it) until it is restricted on the Clusters page (**Access**): then only its members and administrators see it. Members are users or groups (from single sign-on, or `simkivo-api user groups`) with a role:
+  - *user*: runs on it and opens its terminal.
+  - *manager*: also starts and stops it, deploys solvers, changes its settings and its members.
+  Administrators do everything on every cluster, and only they add or remove clusters and create, start, stop or delete cloud servers. The rules are kept by cluster name, so they work for `clusters.yaml` clusters too. Runs already queued keep running when someone loses access, and stay theirs to read.
 - Chat actions that start or cancel jobs always stop and wait for the user's approval, also when an MCP client asks for them.
 - Logs, the audit trail, health checks, backups and `simkivo-api doctor`: see [OPERATIONS.md](OPERATIONS.md).
 - Never commit `var/`, `local.env`, keys or a real `clusters.yaml`. The repository's `.gitignore` covers the first three.

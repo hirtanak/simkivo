@@ -45,6 +45,7 @@ class ClusterRegistry:
     def __init__(self, db: Database, config: Config, data_dir: Path, runner: Any) -> None:
         self.db, self.config, self.runner = db, config, runner
         self.yaml_names = set(config.clusters)
+        self.on_delete: Any = None  # (name) -> None, after a cluster is removed
         self.key_roots = [Path("~/.ssh").expanduser().resolve(), (data_dir / "cloud").resolve()]
         with db.session() as s:
             records = list(s.scalars(select(ClusterRecord)))
@@ -124,3 +125,5 @@ class ClusterRegistry:
             s.commit()
         self.config.clusters.pop(name, None)
         self.runner.forget(name)
+        if self.on_delete is not None:  # e.g. its access rules
+            self.on_delete(name)

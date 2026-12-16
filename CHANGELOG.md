@@ -7,12 +7,18 @@
 - **Jobs that can never start**: a cluster may declare `max_nodes`; with `max_tasks_per_node`, a run needing more cores than the cluster has is refused before submission, also in the Chat's approval step (the model is told the most ranks it may use). Azure clusters made by Simkivo set it from their maximum compute nodes. A queued job the scheduler says can never run (Slurm reason `PartitionConfig` or `BadConstraints`, PBS comment `Can Never Run`) is cancelled and its run fails with the reason, instead of waiting forever.
 - **LLM bench**: `--max-runs` (default 10) ends a trial whose model keeps submitting runs (`run limit`); runs a trial leaves queued or running are cancelled when it ends. Each trial records every LLM call (tokens, cost, latency) in `llm_calls`, and the speed table adds the median output tok/s per call.
 - **Default local chat model is now `qwen4-ja:35b-a3b-iq4xs`** (was `qwen3.5:35b-a3b-q4_K_M`): 60/72 Japanese and 63/72 English trials on the LLM bench, against 38 and 35. It is a community GGUF build of Qwen4-35B-A3B and is not in the Ollama library: [SETUP](docs/SETUP.md) (section 2, LLM host) shows how to import it. To keep the old model, set `SIMKIVO_LLM_MODEL=qwen3.5:35b-a3b-q4_K_M`.
+- **Per-user cluster access** (Clusters page, **Access**): a cluster is open to every signed-in user (as before) or restricted to its members, users or groups with the role *user* (runs, terminal) or *manager* (also start and stop, deploy solvers, settings and members). Administrators do everything; a cluster someone may not use is not listed for them, refused as an unknown cluster (runs, trials, retries, terminal) and left out of the Chat's tools and prompt. `GET/PUT /api/clusters/{name}/access`, audited as `cluster.access`. Migration 0015 (`cluster_access`, `cluster_members`).
+- **Only administrators add or remove clusters and run cloud servers** (create, start, stop, node image, delete; also the cost plan and preflight). Changing a cluster's settings, starting, stopping and deploying solvers need its manager or an administrator.
+- **Upgrading**: existing clusters stay open to everyone. Make yourself an administrator first if you add clusters or use cloud servers (`uv run simkivo-api user role NAME admin`).
 
 **日本語**
 
 - **決して始まらないジョブ**：クラスタに `max_nodes` を書ける。`max_tasks_per_node` と合わせて、クラスタのコア数を超えるランは投入前に断る。Chat の承認の段階でも断り、モデルには使えるランク数の上限を返す。Simkivo が作る Azure のクラスタは、計算ノードの最大数から設定する。スケジューラが決して実行できないと言う待ちのジョブ（Slurm の理由 `PartitionConfig`・`BadConstraints`、PBS のコメント `Can Never Run`）は、待ち続けずに取り消し、ランは理由付きで失敗にする。
 - **LLM ベンチ**：`--max-runs`（既定 10）を超えてランを投入し続けるモデルの試行は終える（`run limit`）。試行が待ちや実行中のまま残したランは、試行の終わりに取り消す。試行ごとに LLM の呼び出しをすべて記録し（トークン、費用、待ち時間、`llm_calls`）、速度の表に呼び出しごとの出力速度の中央値を加えた。
 - **ローカルの既定モデルを `qwen4-ja:35b-a3b-iq4xs` に変更**（従来は `qwen3.5:35b-a3b-q4_K_M`）：LLM ベンチで日本語 60/72、英語 63/72 試行に合格（従来は 38 と 35）。Qwen4-35B-A3B のコミュニティ版 GGUF で、Ollama のライブラリには無い。取り込み方は [SETUP](docs/SETUP.ja.md) の 2 章（LLM ホスト）。従来のモデルを使い続けるには `SIMKIVO_LLM_MODEL=qwen3.5:35b-a3b-q4_K_M` を設定する。
+- **ユーザーごとのクラスタ権限**（Clusters 画面の **Access**）：クラスタは、これまでどおりログインした全員に開くか、メンバーだけに制限する。メンバーはユーザーかグループで、役割は *user*（ランとターミナル）か *manager*（それに加えて起動・停止、ソルバーの配布、設定とメンバーの変更）。管理者はすべてができる。使えないクラスタはその人の一覧に出ず、ラン・試行・再実行・ターミナルでは存在しないクラスタとして断り、Chat のツールとプロンプトからも外す。`GET/PUT /api/clusters/{name}/access`、監査の記録は `cluster.access`。マイグレーション 0015（`cluster_access`、`cluster_members`）。
+- **クラスタの追加・削除とクラウドのサーバーの操作は管理者だけ**（作成、起動、停止、ノードイメージ、削除。費用の見積もりと事前チェックも）。クラスタの設定の変更、起動・停止、ソルバーの配布は、そのクラスタの manager か管理者ができる。
+- **更新時の注意**：既存のクラスタは全員に開いたまま。クラスタを追加したりクラウドのサーバーを使ったりする人は、先に自分を管理者にする（`uv run simkivo-api user role NAME admin`）。
 
 ## 0.6.0 — surface-field surrogates
 

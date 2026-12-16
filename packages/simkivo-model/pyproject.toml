@@ -8,7 +8,7 @@ authors = [{ name = "Hiroshi Tanaka" }]
 readme = "README.md"
 license-files = ["LICENSE"]
 dependencies = [
-    "cadquery>=2.5",
+    "cadquery>=2.8",
     "gmsh>=4.13",
     "numpy>=1.26",
     "jinja2>=3.1",

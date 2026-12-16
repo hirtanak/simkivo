@@ -33,8 +33,17 @@ _REASONS = {"TIMEOUT": "walltime", "DEADLINE": "walltime", "OUT_OF_MEMORY": "mem
             "NODE_FAIL": "node_fail", "BOOT_FAIL": "node_fail", "PREEMPTED": "preempted"}
 
 
+# pending reasons that never clear on their own: the job asks for more than the partition has
+# (PartitionConfig: e.g. more CPUs than any node; BadConstraints: features no node has)
+_NEVER_RUNS = {"PartitionConfig", "BadConstraints"}
+
+
 def failure_reason(raw: str | None) -> str | None:
     return _REASONS.get(raw.split()[0].rstrip("+").upper()) if raw else None
+
+
+def pending_reason(raw: str | None, why: str | None) -> str | None:
+    return "unsatisfiable" if map_state(raw or "") == JobState.PENDING and why in _NEVER_RUNS else None
 
 
 def map_state(raw: str) -> JobState:
@@ -112,7 +121,7 @@ class SlurmAdapter(SchedulerAdapter):
             raw_state=raw,
             exit_code=parse_exit_code(f.get("ExitCode")),
             nodes=f.get("NodeList") if f.get("NodeList") not in (None, "(null)") else None,
-            reason=failure_reason(raw),
+            reason=failure_reason(raw) or pending_reason(raw, f.get("Reason")),
         )
 
     async def status(self, job_id: str) -> JobStatus:

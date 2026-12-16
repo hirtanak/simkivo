@@ -7,6 +7,7 @@ Each trial has its own owner (bench-<trial id>), so a model never sees the runs 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import time
 import uuid
@@ -15,11 +16,12 @@ from pathlib import Path
 from typing import Any
 
 from simkivo_api.chat import ChatService, ChatTool, Toolbox
-from simkivo_api.db import ChatSession, ChatStore, Database
+from simkivo_api.db import ChatSession, ChatStore, Database, LlmUsage
 from simkivo_api.events import Broker
 from simkivo_api.runner import Runner
 from simkivo_llm import ToolSpec
 from simkivo_scheduler import load_config
+from sqlalchemy import select
 
 from .judge import Judge
 from .schema import Case, Suite
@@ -127,6 +129,9 @@ class Limits:
     max_user_turns: int = 12
     trial_seconds: float = 3600.0
     max_cost_usd: float = 3.0
+    # runs one trial may submit: a model that loops on submissions (one submitted 50 in a trial)
+    # ends the trial instead of filling the cluster's queue
+    max_runs: int = 10
 
 
 class BenchEnv:
@@ -163,6 +168,15 @@ class BenchEnv:
             return {"recorded": True, "hint": "now give the user your answer"}
 
         return [ChatTool(REPORT_SPEC, report_result)], SYSTEM_SUFFIX
+
+    def llm_calls(self, chat_id: str) -> list[dict[str, Any]]:
+        """Every LLM call of a chat (tokens, cost, latency), from the usage records."""
+        with self.db.session() as s:
+            rows = s.scalars(select(LlmUsage).where(LlmUsage.chat_id == chat_id)
+                             .order_by(LlmUsage.id))
+            return [{"t": r.ts.timestamp() if r.ts else None, "model": r.model,
+                     "input_tokens": r.input_tokens, "output_tokens": r.output_tokens,
+                     "cost_usd": round(r.cost_usd, 6), "latency_ms": r.latency_ms} for r in rows]
 
     async def close(self) -> None:
         await self.chats.close()
@@ -221,6 +235,11 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
                 end_reason = "cost limit"
                 break
             if cur.pending:
+                preview = cur.pending.get("preview") or {}
+                if (len(env.db.list(owner, None, 500))
+                        + int(preview.get("count") or 1) > limits.max_runs):
+                    end_reason = "run limit"
+                    break
                 change = utt.change and not state.change_sent
                 state.approvals.append({"preview": cur.pending.get("preview"), "approved": not change,
                                         "calls": cur.pending.get("calls"), "t": time.time()})
@@ -269,8 +288,13 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
         end_reason = "time limit"
     except Exception as e:  # noqa: BLE001 - recorded; the trial fails, the bench goes on
         end_reason, error = "harness error", f"{type(e).__name__}: {e}"
+    for r in env.db.active():  # runs left queued or running free the cluster for the next trial
+        if r.owner_id == owner:
+            with contextlib.suppress(Exception):  # best effort; the run's state is recorded below
+                await env.runner.cancel(r.id)
     final = env.store.get(chat.id)
     runs = env.db.list(owner, None, 500)
+    calls = env.llm_calls(chat.id)
     infra = infra_error(error) if end_reason in ("error", "harness error") else None
     return {
         "key": spec.key, "status": f"infra:{infra}" if infra else "done",
@@ -279,7 +303,7 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
         "persona": utt.persona, "lang": lang, "model": spec.model.key, "rep": spec.rep,
         "cluster": cluster, "owner": owner, "chat_id": chat.id,
         "started": t0, "seconds": round(time.time() - t0, 1), "end_reason": end_reason, "error": error,
-        "usage": final.usage or {}, "reports": state.reports, "approvals": state.approvals,
+        "usage": final.usage or {}, "llm_calls": calls, "reports": state.reports, "approvals": state.approvals,
         "judge": state.judge, "user_turns": state.user_turns, "change_sent": state.change_sent,
         "nudges": state.nudges,
         "runs": [{"id": r.id, "product": r.product, "state": r.state, "params": r.params,

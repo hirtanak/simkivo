@@ -274,3 +274,21 @@ def test_extension_adds_tools_and_system_text(make_client):
         assert "note" in seen["tools"] and "get_product" in seen["tools"]
         assert seen["system"].endswith("\n- EXTRA RULE\n")
         assert c["messages"][-1]["content"] == 'done {"noted": "hi"}'
+
+
+def test_too_many_ranks_come_back_without_an_approval_card(make_client):
+    llm = ScriptedLLM([
+        call("submit_run", product="crashbox", cluster="dev", label="big", ntasks=16,
+             params={"thickness": 1.8}),
+        say("fewer ranks then"),
+    ])
+    client, fake = make_client(None, llm=lambda *a: llm)
+    with client:
+        cfg = client.app.state.config.clusters["dev"]
+        cfg.max_tasks_per_node, cfg.max_nodes = 4, 1
+        chat = client.post("/api/chats").json()
+        client.post(f"/api/chats/{chat['id']}/messages", json={"text": "run it on 16 cores"})
+        c = wait_chat(client, chat["id"], {"idle", "error", "waiting_approval"})
+        assert c["status"] == "idle"
+        assert "use at most 4 ranks" in last_tool(c, "submit_run")["content"]
+        assert not fake.submitted

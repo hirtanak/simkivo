@@ -73,6 +73,11 @@ simkivo-bench run --resume var/bench/reports/my-run --add-langs en   # add the E
 - Errors of the environment do not count as trials: no credit or a bad key pauses that model's lane, a
   network or server error is retried (3 times, 2 minutes apart). `--resume` continues with what is left.
 - A run takes longer than a shell session: start it detached (for example with `nohup`).
+- Limits per trial: `--max-cost` (USD, default 3) and `--max-runs` (runs submitted, default 10). A model
+  that goes past either ends the trial (`cost limit`, `run limit`); runs it left queued or running are
+  cancelled when the trial ends.
+- Every LLM call is recorded (tokens, cost, latency) in the trial's `llm_calls`; the speed table shows the
+  median output tok/s per call next to the effective speed.
 
 ## Files
 

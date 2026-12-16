@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from simkivo_api.chat import ChatService, ChatTool, Toolbox
+from simkivo_api.chat import EFFORT_ENV, ChatService, ChatTool, Toolbox, split_effort
 from simkivo_api.db import ChatSession, ChatStore, Database
 from simkivo_api.events import Broker
 from simkivo_api.runner import Runner
@@ -48,7 +48,7 @@ SYSTEM_SUFFIX = """
   then answer the user.
 """
 
-KINDS = ("ollama", "anthropic", "openai")
+KINDS = ("ollama", "anthropic", "openai", "sakana")
 
 # errors of the environment, not of the model: the trial does not count and is run again later.
 # "pause" stops the model's lane until a person acts (credit, key); "retry" waits and tries again
@@ -85,10 +85,8 @@ class ModelSpec:
 
     def settings(self) -> dict[str, Any]:
         """What the run used, for the manifest (provider defaults are recorded as such)."""
-        if self.kind == "anthropic":
-            return {"effort": os.environ.get("SIMKIVO_CLAUDE_EFFORT", "medium")}
-        if self.kind == "openai":
-            return {"effort": os.environ.get("SIMKIVO_OPENAI_EFFORT", "medium")}
+        if self.kind in EFFORT_ENV:  # `model@effort` or the provider's effort from the environment
+            return {"effort": split_effort(self.kind, self.model)[1]}
         return {"num_ctx": int(os.environ.get("SIMKIVO_LLM_CTX", "32768")),
                 "max_tokens": int(os.environ.get("SIMKIVO_LLM_MAX_TOKENS", "16000")), "think": "model default",
                 "temperature": "model default"}

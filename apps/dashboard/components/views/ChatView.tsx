@@ -168,7 +168,7 @@ export default function ChatView() {
                 <span className="chat-title">{c.status === "waiting_approval" ? "● " : ""}{c.title}</span>
                 <span className="muted" style={{ fontSize: 11 }}>{c.study_id ? "study · " : ""}
                   {c.provider === "mcp" ? "MCP client" : <>
-                    {c.provider === "anthropic" || c.provider === "openai" ? "☁ " : ""}{c.model.split(":")[0]}</>}
+                    {c.provider === "anthropic" || c.provider === "openai" || c.provider === "sakana" ? "☁ " : ""}{c.model.split(":")[0]}</>}
                   {" · "}{ago(c.updated_at)}</span>
               </Link>
               <button className="ghost chat-del" aria-label={`Delete chat ${c.title}`} title="Delete this chat"
@@ -199,7 +199,7 @@ export default function ChatView() {
         )}
         {blocked && (
           <p className="error" style={{ margin: "0 0 8px" }}>
-            This chat uses {chat!.provider === "anthropic" ? "the Claude API (online)" : chat!.provider === "openai" ? "the OpenAI API (online)" : chat!.provider},
+            This chat uses {chat!.provider === "anthropic" ? "the Claude API (online)" : chat!.provider === "openai" ? "the OpenAI API (online)" : chat!.provider === "sakana" ? "the Sakana AI API (online)" : chat!.provider},
             which the server&apos;s LLM mode ({config!.mode}) does not allow. It stays readable; start a new chat to continue.
           </p>
         )}

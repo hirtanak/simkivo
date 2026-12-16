@@ -76,19 +76,34 @@ def default_model(kind: str) -> str:
         return os.environ.get("SIMKIVO_CLAUDE_MODEL", "claude-opus-5-5")
     if kind == "openai":
         return os.environ.get("SIMKIVO_OPENAI_MODEL", "gpt-6.2-sol")
+    if kind == "sakana":
+        return os.environ.get("SIMKIVO_SAKANA_MODEL", "fugu-max-v2.0")
     return DEFAULT_MODEL
+
+
+# reasoning effort per online provider when the model name does not give one (`model@effort`)
+EFFORT_ENV = {"anthropic": ("SIMKIVO_CLAUDE_EFFORT", "medium"),
+              "openai": ("SIMKIVO_OPENAI_EFFORT", "medium"),
+              "sakana": ("SIMKIVO_SAKANA_EFFORT", "high")}
+
+
+def split_effort(kind: str, model: str) -> tuple[str, str | None]:
+    """`fugu-max-v2.0@xhigh` -> (`fugu-max-v2.0`, `xhigh`); without a suffix the environment's
+    effort for the provider. Local models have no effort setting (None)."""
+    if kind not in EFFORT_ENV:
+        return model, None
+    name, _, effort = model.partition("@")
+    env, default = EFFORT_ENV[kind]
+    return name, (effort or os.environ.get(env, default) or None)
 
 
 def default_provider(kind: str | None = None, model: str | None = None) -> LLMProvider:
     """Settings from the environment; `create_provider` refuses kinds the LLM mode does not allow."""
     kind = kind or default_kind()
     model = model or default_model(kind)
-    if kind == "anthropic":
-        return _create_provider({"type": kind, "model": model,
-                                 "effort": os.environ.get("SIMKIVO_CLAUDE_EFFORT", "medium") or None})
-    if kind == "openai":
-        return _create_provider({"type": kind, "model": model,
-                                 "effort": os.environ.get("SIMKIVO_OPENAI_EFFORT", "medium") or None})
+    if kind in EFFORT_ENV:
+        name, effort = split_effort(kind, model)
+        return _create_provider({"type": kind, "model": name, "effort": effort})
     return _create_provider({
         "type": kind, "model": model,
         "base_url": os.environ.get("SIMKIVO_OLLAMA_URL"),

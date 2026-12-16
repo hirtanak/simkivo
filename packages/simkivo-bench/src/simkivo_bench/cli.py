@@ -390,7 +390,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("list", parents=[common])
     sub.add_parser("oracle", parents=[common])
     r = sub.add_parser("run", parents=[common])
-    r.add_argument("--models", help="kind:model,... (ollama | anthropic | openai)")
+    r.add_argument("--models", help="kind:model[@effort],... (ollama | anthropic | openai | sakana)")
     r.add_argument("--patterns", help="F,M,C (default: all of each case)")
     r.add_argument("--langs", default="ja")
     r.add_argument("--utterances", type=int, help="first N utterances per pattern (default: all)")

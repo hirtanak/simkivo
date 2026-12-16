@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import Any
 
 # before any history: rough per-trial figures by provider kind (from the 2026-12-05 smoke)
-DEFAULTS = {"ollama": (90.0, 0.0), "anthropic": (60.0, 0.05), "openai": (60.0, 0.10)}
+DEFAULTS = {"ollama": (90.0, 0.0), "anthropic": (60.0, 0.05), "openai": (60.0, 0.10),
+            "sakana": (90.0, 0.04)}
 LOCAL_LANE = "local"  # all Ollama models share one machine and run one after another
 
 

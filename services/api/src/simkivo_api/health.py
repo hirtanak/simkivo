@@ -185,9 +185,9 @@ async def check_llm(timeout: float = 5.0) -> list[Check]:
             except Exception as e:  # noqa: BLE001
                 out.append(Check("llm.ollama", "warn", f"{url}: {type(e).__name__}",
                                  "start Ollama or set SIMKIVO_OLLAMA_URL (an SSH tunnel?)"))
-        elif kind in ("anthropic", "openai"):
+        elif kind in ("anthropic", "openai", "sakana"):
             env = {"anthropic": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
-                   "openai": ("OPENAI_API_KEY",)}[kind]
+                   "openai": ("OPENAI_API_KEY",), "sakana": ("SAKANA_API_KEY",)}[kind]
             have = [e for e in env if os.environ.get(e)]
             out.append(Check(f"llm.{kind}", "ok" if have else "warn",
                              f"{have[0]} set" if have else f"{' or '.join(env)} not set",

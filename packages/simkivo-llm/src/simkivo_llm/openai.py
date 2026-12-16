@@ -104,7 +104,7 @@ class OpenAIProvider(LLMProvider):
         try:
             resp = await self._client.responses.create(**self._request(messages, tools, system))
         except Exception as e:  # mapped to LLMError with a readable cause
-            raise LLMError(_explain(e)) from e
+            raise LLMError(self._explain(e)) from e
         text, calls = [], []
         for item in resp.output:
             if item.type == "message":
@@ -115,13 +115,18 @@ class OpenAIProvider(LLMProvider):
                 except json.JSONDecodeError:
                     args = {"_unparsed": item.arguments}
                 calls.append(ToolCall(item.call_id, item.name, args if isinstance(args, dict) else {}))
-        u = resp.usage
-        cached = getattr(getattr(u, "input_tokens_details", None), "cached_tokens", 0) or 0
-        usage = Usage(input_tokens=u.input_tokens, output_tokens=u.output_tokens, cache_read_tokens=cached)
+        usage = self._usage(resp.usage)
         msg = Message(role="assistant", content="".join(text), tool_calls=calls,
                       raw=[_dump(i) for i in resp.output], raw_provider=self.name)
         stop = getattr(getattr(resp, "incomplete_details", None), "reason", None) or resp.status
         return ChatResponse(message=msg, model=resp.model, usage=usage, stop_reason=stop)
+
+    def _usage(self, u: Any) -> Usage:
+        cached = getattr(getattr(u, "input_tokens_details", None), "cached_tokens", 0) or 0
+        return Usage(input_tokens=u.input_tokens, output_tokens=u.output_tokens, cache_read_tokens=cached)
+
+    def _explain(self, e: Exception) -> str:
+        return _explain(e)
 
     async def stream(self, messages: list[Message], tools: list[ToolSpec] | None = None,
                      system: str | None = None, **options: Any) -> AsyncIterator[StreamEvent]:

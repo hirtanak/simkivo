@@ -41,7 +41,7 @@ def test_a_claude_chat_cannot_run_after_switching_to_offline(make_client, monkey
     client, _ = make_client(None, llm=lambda *a: ScriptedLLM([say("hi")]))
     with client:
         names = [p["name"] for p in client.get("/api/chat/config").json()["providers"]]
-        assert names == ["ollama", "anthropic", "openai"]
+        assert names == ["ollama", "anthropic", "openai", "sakana"]
         chat = client.post("/api/chats", json={"provider": "anthropic"}).json()
         assert (chat["provider"], chat["model"]) == ("anthropic", "claude-opus-5-5")
         monkeypatch.setenv("SIMKIVO_LLM_MODE", "offline")
@@ -67,7 +67,7 @@ def test_online_chat_runs_tools_through_claude_and_replays_thinking(make_client,
     client, _ = make_client(None, llm=factory)
     with client:
         cfg = client.get("/api/chat/config").json()
-        assert [p["name"] for p in cfg["providers"]] == ["anthropic", "openai"] and cfg["providers"][0]["online"]
+        assert [p["name"] for p in cfg["providers"]] == ["anthropic", "openai", "sakana"] and cfg["providers"][0]["online"]
         chat = client.post("/api/chats").json()
         assert chat["provider"] == "anthropic"
         client.post(f"/api/chats/{chat['id']}/messages", json={"text": "クラッシュボックスの単位は？"})
@@ -84,3 +84,16 @@ def test_online_chat_runs_tools_through_claude_and_replays_thinking(make_client,
         # 2 requests x (1200 in x $4 + 80 out x $20) per MTok
         assert c["usage"]["cost_usd"] == round(2 * (1200 * 4 + 80 * 20) / 1e6, 6)
         assert made == ["claude-opus-5-5"]
+
+
+def test_model_name_may_carry_the_effort(monkeypatch):
+    from simkivo_api.chat import default_provider, split_effort
+
+    monkeypatch.delenv("SIMKIVO_SAKANA_EFFORT", raising=False)
+    monkeypatch.setenv("SIMKIVO_LLM_MODE", "hybrid")
+    monkeypatch.setenv("SAKANA_API_KEY", "fish_test")
+    assert split_effort("sakana", "fugu-max-v2.0@xhigh") == ("fugu-max-v2.0", "xhigh")
+    assert split_effort("sakana", "fugu-max-v2.0") == ("fugu-max-v2.0", "high")
+    assert split_effort("ollama", "qwen4-ja:35b@x") == ("qwen4-ja:35b@x", None)
+    p = default_provider("sakana", "fugu-max-v2.0@xhigh")
+    assert (p.name, p.model, p.effort) == ("sakana", "fugu-max-v2.0", "xhigh")

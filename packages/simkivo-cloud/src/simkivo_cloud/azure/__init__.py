@@ -961,6 +961,8 @@ class AzureCycleCloud(CloudProvisioner):
             "max_tasks_per_node": vcpus,
             # a trial's job array runs at most as many designs at once as there are nodes
             "array_max_parallel": c.max_compute_nodes,
+            # runs needing more cores than all compute nodes together are refused up front
+            "max_nodes": c.max_compute_nodes,
             "solvers": ["opencourant", *(["openfoam"] if c.install_openfoam and node_os(c) == "ubuntu22"
                                          else [])],
             "price_per_core_hour": round(price / vcpus, 6) if price and vcpus else None,

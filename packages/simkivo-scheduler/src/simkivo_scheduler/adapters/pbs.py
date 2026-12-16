@@ -111,5 +111,8 @@ def parse_qstat_json(job_id: str, text: str) -> JobStatus:
         raw_state=raw,
         exit_code=exit_code,
         nodes=info.get("exec_host"),
-        reason=_EXIT_REASONS.get(exit_code) if state == JobState.FAILED else None,
+        reason=(_EXIT_REASONS.get(exit_code) if state == JobState.FAILED
+                # PBS: comment "Can Never Run: Insufficient amount of resource: ncpus ..."
+                else "unsatisfiable" if state == JobState.PENDING
+                and str(info.get("comment", "")).startswith("Can Never Run") else None),
     )

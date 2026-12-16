@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.1 — unreleased
+
+**English**
+
+- **Jobs that can never start**: a cluster may declare `max_nodes`; with `max_tasks_per_node`, a run needing more cores than the cluster has is refused before submission, also in the Chat's approval step (the model is told the most ranks it may use). Azure clusters made by Simkivo set it from their maximum compute nodes. A queued job the scheduler says can never run (Slurm reason `PartitionConfig` or `BadConstraints`, PBS comment `Can Never Run`) is cancelled and its run fails with the reason, instead of waiting forever.
+- **LLM bench**: `--max-runs` (default 10) ends a trial whose model keeps submitting runs (`run limit`); runs a trial leaves queued or running are cancelled when it ends. Each trial records every LLM call (tokens, cost, latency) in `llm_calls`, and the speed table adds the median output tok/s per call.
+
+**日本語**
+
+- **決して始まらないジョブ**：クラスタに `max_nodes` を書ける。`max_tasks_per_node` と合わせて、クラスタのコア数を超えるランは投入前に断る。Chat の承認の段階でも断り、モデルには使えるランク数の上限を返す。Simkivo が作る Azure のクラスタは、計算ノードの最大数から設定する。スケジューラが決して実行できないと言う待ちのジョブ（Slurm の理由 `PartitionConfig`・`BadConstraints`、PBS のコメント `Can Never Run`）は、待ち続けずに取り消し、ランは理由付きで失敗にする。
+- **LLM ベンチ**：`--max-runs`（既定 10）を超えてランを投入し続けるモデルの試行は終える（`run limit`）。試行が待ちや実行中のまま残したランは、試行の終わりに取り消す。試行ごとに LLM の呼び出しをすべて記録し（トークン、費用、待ち時間、`llm_calls`）、速度の表に呼び出しごとの出力速度の中央値を加えた。
+
 ## 0.6.0 — surface-field surrogates
 
 **English**

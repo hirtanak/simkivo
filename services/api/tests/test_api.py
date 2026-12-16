@@ -153,6 +153,27 @@ def test_ranks_must_split_evenly_over_the_nodes(make_client):
         assert (res.nodes, res.ntasks_per_node) == (2, 4)
 
 
+def test_ranks_beyond_the_cluster_are_refused(make_client):
+    client, fake = make_client(FIXTURES / "crashbox")
+    with client:
+        cfg = client.app.state.config.clusters["dev"]
+        cfg.max_tasks_per_node, cfg.max_nodes = 4, 2
+        body = {"product": "crashbox", "cluster": "dev", "params": {"thickness": 1.8}}
+        r = client.post("/api/runs", json={**body, "ntasks": 16})
+        assert r.status_code == 422 and "use at most 8 ranks" in r.json()["detail"]
+        assert not fake.submitted
+
+
+def test_a_job_the_scheduler_can_never_start_is_cancelled(make_client):
+    client, fake = make_client(None, final=JobState.PENDING, reason="unsatisfiable")
+    with client:
+        r = client.post("/api/runs", json={"product": "crashbox", "cluster": "dev", "ntasks": 16,
+                                           "params": {"thickness": 1.8}})
+        run = wait_state(client, r.json()["id"], {"COMPLETED", "FAILED", "ERROR"})
+        assert run["state"] == "FAILED" and "can never start: 16 ranks" in run["error"]
+        assert fake.cancelled == ["42"]
+
+
 def test_a_product_needs_its_solver_on_the_cluster(make_client):
     client, _ = make_client(FIXTURES / "crashbox")
     with client:

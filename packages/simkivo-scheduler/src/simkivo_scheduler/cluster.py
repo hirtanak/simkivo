@@ -93,7 +93,8 @@ class Cluster:
             if on_change and st.state != last:
                 on_change(st)
                 last = st.state
-            if st.state.is_terminal:
+            # a queued job the scheduler can never start: the caller decides (cancel, report)
+            if st.state.is_terminal or st.reason == "unsatisfiable":
                 return st
             if deadline and loop.time() > deadline:
                 raise TimeoutError(f"job {job_id} still {st.state} after {timeout}s")

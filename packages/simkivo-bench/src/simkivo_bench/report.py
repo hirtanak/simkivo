@@ -195,6 +195,9 @@ def speed(ts: list[dict]) -> dict[str, Any] | None:
     out = sum((tr["usage"] or {}).get("output_tokens", 0) for tr in ts)
     inp = sum((tr["usage"] or {}).get("input_tokens", 0) for tr in ts)
     n, passed = len(tm), sum(tr["score"]["passed"] for tr in ts)
+    # per call (usage records, from v0.6.1): output tokens / the call's own latency
+    per_call = [c["output_tokens"] / (c["latency_ms"] / 1000) for tr in ts
+                for c in tr.get("llm_calls") or [] if c["output_tokens"] > 0 and c["latency_ms"] > 0]
     return {
         "llm_calls_per_trial": round(sum(t_["llm_calls"] for t_ in tm) / n, 1),
         "latency_p50_s": round(_pct(lat, 0.5), 2), "latency_p90_s": round(_pct(lat, 0.9), 2),
@@ -203,6 +206,7 @@ def speed(ts: list[dict]) -> dict[str, Any] | None:
         "user_s_per_trial": round(sum(t_["user_s"] for t_ in tm) / n, 1),
         "input_tokens_per_trial": round(inp / len(ts)), "output_tokens_per_trial": round(out / len(ts)),
         "output_tok_per_s": round(out / llm, 1) if llm else None,
+        "call_tok_per_s_p50": round(_pct(per_call, 0.5), 1) if per_call else None,
         "output_tokens_per_pass": round(out / passed) if passed else None,
     }
 
@@ -407,6 +411,7 @@ SPEED_COLS = [("llm_calls_per_trial", "LLM calls / trial", "LLM 呼び出し / �
               ("input_tokens_per_trial", "input tokens / trial", "入力トークン / 試行"),
               ("output_tokens_per_trial", "output tokens / trial", "出力トークン / 試行"),
               ("output_tok_per_s", "effective output tok/s", "実効出力速度（tok/s）"),
+              ("call_tok_per_s_p50", "output tok/s per call p50", "呼び出しごとの出力速度 p50（tok/s）"),
               ("output_tokens_per_pass", "output tokens / pass", "出力トークン / 合格")]
 
 SPEED_NOTES = {
@@ -415,12 +420,14 @@ SPEED_NOTES = {
            "thinking/reasoning tokens, queueing and network: it is the speed a user feels, not the raw decoding speed."),
            ("Output tokens include thinking/reasoning tokens (Claude effort medium, OpenAI reasoning medium, local "
            "models' own thinking)."),
-           ("Only per-trial token totals were recorded, so per-call speed is not available; tools & solver time "
+           ("Output tok/s per call = a call's output tokens ÷ its own latency, from the per-call usage records "
+           "(the median over calls); trials recorded before Simkivo 0.6.1 have none (–). Tools & solver time "
            "includes the simulation runs and cluster queueing.")],
     "ja": [("実効出力速度 = 出力トークン ÷ LLM 時間。LLM 時間は会話のメッセージ時刻（直前のメッセージ → モデルの応答）から"
            "測るので、入力の処理・思考（推論）トークン・待ち行列・ネットワークを含む。生成そのものの速度ではなく、利用者が体感する速さ。"),
            "出力トークンには思考・推論のトークンを含む（Claude は effort medium、OpenAI は reasoning medium、ローカルは各モデルの思考）。",
-           ("トークンは試行ごとの合計しか記録していないため、呼び出しごとの速度は出せない。ツール・解析の時間には解析の実行と"
+           ("呼び出しごとの出力速度 = 1 回の呼び出しの出力トークン ÷ その呼び出しの待ち時間（呼び出しごとの使用量の記録から、"
+           "全呼び出しの中央値）。Simkivo 0.6.1 より前に記録した試行にはない（–）。ツール・解析の時間には解析の実行と"
            "クラスタの待ちを含む。")],
 }
 

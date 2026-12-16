@@ -32,6 +32,9 @@ FAILURE_TEXT = {
     "memory": "ran out of memory",
     "node_fail": "a compute node failed",
     "preempted": "was preempted by the scheduler",
+    # still queued, but the scheduler says it can never run: cancelled instead of waiting forever
+    "unsatisfiable": "can never start: {ntasks} ranks need more cores or nodes than the cluster "
+                     "has, so it was cancelled",
 }
 
 
@@ -113,12 +116,7 @@ class Runner:
         if have is not None and PRODUCTS[product].solver not in have:
             raise ValueError(f"cluster {cluster!r} has no {PRODUCTS[product].solver} "
                              f"(installed: {', '.join(have) or 'none'})")
-        per = self.config.clusters[cluster].max_tasks_per_node
-        if per and ntasks > per and Resources.spread(ntasks, per).nodes > -(-ntasks // per):
-            # every node runs the same number of ranks: 7 on 4-core nodes would take 7 nodes
-            lo, hi = ntasks // per * per, -(-ntasks // per) * per
-            raise ValueError(f"{ntasks} ranks do not split evenly over the {per}-core nodes of "
-                             f"{cluster}: use for example {lo} or {hi}")
+        self.check_ranks(cluster, ntasks)
         if walltime and not WALLTIME.match(walltime):
             raise ValueError(f"walltime {walltime!r}: use HH:MM:SS (or D-HH:MM:SS)")
         run = self.db.add(Run(
@@ -131,6 +129,21 @@ class Runner:
             self.start(run)
         self.broker.publish({"type": "run", "run": _public(run)})
         return run
+
+    def check_ranks(self, cluster: str, ntasks: int) -> None:
+        """Refuse a rank count the cluster can never run (ValueError), before anything is
+        submitted: a job asking for more cores than the cluster has waits in the queue forever."""
+        cfg = self.config.clusters[cluster]
+        per = cfg.max_tasks_per_node
+        if per and ntasks > per and Resources.spread(ntasks, per).nodes > -(-ntasks // per):
+            # every node runs the same number of ranks: 7 on 4-core nodes would take 7 nodes
+            lo, hi = ntasks // per * per, -(-ntasks // per) * per
+            raise ValueError(f"{ntasks} ranks do not split evenly over the {per}-core nodes of "
+                             f"{cluster}: use for example {lo} or {hi}")
+        if per and cfg.max_nodes and Resources.spread(ntasks, per).nodes > cfg.max_nodes:
+            raise ValueError(f"{ntasks} ranks need more cores than {cluster} has "
+                             f"({cfg.max_nodes} nodes x {per} cores = {cfg.max_nodes * per}): "
+                             f"use at most {cfg.max_nodes * per} ranks")
 
     def uses_arrays(self, cluster: str, n: int) -> bool:
         cfg = self.config.clusters[cluster]
@@ -352,6 +365,14 @@ class Runner:
                         t.cancel()
             if st.state == JobState.CANCELLED:
                 self._set(run_id, state="CANCELLED", notice=None)
+                return
+            if not st.state.is_terminal and st.reason == "unsatisfiable":
+                # the scheduler will never start it (more cores or nodes than the cluster has)
+                await cluster.cancel(run.job_id)
+                self._set(run_id, state="FAILED", notice=None, failure="unsatisfiable",
+                          error=f"scheduler state {st.raw_state}: the job "
+                          + FAILURE_TEXT["unsatisfiable"].format(ntasks=run.ntasks)
+                          + ". Submit it again with fewer ranks (ntasks).")
                 return
             self._set(run_id, state="fetching")
             res_dir = await self._fetch(run, cluster)

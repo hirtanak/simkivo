@@ -17,3 +17,8 @@ updates:
   - package-ecosystem: docker
     directories: [/infra/dev-cluster/slurm, /infra/dev-cluster/pbs]
     schedule: {interval: monthly}
+    # Stay on Ubuntu 22.04 (jammy): OpenPBS 23.06 builds cleanly only there and the OpenFOAM
+    # packages come from the jammy repository. Moving to a newer LTS is a manual change.
+    ignore:
+      - dependency-name: ubuntu
+        update-types: [version-update:semver-major, version-update:semver-minor]

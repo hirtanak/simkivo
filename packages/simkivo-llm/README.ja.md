@@ -19,6 +19,6 @@ simkivo-llm chat "Slurm と PBS の違いを一言で"
 simkivo-llm --model qwen3-coder-next:latest tool-demo   # モデルが 2 つの模擬ツールを呼べるか確認
 ```
 
-既定値：`SIMKIVO_LLM_TYPE=ollama`、`SIMKIVO_OLLAMA_URL=http://localhost:11434`、`SIMKIVO_LLM_MODEL=qwen3.5:35b-a3b-q4_K_M`。
+既定値：`SIMKIVO_LLM_TYPE=ollama`、`SIMKIVO_OLLAMA_URL=http://localhost:11434`、`SIMKIVO_LLM_MODEL=qwen4-ja:35b-a3b-iq4xs`。
 
 `tool-demo` の実測（Apple M5 Max）：qwen3.5:35b-a3b 4.8 秒、qwen3-coder-next 11.3 秒、gpt-oss:120b 3.9 秒。gpt-oss は最初に列挙値の制約を破ったが、スキーマのエラーを受けて自分で修正した。

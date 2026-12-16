@@ -103,10 +103,25 @@ flowchart LR
 | 項目 | 要件 |
 |---|---|
 | ソフトウェア | [Ollama](https://ollama.com) |
-| モデル | 既定の `qwen3.5:35b-a3b-q4_K_M` はダウンロード 22 GB。GPU メモリまたはユニファイドメモリに約 24 GB の空きが必要。ツール呼び出しに対応した Ollama のモデルなら、会話ごとに選べる |
+| モデル | 既定の `qwen4-ja:35b-a3b-iq4xs` はダウンロード 32 GB（GGUF 2 ファイル）で、読み込むと GPU メモリまたはユニファイドメモリを約 32 GB 使う。Ollama のライブラリには無いので、下の手順で一度作る。`qwen3.5:35b-a3b-q4_K_M`（`ollama pull`、約 24 GB）は手軽だが CAE の課題に正しく答える割合が低い。ツール呼び出しに対応した Ollama のモデルなら、会話ごとに選べる |
 | 配置 | サーバーと同じマシン（いちばん簡単）、または LAN 内の別のマシン |
 
 LLM が無くても、Chat ページ以外はすべて使えます。
+
+**既定のローカルモデル**：`qwen4-ja:35b-a3b-iq4xs` は Qwen4-35B-A3B のコミュニティ版 [mattyatea/Qwen4-35B-A3B-UD-IQ4_XS-JA-NoZhLeak-GGUF](https://huggingface.co/mattyatea/Qwen4-35B-A3B-UD-IQ4_XS-JA-NoZhLeak-GGUF)（Apache 2.0）です。日本語の回答に簡体字やハングルを書けないようにしただけで、ほかは Qwen4 と同じです。[LLM ベンチ](BENCH.ja.md)では日本語 60/72、英語 63/72 試行に合格しました（`qwen3.5:35b-a3b-q4_K_M` は 38 と 35。[結果](https://github.com/hirtanak/simkivo/wiki/Local-LLM-Upgrade-Benchmark)）。Ollama 0.40.21 以降が必要です。LLM ホストで一度だけ取り込みます。
+
+```bash
+hf download mattyatea/Qwen4-35B-A3B-UD-IQ4_XS-JA-NoZhLeak-GGUF --include "*-of-00002.gguf" --local-dir ~/models/qwen4-ja
+cat > ~/models/qwen4-ja/Modelfile <<'MF'
+FROM ./Qwen4-35B-A3B-UD-IQ4_XS-JA-NoZhLeak-00001-of-00002.gguf
+RENDERER qwen4
+PARSER qwen4
+PARAMETER min_p 0.05
+MF
+cd ~/models/qwen4-ja && ollama create qwen4-ja:35b-a3b-iq4xs -f Modelfile
+```
+
+`min_p` は 0.01 以上（または `top_k` を 40 以下）のままにしてください。消した語が回答に出ないのはこの設定のためです。日本語の回答に英単語が混じることはまだあります（約 5 試行に 1 回）。
 
 **オフラインとオンラインの LLM**：`SIMKIVO_LLM_MODE` で、Chat の会話をどこへ送ってよいかを決めます。
 
@@ -146,7 +161,7 @@ chmod 600 local.env
 |---|---|---|
 | `SIMKIVO_ALLOW` | `127.0.0.1/32,::1/128` | Dashboard に接続できるアドレス範囲（CIDR、カンマ区切り）。LAN を加える場合は例えば `127.0.0.1/32,::1/128,192.168.1.0/24`、または個々のクライアントのアドレス。範囲外からの接続は拒否され、ログに残る |
 | `SIMKIVO_OLLAMA_URL` | `http://localhost:11434` | Ollama の URL。例：`http://192.168.1.20:11434` |
-| `SIMKIVO_LLM_MODEL` | `qwen3.5:35b-a3b-q4_K_M` | Chat の既定のローカルモデル |
+| `SIMKIVO_LLM_MODEL` | `qwen4-ja:35b-a3b-iq4xs` | Chat の既定のローカルモデル（GGUF から作る。2 章の LLM ホストを参照）。`ollama pull` だけで済ませるなら `qwen3.5:35b-a3b-q4_K_M` |
 | `SIMKIVO_LLM_MAX_TOKENS` | `16000` | ローカルモデルが 1 回の回答で生成できる最大トークン数（Ollama の `num_predict`）。同じ内容を繰り返し続けるモデルを止める |
 | `SIMKIVO_LLM_MODE` | `offline` | `offline`、`online`、`hybrid`（2 章の LLM ホストを参照） |
 | `SIMKIVO_CLAUDE_MODEL` / `SIMKIVO_CLAUDE_EFFORT` | `claude-opus-5-5` / `medium` | オンラインの会話で使う Claude のモデルと effort（`low`〜`max`） |

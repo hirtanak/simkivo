@@ -108,7 +108,7 @@ async def _models(a) -> int:
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="simkivo-llm")
     ap.add_argument("--type", default=os.environ.get("SIMKIVO_LLM_TYPE", "ollama"))
-    ap.add_argument("--model", default=os.environ.get("SIMKIVO_LLM_MODEL", "qwen3.5:35b-a3b-q4_K_M"))
+    ap.add_argument("--model", default=os.environ.get("SIMKIVO_LLM_MODEL", "qwen4-ja:35b-a3b-iq4xs"))
     ap.add_argument("--base-url", default=None, help="default: $SIMKIVO_OLLAMA_URL")
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("chat")

@@ -19,6 +19,6 @@ simkivo-llm chat "Slurm vs PBS in one sentence"
 simkivo-llm --model qwen3-coder-next:latest tool-demo   # the model must call two fake tools
 ```
 
-Defaults: `SIMKIVO_LLM_TYPE=ollama`, `SIMKIVO_OLLAMA_URL=http://localhost:11434`, `SIMKIVO_LLM_MODEL=qwen3.5:35b-a3b-q4_K_M`.
+Defaults: `SIMKIVO_LLM_TYPE=ollama`, `SIMKIVO_OLLAMA_URL=http://localhost:11434`, `SIMKIVO_LLM_MODEL=qwen4-ja:35b-a3b-iq4xs`.
 
 `tool-demo` timings on an Apple M5 Max: qwen3.5:35b-a3b 4.8 s, qwen3-coder-next 11.3 s, gpt-oss:120b 3.9 s. gpt-oss first broke an enum constraint and corrected itself after the schema error.

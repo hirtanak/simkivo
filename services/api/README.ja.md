@@ -6,7 +6,7 @@ FastAPI バックエンド：ランのライフサイクル（構築 → 投入 
 
 ```bash
 SIMKIVO_CLUSTERS=examples/clusters.yaml SIMKIVO_DATA=var \
-SIMKIVO_OLLAMA_URL=http://OLLAMA_HOST:11434 SIMKIVO_LLM_MODEL=qwen3.5:35b-a3b-q4_K_M \
+SIMKIVO_OLLAMA_URL=http://OLLAMA_HOST:11434 SIMKIVO_LLM_MODEL=qwen4-ja:35b-a3b-iq4xs \
 uv run simkivo-api
 uv run simkivo-api user add 名前        # ログイン：add | passwd | delete | list
 uv run simkivo-api token create 名前    # API トークン：create | list | revoke

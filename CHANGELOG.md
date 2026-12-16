@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+**English**
+
+- **Default local chat model is now `qwen4-ja:35b-a3b-iq4xs`** (was `qwen3.5:35b-a3b-q4_K_M`): 60/72 Japanese and 63/72 English trials on the LLM bench, against 38 and 35. It is a community GGUF build of Qwen4-35B-A3B and is not in the Ollama library: [SETUP](docs/SETUP.md) (section 2, LLM host) shows how to import it. To keep the old model, set `SIMKIVO_LLM_MODEL=qwen3.5:35b-a3b-q4_K_M`.
+
+**日本語**
+
+- **ローカルの既定モデルを `qwen4-ja:35b-a3b-iq4xs` に変更**（従来は `qwen3.5:35b-a3b-q4_K_M`）：LLM ベンチで日本語 60/72、英語 63/72 試行に合格（従来は 38 と 35）。Qwen4-35B-A3B のコミュニティ版 GGUF で、Ollama のライブラリには無い。取り込み方は [SETUP](docs/SETUP.ja.md) の 2 章（LLM ホスト）。従来のモデルを使い続けるには `SIMKIVO_LLM_MODEL=qwen3.5:35b-a3b-q4_K_M` を設定する。
+
 ## 0.6.0 — surface-field surrogates
 
 **English**

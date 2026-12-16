@@ -7,8 +7,9 @@ from simkivo_api import field_models
 from test_field_surrogate import plate
 
 
-def _study_with_fields(client, n=12):
-    st = client.post("/api/studies", json={"name": "Screen fields", "product": "motorbike_screen"}).json()
+def _study_with_fields(client, n=12, averaged=(), study=None):
+    """n designs with a field.npz each; those whose index is in `averaged` are time-averaged."""
+    st = study or client.post("/api/studies", json={"name": "Screen fields", "product": "motorbike_screen"}).json()
     db = client.app.state.db
     owner = st["owner_id"]
     from simkivo_api.db import Run
@@ -29,6 +30,8 @@ def _study_with_fields(client, n=12):
         f["cp"][f["group"] == 4] *= length / 0.2
         res = client.app.state.data_dir / "runs" / ids[-1] / "results"
         res.mkdir(parents=True)
+        if i in averaged:
+            f |= {"time_averaged": np.bool_(True), "average_iterations": np.int32(200)}
         np.savez(res / "field.npz", **f)
     return st["id"], ids
 
@@ -46,6 +49,7 @@ def test_field_surrogate_train_predict_and_compare(make_client):
         assert sg["outputs"] == ["Cp"] and sg["inputs"] == ["length", "rake_deg"]
         m = sg["metrics"]
         assert m["holdout"] == 2 and m["train"] == 10 and m["field"]["all"] < 25 and "cd" in m
+        assert m["time_averaged"] is False  # fields written before 0.6.1
         base = f"/api/studies/{sid}/surrogates/{sg['id']}"
         # scalar views refuse a field model
         assert client.post(f"{base}/screen", json={}).status_code == 422
@@ -84,6 +88,30 @@ def test_field_surrogate_needs_fields_and_reports_worker_failures(make_client, m
         sg = client.get(f"/api/studies/{sid}/surrogates/{r['id']}").json()
         assert sg["status"] == "failed" and "out of memory" in sg["error"]
         assert sg["worker"] == "local" and sg["progress"]["epoch"] == 5
+
+
+def test_field_surrogate_never_mixes_averaged_and_last_iteration_fields(make_client):
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        svc = client.app.state.studies.surrogates
+        svc.background = False
+        # 12 time-averaged runs and 5 older last-iteration ones: only the averaged ones are used
+        sid, ids = _study_with_fields(client, n=12, averaged=range(12))
+        st = client.get(f"/api/studies/{sid}").json()
+        _, old = _study_with_fields(client, n=5, study=st)
+        r = client.post(f"/api/studies/{sid}/surrogates", json={"kind": "field-pod"})
+        assert r.status_code == 202, r.text
+        sg = client.get(f"/api/studies/{sid}/surrogates/{r.json()['id']}").json()
+        assert sg["status"] == "ready", sg["error"]
+        assert sorted(sg["training_run_ids"]) == sorted(ids) and not set(old) & set(sg["training_run_ids"])
+        assert sg["metrics"]["time_averaged"] is True and sg["metrics"]["average_iterations"] == 200
+        held = min(sg["cv"])
+        c = client.get(f"/api/studies/{sid}/surrogates/{sg['id']}/field/runs/{held}").json()
+        assert c["time_averaged"] and c["model_time_averaged"]
+        # 6 averaged and 6 old: the tie goes to the averaged kind, which is too few on its own
+        sid, _ = _study_with_fields(client, n=12, averaged=range(6))
+        r = client.post(f"/api/studies/{sid}/surrogates", json={"kind": "field-pod"})
+        assert r.status_code == 422 and "6 more of the other kind" in r.json()["detail"]
 
 
 def test_chat_tools_predict_the_field(make_client):

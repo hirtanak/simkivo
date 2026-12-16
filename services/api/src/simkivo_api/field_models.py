@@ -6,7 +6,8 @@ Kinds (surrogate.Surrogates):
              host over SSH (SIMKIVO_SURROGATE_HOST / _PYTHON, as surrogate_worker.py), typically
              30 minutes on a mid-range GPU; the API predicts with numpy.
 
-Both learn from the runs of the study that kept their surface field (results/field.npz); a fifth
+Both learn from the runs of the study that kept their surface field (results/field.npz), all of one
+kind: time-averaged (pMean, 0.6.1 on) or the last iteration's, never mixed; a fifth
 of them (HOLDOUT) is kept out of training and used to measure the accuracy where the solver
 computed it: Cp error per surface group and the pressure drag integrated from the field.
 A new design is predicted on the reference run's body plus the product's CAD of the parts it
@@ -189,8 +190,19 @@ class FieldModels:
                              "does (e.g. motorbike_screen)")
         keys, ranges, done = self.s.studies.dataset(st)
         done = [r for r in done if self.field_path(r.id).exists()]
+        # the last iteration's field differs from the time-averaged one by the solver's 5-7 %
+        # wobble: keep the larger kind (time-averaged on a tie), leave the other out
+        averaged = {r.id: results.field_averaged(self.field_path(r.id)) for r in done}
+        n_avg = sum(averaged.values())
+        keep = n_avg >= len(done) - n_avg
+        if 0 < n_avg < len(done):
+            log.warning("study %s: %d runs with a time-averaged surface field, %d with the last iteration's; "
+                        "training on the %s ones only", st.id, n_avg, len(done) - n_avg,
+                        "time-averaged" if keep else "last-iteration")
+        done = [r for r in done if averaged[r.id] == keep]
         if len(done) < MIN_RUNS:
-            raise ValueError(f"{len(done)} completed runs with a surface field; a field surrogate needs at "
+            other = f" ({len(averaged) - len(done)} more of the other kind are left out)" if len(averaged) > len(done) else ""
+            raise ValueError(f"{len(done)} completed runs with a surface field{other}; a field surrogate needs at "
                              f"least {MIN_RUNS} (run a DOE first, or `simkivo-api fields backfill` for older runs)")
         return keys, ranges, done
 
@@ -209,7 +221,9 @@ class FieldModels:
         train = np.setdiff1d(np.arange(n), test)
         ref = int(train[np.argsort([len(fields[i]["cp"]) for i in train])[len(train) // 2]])
         names = [str(g) for g in fields[0]["groups"]]
-        extra: dict = {"reference": done[ref].id, "test": [done[i].id for i in test]}
+        extra: dict = {"reference": done[ref].id, "test": [done[i].id for i in test],
+                       "time_averaged": bool(fields[0].get("time_averaged", False)),
+                       "average_iterations": int(fields[0].get("average_iterations", 0))}
         if sg.kind == "field-pod":
             layout = fs.Layout.from_field(fields[ref])
             y = np.stack([layout.encode(f) for f in fields])
@@ -326,6 +340,8 @@ class FieldModels:
                                                 ("Cp error (predicted - computed)", "diverging", predicted - computed)],
                                     same_range=("Cp (computed)", "Cp (predicted)"))
         return {"mesh": mesh, "errors": {k: round(v, 5) for k, v in errs.items()},
+                "time_averaged": bool(f.get("time_averaged", False)),
+                "model_time_averaged": bool(meta.get("time_averaged", False)),
                 "cd_parts": {"computed": self._parts(f, f["cp"]), "predicted": self._parts(f, cp)},
                 "trained_on": run.id in sg.training_run_ids and run.id not in meta.get("test", []),
                 "held_out": run.id in meta.get("test", [])}

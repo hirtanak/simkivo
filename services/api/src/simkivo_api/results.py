@@ -111,6 +111,8 @@ def aero_mesh(vtk_dir: Path, velocity: float, skip=("lowerWall",)) -> dict:
     fields = {}
     if "p" in fdata:
         fields[("Cp", "diverging", "")] = [fdata["p"] / (0.5 * velocity**2)]
+    if "pMean" in fdata:
+        fields[("Cp (time-averaged)", "diverging", "")] = [fdata["pMean"] / (0.5 * velocity**2)]
     return _pack("m", polys, [{"label": "final", "positions": pts}], fields)
 
 
@@ -123,13 +125,19 @@ def _last_boundary(vtk_dir: Path) -> list[Path]:
     return sorted((max(dirs, key=time_of) / "boundary").glob("*.vtp")) if dirs else []
 
 
-def surface_field(vtk_dir: Path, velocity: float, groups: list[tuple[str, str]]) -> dict[str, np.ndarray]:
+def surface_field(vtk_dir: Path, velocity: float, groups: list[tuple[str, str]],
+                  average_iterations: int = 0) -> dict[str, np.ndarray]:
     """The full-resolution surface pressure of a steady CFD run, one row per boundary face, for
     field surrogates: center, normal, area, Cp = p / (0.5 U^2), group (index into `groups`, a list
-    of (name, patch-name regex), first match wins; unmatched patches are left out) and patch."""
+    of (name, patch-name regex), first match wins; unmatched patches are left out) and patch.
+    Cp comes from the time-averaged pressure (pMean, the run's last `average_iterations`) when
+    every patch has it, else from the last iteration's p; `time_averaged` / `average_iterations`
+    say which, so the two kinds are not mixed in training."""
     cols: dict[str, list] = {k: [] for k in ("center", "normal", "area", "cp", "group", "patch")}
     patches: list[str] = []
-    for f in _last_boundary(vtk_dir):
+    files = _last_boundary(vtk_dir)
+    mean = bool(files) and all(_has_cell_array(f, "pMean") for f in files)
+    for f in files:
         name = f.stem.split("%")[0]
         g = next((i for i, (_, rx) in enumerate(groups) if re.fullmatch(rx, name)), None)
         if g is None:
@@ -138,7 +146,7 @@ def surface_field(vtk_dir: Path, velocity: float, groups: list[tuple[str, str]])
         rd.SetFileName(str(f))
         rd.Update()
         poly = rd.GetOutput()
-        p = poly.GetCellData().GetArray("p")
+        p = poly.GetCellData().GetArray("pMean" if mean else "p")
         if poly.GetNumberOfCells() == 0 or p is None:
             continue
         normals = vtk.vtkPolyDataNormals()
@@ -175,7 +183,22 @@ def surface_field(vtk_dir: Path, velocity: float, groups: list[tuple[str, str]])
     out["patches"] = np.array(patches)
     out["groups"] = np.array([n for n, _ in groups])
     out["velocity"] = np.float32(velocity)
+    out["time_averaged"] = np.bool_(mean)
+    out["average_iterations"] = np.int32(average_iterations if mean else 0)
     return out
+
+
+def field_averaged(path: Path) -> bool:
+    """Whether a field.npz holds a time-averaged Cp (False for the last iteration's, as before 0.6.1)."""
+    with np.load(path) as f:
+        return bool(f["time_averaged"]) if "time_averaged" in f.files else False
+
+
+def _has_cell_array(path: Path, name: str) -> bool:
+    rd = vtk.vtkXMLPolyDataReader()
+    rd.SetFileName(str(path))
+    rd.UpdateInformation()
+    return any(rd.GetCellArrayName(i) == name for i in range(rd.GetNumberOfCellArrays()))
 
 
 def boundary_surface(vtk_dir: Path, skip: tuple[str, ...] = ("lowerWall",)) -> tuple[np.ndarray, np.ndarray, dict]:

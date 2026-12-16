@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from simkivo_model import kpi
 from simkivo_model.opencourant_deck import ImpactLoad, RunControl
 from simkivo_model.products import bench_beam, bench_channel, bench_cylinder
@@ -160,7 +160,9 @@ def _screen_parts(params: dict) -> dict:
 
 
 def _screen_field(res: Path, options: dict) -> dict:
-    return results.surface_field(res / "VTK", float(options.get("velocity_ms", 20.0)), SCREEN_GROUPS)
+    # runs from before 0.6.1 wrote no pMean: their field is the last iteration's
+    o = ScreenOptions.model_validate({k: v for k, v in options.items() if k in ScreenOptions.model_fields})
+    return results.surface_field(res / "VTK", o.velocity_ms, SCREEN_GROUPS, o.average_iterations)
 
 
 def _cells(res: Path) -> dict:
@@ -201,6 +203,19 @@ def _eta(prev: dict, stage: str, done: float, total: float) -> dict:
 class ScreenOptions(BaseModel):
     iterations: int = Field(500, ge=50, le=5000, title="Solver iterations")
     velocity_ms: float = Field(20.0, gt=0, title="Riding speed (m/s)")
+    # the surface pressure kept for field surrogates is averaged over the last iterations: the
+    # steady solution moves by 5-7 % between iterations, the average much less; 0 = the last one
+    average_iterations: int = Field(200, ge=0, le=5000, title="Averaged last iterations (0 = off)")
+
+    @model_validator(mode="after")
+    def _average_within_run(self) -> ScreenOptions:
+        if "average_iterations" not in self.model_fields_set:
+            # the default never takes more than the second half of a short run
+            self.average_iterations = min(self.average_iterations, self.iterations // 2)
+        elif self.average_iterations >= self.iterations:
+            raise ValueError(f"average_iterations ({self.average_iterations}) must be below "
+                             f"iterations ({self.iterations})")
+        return self
 
 
 _PARTS = ("screen", "rider", "helmet")
@@ -209,7 +224,8 @@ _PARTS = ("screen", "rider", "helmet")
 def _screen_build(out: Path, params: dict, options: dict) -> list[str]:
     o = ScreenOptions.model_validate(options)
     return ["motorbike-screen", "-o", str(out), "--params", json.dumps(params),
-            "--iterations", str(o.iterations), "--velocity", str(o.velocity_ms)]
+            "--iterations", str(o.iterations), "--velocity", str(o.velocity_ms),
+            "--average-iterations", str(o.average_iterations)]
 
 
 def _screen_kpis(res: Path, options: dict, params: dict | None = None) -> dict:

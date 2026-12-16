@@ -59,6 +59,17 @@ for spec in ${AERO_PART_FORCES:-}; do
     CofR $AERO_COFR; pitchAxis (0 1 0); magUInf $AERO_U; lRef $AERO_LREF; Aref $AERO_AREF; }" \
     "$cd_" >/dev/null 2>&1  # it echoes the dictionary; the check below catches failures
 done
+# time-averaged pressure over the last AERO_AVG_ITERS iterations (pMean, written with p): the
+# steady solution keeps moving by a few percent between iterations, field surrogates learn the mean
+if [ "${AERO_AVG_ITERS:-0}" -gt 0 ]; then
+  start=$(( AERO_ITERS - AERO_AVG_ITERS + 1 )); [ "$start" -ge 1 ] || start=1
+  foamDictionary -entry functions/fieldAverage_p -set "{
+    type fieldAverage; libs (fieldFunctionObjects); timeStart $start; writeControl writeTime;
+    restartOnRestart false; fields ( p { mean on; prime2Mean off; base iteration; } ); }" \
+    "$cd_" >/dev/null 2>&1
+  [ "$(foamDictionary -entry functions/fieldAverage_p/timeStart -value "$cd_")" = "$start" ] \
+    || { echo "fieldAverage not applied" >&2; exit 4; }
+fi
 # fail loudly if the solver would still use other reference values
 [ "$(foamDictionary -entry $fo/Aref -value "$cd_")" = "$AERO_AREF" ] || { echo "Aref not applied" >&2; exit 4; }
 
@@ -75,7 +86,7 @@ if [ -n "${AERO_REGION_LEVELS:-}" ]; then
     -set "{ $regions}" "$sh" >/dev/null
 fi
 
-echo "[openfoam] external aero np=$np U=$AERO_U Aref=$AERO_AREF lRef=$AERO_LREF iters=$AERO_ITERS"
+echo "[openfoam] external aero np=$np U=$AERO_U Aref=$AERO_AREF lRef=$AERO_LREF iters=$AERO_ITERS avg=${AERO_AVG_ITERS:-0}"
 d="-decomposeParDict $dict"
 runApplication surfaceFeatureExtract
 runApplication blockMesh

@@ -31,6 +31,10 @@ def test_case_env(tmp_path):
     env = (tmp_path / "case" / "case.env").read_text()
     assert "AERO_U=40" in env and "AERO_LEVELS='(6 7)'" in env
     assert (tmp_path / "case" / "constant" / "triSurface" / "motorBike.obj").exists()
+    assert "AERO_AVG_ITERS" not in env  # no averaging unless asked
+    write_case(tmp_path / "avg", tmp_path / "b.obj",
+               ExternalAeroSetup(aref=0.112, lref=1.044, iterations=500, average_iterations=200))
+    assert "AERO_AVG_ITERS=200" in (tmp_path / "avg" / "case.env").read_text()
 
 
 def test_cli_schema_and_validation(capsys):

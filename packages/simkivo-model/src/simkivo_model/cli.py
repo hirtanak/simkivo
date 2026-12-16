@@ -73,13 +73,15 @@ def build_ahmed(out: Path, params: dict, iterations: int, velocity: float) -> di
             "surface": info, "setup": setup.model_dump()}
 
 
-def build_motorbike_screen(out: Path, params: dict, iterations: int, velocity: float) -> dict:
+def build_motorbike_screen(out: Path, params: dict, iterations: int, velocity: float,
+                           average_iterations: int = 0) -> dict:
     p = motorbike_screen.ScreenParams.model_validate(params)
     out.mkdir(parents=True, exist_ok=True)
     common = {
         "velocity": velocity, "aref": 0.75, "lref": 1.42, "cofr": (0.72, 0, 0),  # tutorial references
         "refine_min": (-1.0, -0.7, 0.0), "refine_max": (8.0, 0.7, 2.5),
         "surface_levels": (5, 6), "box_level": 4, "iterations": iterations, "base": "motorbike-tutorial",
+        "average_iterations": average_iterations,
     }
     if p.stock:
         stock = motorbike_screen.REPLACED_GROUPS
@@ -131,6 +133,8 @@ def main(argv: list[str] | None = None) -> None:
     m.add_argument("--params", default="{}")
     m.add_argument("--iterations", type=int, default=500)
     m.add_argument("--velocity", type=float, default=20.0)
+    m.add_argument("--average-iterations", type=int, default=0,
+                   help="average the surface pressure over the last N iterations (pMean)")
     les = sub.add_parser("motorbike-les")
     les.add_argument("-o", "--out", required=True)
     les.add_argument("--params", default="{}")
@@ -156,7 +160,8 @@ def main(argv: list[str] | None = None) -> None:
         elif a.cmd == "ahmed":
             res = build_ahmed(Path(a.out), js(a.params), a.iterations, a.velocity)
         elif a.cmd == "motorbike-screen":
-            res = build_motorbike_screen(Path(a.out), js(a.params), a.iterations, a.velocity)
+            res = build_motorbike_screen(Path(a.out), js(a.params), a.iterations, a.velocity,
+                                         a.average_iterations)
         elif a.cmd in BENCH:
             mod, params, options = BENCH[a.cmd]
             res = mod.write_case(Path(a.out), params.model_validate(js(a.params)),

@@ -24,6 +24,9 @@ class ExternalAeroSetup(BaseModel):
     surface_levels: tuple[int, int] = (6, 7)
     box_level: int = Field(5, ge=0)
     iterations: int = Field(300, ge=1)
+    # the last N iterations averaged into pMean (fieldAverage): the steady solution keeps moving
+    # by a few percent from one iteration to the next, the average does much less; 0 = off
+    average_iterations: int = Field(0, ge=0)
     # Body built on the cluster from the tutorial bike instead of a supplied surface
     base: str | None = Field(None, description="'motorbike-tutorial' or None")
     drop_groups: list[str] = Field(default_factory=list)
@@ -61,6 +64,8 @@ def write_case(out_dir: str | Path, body_obj: str | Path | None, setup: External
         "AERO_BOX_LEVEL": str(setup.box_level),
         "AERO_ITERS": str(setup.iterations),
     }
+    if setup.average_iterations:
+        env["AERO_AVG_ITERS"] = str(min(setup.average_iterations, setup.iterations))
     if setup.base:
         env |= {"AERO_BASE": setup.base, "AERO_DROP_GROUPS": " ".join(setup.drop_groups),
                 "AERO_ADD_PARTS": " ".join(setup.add_parts)}

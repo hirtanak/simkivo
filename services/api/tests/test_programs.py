@@ -182,6 +182,9 @@ def test_import_approve_enable_predict(svc, tmp_path):
     assert d[1]["out_of_scope"] and "failed the acceptance" in d[1]["reasons"][0]
     assert d[2]["out_of_scope"] and "outside the training range 1.3-2.1" in d[2]["reasons"][0]
     assert out["time"][0] == 0.05 and out["initial_unknown"] == ["force_kN"]
+    ind = d[0]["indicators"]
+    assert set(ind) == {"disagreement", "gp_sd", "novelty"} and d[2]["indicators"]["novelty"] > ind["novelty"]
+    assert d[0]["gp"]["kpi_sd"]["max_crush"] >= 0
     again = svc.predict(USER, "T", p.id, [design(thickness=1.75)])
     assert again["designs"][0]["program"]["trajectory"] == d[0]["program"]["trajectory"]
 
@@ -266,3 +269,27 @@ def test_rest_roles_and_audit(make_client):
         acts = [e.action for e in s.scalars(select(AuditEvent).where(AuditEvent.action.like("program.%")))]
     assert acts.count("program.import") == 2 and "program.approve" in acts and "program.enable" in acts
     assert "program.delete" in acts
+
+
+def test_propose_mixes_indicator_and_random_picks(svc):
+    p = imported(svc)
+    with pytest.raises(programs.ProgramError, match="evaluated or enabled"):
+        svc.propose(USER, "T", p.id)
+    svc.approve(USER, "T", p.id, ["A"])
+    out = svc.propose(USER, "T", p.id, n=5, pool=300, seed=3, random_fraction=0.4)
+    d = out["designs"]
+    assert [x["picked_by"] for x in d] == ["disagreement"] * 3 + ["random"] * 2
+    assert sum(out["pool_groups"].values()) == 300 and set(out["pool_groups"]) <= {"plain", "1 bead", "2 beads"}
+    top = [x["indicators"]["disagreement"] for x in d[:3]]
+    assert top == sorted(top, reverse=True)
+    assert all(x["indicators"]["disagreement"] <= top[0] for x in d)
+    # the KPIs from the reduced rollout are those of the full trajectories
+    q = svc.get(USER, "T", p.id)
+    one = d[0]
+    rows, X = svc._designs(q, programs.autosim.load(svc.dir / q.id / "train"), [one["params"]])
+    P = svc._rollout(q, [{"initial": rows[0]["initial"], "scalars": X[0].tolist()}], 399)
+    assert one["program"]["max_crush"] == pytest.approx(float(P[0][:, 0].max()))
+    assert one["program"]["peak_force"] == pytest.approx(float(P[0][:, 2].max()))
+    for x in d:  # the sampler stays inside the trained thickness range
+        assert 1.3 <= x["params"]["thickness"] <= 2.1
+    assert svc.propose(USER, "T", p.id, n=5, pool=300, seed=3, random_fraction=0.4)["designs"] == d

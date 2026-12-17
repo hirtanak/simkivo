@@ -32,6 +32,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -54,6 +56,10 @@ ROLLOUT_TIMEOUT = float(os.environ.get("SIMKIVO_PROGRAM_TIMEOUT", "120"))
 MEMORY_MB = 4096
 MAX_CODE = 200_000  # characters
 MAX_PREDICT = 200
+MAX_POOL = 50_000  # random designs a proposal screens
+POOL_CHUNK = 1000  # designs per worker process when screening (L3 V8: ~26 ms a design)
+POOL_WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))  # worker processes at once when screening
+PROPOSE_GAP = 0.05  # least distance between proposed designs, in scalars scaled to the pool's ranges
 INITIAL_TOL = 0.005  # KPI change allowed when the first frame is the product's instead of the solver's
 # attributes that read or write files, or reach the interpreter's insides
 IO_ATTRS = {"load", "save", "savez", "savez_compressed", "savetxt", "loadtxt", "genfromtxt", "fromfile",
@@ -397,10 +403,7 @@ class Programs:
         if not any(x["enabled"] for x in scope_groups.values()):
             raise ProgramError("no design group passed the acceptance: nothing to enable")
         b = autosim.load(self.dir / pid / "train")
-        tr_rows = b.split == "train"
-        ranges = {n: [float(b.X[tr_rows, b.manifest["scalars"].index(n)].min()),
-                      float(b.X[tr_rows, b.manifest["scalars"].index(n)].max())] for n in p.input_spec["scalars"]}
-        scope = {"groups": scope_groups, "ranges": ranges}
+        scope = {"groups": scope_groups, "ranges": _ranges(b, p.input_spec["scalars"])}
         p = self._update(pid, scope=scope)
         return self._update(pid, status="enabled", enabled_by=admin, enabled_at=_now(),
                             approval_sha256=approval_hash(p))
@@ -422,17 +425,14 @@ class Programs:
         if why:
             raise ProgramError(f"the program's {', '.join(why)} changed after approval: approve it again")
 
-    def predict(self, user: str, study_id: str, pid: str, designs: list[dict]) -> dict:
-        p = self.get(user, study_id, pid)
-        self.verify(p)
-        if not 0 < len(designs) <= MAX_PREDICT:
-            raise ValueError(f"1 to {MAX_PREDICT} designs")
+    def _designs(self, p: TrajectoryProgram, b: autosim.Bundle, designs: list[dict]) -> tuple[list[dict], np.ndarray]:
+        """Validated params, group, first frame and the reasons a design is out of scope, and the
+        designs as the program's scalars."""
         spec = p.input_spec
         prod = PRODUCTS[spec["product"]]
         tr = prod.trajectory
-        b = autosim.load(self.dir / p.id / "train")
-        autosim.configure_scoring(b)
-        sel = [b.manifest["scalars"].index(n) for n in spec["scalars"]]
+        ranges = (p.scope or {}).get("ranges") or _ranges(b, spec["scalars"])
+        groups = (p.scope or {}).get("groups")
         rows, X = [], []
         for d in designs:
             params = prod.params.model_validate(d).model_dump()
@@ -440,39 +440,172 @@ class Programs:
             x = [float(sc[n]) for n in spec["scalars"]]
             g, sub = tr.groups(params)
             reasons = []
-            gs = p.scope["groups"].get(g)
-            if gs is None:
+            gs = groups.get(g) if groups is not None else None
+            if groups is None:
+                reasons.append("the program is not enabled for any group yet")
+            elif gs is None:
                 reasons.append(f"group {g!r} was not in the acceptance evaluation")
             elif not gs["enabled"]:
                 reasons.append(f"group {g!r}: {gs['reason']}")
             for n, v in zip(spec["scalars"], x, strict=True):
-                lo, hi = p.scope["ranges"][n]
+                lo, hi = ranges[n]
                 if not lo - 1e-9 <= v <= hi + 1e-9:
                     reasons.append(f"{n} = {v:g} outside the training range {lo:g}-{hi:g}")
             rows.append({"params": params, "group": g, "subgroup": sub,
                          "initial": [tr.initial(params, spec["options"])], "reasons": reasons})
             X.append(x)
+        return rows, np.array(X, float)
+
+    def predict(self, user: str, study_id: str, pid: str, designs: list[dict]) -> dict:
+        p = self.get(user, study_id, pid)
+        self.verify(p)
+        if not 0 < len(designs) <= MAX_PREDICT:
+            raise ValueError(f"1 to {MAX_PREDICT} designs")
+        spec = p.input_spec
+        tr = PRODUCTS[spec["product"]].trajectory
+        b = autosim.load(self.dir / p.id / "train")
+        autosim.configure_scoring(b)
+        sel = [b.manifest["scalars"].index(n) for n in spec["scalars"]]
+        rows, X = self._designs(p, b, designs)
         n = int(spec["frames"]) - int(spec["window"])
-        P = self._rollout(p, [{"initial": r["initial"], "scalars": x} for r, x in zip(rows, X, strict=True)],
+        P = self._rollout(p, [{"initial": r["initial"], "scalars": x.tolist()} for r, x in zip(rows, X, strict=True)],
                           n, runtime=p.runtime)
-        k, f = autosim.baseline_gp(b.Y, b.X[:, sel], b.split == "train", None, X_at=np.array(X),
-                                   window=b.window)
+        k, f, sd = autosim.baseline_gp(b.Y, b.X[:, sel], b.split == "train", None, X_at=X,
+                                       window=b.window, std=True)
+        kp = np.array([scoring.kpis(P[i]) for i in range(len(P))])
+        ind = indicators(kp, k, sd, X, b.X[b.split == "train"][:, sel])
         val = p.validation["acceptance"]
         t = ((np.arange(n) + int(spec["window"])) * float(spec["dt"])).round(9).tolist()
         out = []
         for i, r in enumerate(rows):
             out.append({
                 "params": r["params"], "group": r["group"], "subgroup": r["subgroup"],
-                "out_of_scope": bool(r["reasons"]), "reasons": r["reasons"],
-                "program": {"kpis": dict(zip(KPI_NAMES, scoring.kpis(P[i]), strict=True)),
+                "out_of_scope": bool(r["reasons"]), "reasons": r["reasons"], "indicators": ind[i],
+                "program": {"kpis": dict(zip(KPI_NAMES, kp[i].tolist(), strict=True)),
                             "trajectory": {fld: P[i][:, j].tolist() for j, fld in enumerate(spec["fields"])},
                             "validation": val["program"]["groups"].get(r["group"])},
                 "gp": {"kpis": dict(zip(KPI_NAMES, map(float, k[i]), strict=True)),
+                       "kpi_sd": dict(zip(KPI_NAMES, map(float, sd[i]), strict=True)),
                        "force": f[i].tolist(), "validation": val["gp"]["groups"].get(r["group"])},
             })
         return {"program_id": p.id, "time": t, "time_unit": b.manifest["grid"]["unit"],
                 "fields": spec["fields"], "units": {k: v for k, v in tr.fields.items()},
                 "initial_unknown": list(tr.initial_unknown), "designs": out}
+
+    # 5. propose (memo 15.7) -----------------------------------------------------------------
+
+    def propose(self, user: str, study_id: str, pid: str, n: int = 8, pool: int = 20000, seed: int = 1,
+                by: str = "disagreement", random_fraction: float = 0.2) -> dict:
+        """Designs worth computing next: `pool` random designs like the training ones are rolled out
+        (KPIs only) next to the GP baseline; the share 1 - random_fraction of the `n` designs with the
+        largest indicator `by` (not closer than PROPOSE_GAP to each other in the scaled scalars) and
+        the rest drawn at random from the pool, so that later runs show whether the indicator finds
+        large errors more often than chance. Designs of every group are proposed, out of scope too."""
+        p = self.get(user, study_id, pid)
+        if p.status == "enabled":
+            self.verify(p)
+        elif p.status != "evaluated":
+            raise ProgramError(f"the program is {p.status}; proposals need an evaluated or enabled program")
+        if by not in INDICATORS:
+            raise ValueError(f"by must be one of {', '.join(INDICATORS)}")
+        if not 1 <= n <= 50 or not 1 <= pool <= MAX_POOL or not 0 <= random_fraction <= 1:
+            raise ValueError(f"n 1-50, pool 1-{MAX_POOL}, random_fraction 0-1")
+        spec = p.input_spec
+        tr = PRODUCTS[spec["product"]].trajectory
+        if tr.sample is None:
+            raise ProgramError(f"{spec['product']} offers no random designs to propose from")
+        b = autosim.load(self.dir / p.id / "train")
+        autosim.configure_scoring(b)
+        sel = [b.manifest["scalars"].index(n_) for n_ in spec["scalars"]]
+        train = b.split == "train"
+        rng = np.random.default_rng(seed)
+        cols = {name: b.X[train, j] for j, name in enumerate(b.manifest["scalars"])}
+        t0 = time.perf_counter()
+        rows, X = self._designs(p, b, [tr.sample(rng, cols) for _ in range(pool)])
+        t_sample = time.perf_counter() - t0
+        steps = int(spec["frames"]) - int(spec["window"])
+        t0 = time.perf_counter()
+        chunks = [[{"initial": r["initial"], "scalars": x.tolist()} for r, x in
+                   zip(rows[i:i + POOL_CHUNK], X[i:i + POOL_CHUNK], strict=True)] for i in range(0, pool, POOL_CHUNK)]
+        with ThreadPoolExecutor(POOL_WORKERS) as ex:
+            answers = list(ex.map(lambda c: self._rollout_extremes(p, c, steps), chunks))
+        kp = np.concatenate([a["kpis"] for a in answers])
+        worker_s = sum(a["seconds"] for a in answers)
+        t_rollout = time.perf_counter() - t0
+        t0 = time.perf_counter()
+        k, _, sd = autosim.baseline_gp(b.Y, b.X[:, sel], train, None, X_at=X, window=b.window,
+                                       std=True, force=False)
+        t_gp = time.perf_counter() - t0
+        ind = indicators(kp, k, sd, X, b.X[train][:, sel])
+        score = np.array([d[by] for d in ind])
+        lo, span = X.min(0), np.ptp(X, 0)
+        xs = (X - lo) / np.where(span > 0, span, 1.0)
+        n_random = round(n * random_fraction)
+        chosen: list[int] = []
+        for i in np.argsort(-score):
+            if len(chosen) >= n - n_random:
+                break
+            if all(np.linalg.norm(xs[i] - xs[j]) >= PROPOSE_GAP for j in chosen):
+                chosen.append(int(i))
+        rest = np.setdiff1d(np.arange(pool), chosen)
+        drawn = [int(i) for i in rng.choice(rest, min(n_random, len(rest)), replace=False)]
+
+        def design(i: int, how: str) -> dict:
+            r = rows[i]
+            return {"params": r["params"], "group": r["group"], "subgroup": r["subgroup"], "picked_by": how,
+                    "out_of_scope": bool(r["reasons"]), "reasons": r["reasons"], "indicators": ind[i],
+                    "program": dict(zip(KPI_NAMES, kp[i].tolist(), strict=True)),
+                    "gp": dict(zip(KPI_NAMES, map(float, k[i]), strict=True))}
+
+        rank = np.argsort(np.argsort(-score))
+        groups: dict[str, int] = {}
+        for r in rows:
+            groups[r["group"]] = groups.get(r["group"], 0) + 1
+        return {"program_id": p.id, "pool": pool, "seed": seed, "by": by, "random_fraction": random_fraction,
+                "designs": [design(i, by) for i in chosen] + [design(i, "random") for i in drawn],
+                "pool_groups": groups,
+                "pool_rank": {str(i): int(rank[i]) for i in chosen + drawn},
+                "timing_s": {"sample": round(t_sample, 2), "rollout": round(t_rollout, 2),
+                             "rollout_worker": round(worker_s, 2), "gp": round(t_gp, 2)},
+                "workers": POOL_WORKERS}
+
+    def _rollout_extremes(self, p: TrajectoryProgram, designs: list[dict], n_steps: int) -> dict:
+        """KPIs of many designs from each field's max and last value, without the trajectories."""
+        state = json.loads((self.dir / p.id / "state.json").read_text())
+        ans = run_worker({"mode": "rollout", "code": p.code, "state": state, "designs": designs,
+                          "dt": float(p.input_spec["dt"]), "n_steps": n_steps, "reduce": "extremes",
+                          "runtime": p.runtime if p.status == "enabled" else None},
+                         ROLLOUT_TIMEOUT, self.python)
+        top, last = np.array(ans["max"], float), np.array(ans["last"], float)
+        r = scoring.ROLES
+        return {"kpis": np.stack([top[:, r["force"]], top[:, r["crush"]], last[:, r["energy"]]], 1),
+                "seconds": float(ans["seconds"])}
+
+
+INDICATORS = ("disagreement", "gp_sd", "novelty")
+
+
+def indicators(kp: np.ndarray, gp: np.ndarray, gp_sd: np.ndarray, X: np.ndarray, X_train: np.ndarray) -> list[dict]:
+    """Per design, how far a prediction may be off (memo 15.7), from the peak force and max crush:
+    disagreement = largest |program - GP| / |program|; gp_sd = largest GP standard deviation /
+    |GP|; novelty = distance to the nearest training design in typical spacings between them (the
+    scalars scaled to the training ranges; those that do not vary in training left out)."""
+    from .surrogate import trust
+
+    j = [0, 1]  # peak force, max crush
+    dis = (np.abs(kp[:, j] - gp[:, j]) / np.maximum(np.abs(kp[:, j]), 1e-12)).max(1)
+    rel_sd = (gp_sd[:, j] / np.maximum(np.abs(gp[:, j]), 1e-12)).max(1)
+    keep = np.ptp(X_train, 0) > 0
+    lo, span = X_train[:, keep].min(0), np.ptp(X_train[:, keep], 0)
+    novelty, _ = trust((X[:, keep] - lo) / span, (X_train[:, keep] - lo) / span)
+    return [{"disagreement": round(float(a), 4), "gp_sd": round(float(c), 4), "novelty": round(float(v), 3)}
+            for a, c, v in zip(dis, rel_sd, novelty, strict=True)]
+
+
+def _ranges(b: autosim.Bundle, names: list[str]) -> dict[str, list[float]]:
+    tr = b.split == "train"
+    return {n: [float(b.X[tr, b.manifest["scalars"].index(n)].min()),
+                float(b.X[tr, b.manifest["scalars"].index(n)].max())] for n in names}
 
 
 def _reason(s: dict) -> str:

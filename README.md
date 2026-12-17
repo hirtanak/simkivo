@@ -12,7 +12,7 @@
 
 ▶ **[What's new, v0.1.0 → v0.4.0 (30 s, MP4)](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**: design studies, Azure CycleCloud, Bayesian optimisation and job arrays, single sign-on and sharing, the LLM bench (Japanese captions).
 
-**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.6.0**. It:
+**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.6.1**. It:
 
 - turns product parameters into CAD, meshes and solver cases: OpenCourant for crash, OpenFOAM for CFD
 - runs them on Slurm or PBS clusters over SSH: on-premises, Azure CycleCloud or AWS ParallelCluster
@@ -78,9 +78,9 @@ scripts/services.sh start                      # https://localhost:8443
 
 See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant, TLS and real clusters.
 
-## Status and known limitations (v0.6.0)
+## Status and known limitations (v0.6.1)
 
-- **Surface-field surrogates are estimates, for `motorbike_screen` so far.** On an 80-design screen DOE computed on the Docker Slurm cluster, the neural field reproduced held-out runs' Cp within 14 % overall (17 % on the screen) and their pressure drag within 0.7 % on average; it trained in 30 min on an NVIDIA GTX 1070. The solver's own steady field still moves by 5 to 7 % between 500 and 1500 iterations, which no model can beat. Other products need a surface field and CAD of the parts they change.
+- **Surface-field surrogates are estimates, for `motorbike_screen` so far.** On an 80-design screen DOE computed on the Docker Slurm cluster, the neural field reproduced held-out runs' Cp within 14 % overall (17 % on the screen) and their pressure drag within 0.7 % on average; it trained in 30 min on an NVIDIA GTX 1070. Since 0.6.1 the field is averaged over the last 200 iterations, which cuts the solver's own wobble from 5–7 % to about 1 %; re-measured with averaged fields, POD + GP improved from 16 % to 15 % overall (screen 27 % to 23 %) and the neural field stayed at about 14 %: most of the error is the model's and the data's. Other products need a surface field and CAD of the parts they change.
 
 - **Surrogates are estimates.** Gaussian-process and neural-network surrogates of a study's KPIs were verified on the Docker Slurm cluster (crash box: predictions of four screened designs within 0.1 % of the computed absorbed energy and 0.5 % of the peak force), and neural networks were trained on an NVIDIA GTX 1070 host over SSH. They learn scalar KPIs only, need a DOE first, and are as good as their cross-validated accuracy says; check what they pick with the solver.
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.1 — unreleased
+## 0.6.1 — time-averaged surface fields, per-user cluster access
 
 **English**
 
@@ -9,7 +9,14 @@
 - **Default local chat model is now `qwen4-ja:35b-a3b-iq4xs`** (was `qwen3.5:35b-a3b-q4_K_M`): 60/72 Japanese and 63/72 English trials on the LLM bench, against 38 and 35. It is a community GGUF build of Qwen4-35B-A3B and is not in the Ollama library: [SETUP](docs/SETUP.md) (section 2, LLM host) shows how to import it. To keep the old model, set `SIMKIVO_LLM_MODEL=qwen3.5:35b-a3b-q4_K_M`.
 - **Per-user cluster access** (Clusters page, **Access**): a cluster is open to every signed-in user (as before) or restricted to its members, users or groups with the role *user* (runs, terminal) or *manager* (also start and stop, deploy solvers, settings and members). Administrators do everything; a cluster someone may not use is not listed for them, refused as an unknown cluster (runs, trials, retries, terminal) and left out of the Chat's tools and prompt. `GET/PUT /api/clusters/{name}/access`, audited as `cluster.access`. Migration 0015 (`cluster_access`, `cluster_members`).
 - **Only administrators add or remove clusters and run cloud servers** (create, start, stop, node image, delete; also the cost plan and preflight). Changing a cluster's settings, starting, stopping and deploying solvers need its manager or an administrator.
-- **Upgrading**: existing clusters stay open to everyone. Make yourself an administrator first if you add clusters or use cloud servers (`uv run simkivo-api user role NAME admin`).
+- **Time-averaged surface fields** for field surrogates. A steady CFD solution keeps moving from one iteration to the next, so the surface pressure of the last iteration differed by 5 to 7 % between 500, 1000 and 1500 iterations of the same design.
+  - `motorbike_screen` runs average the pressure over their last iterations (OpenFOAM `fieldAverage`, written as `pMean`). New option `average_iterations` (default 200; at most half of a short run unless you set it; 0 = off).
+  - `results/field.npz` takes Cp from `pMean` when the run wrote it and records `time_averaged` and `average_iterations`. Older runs count as last-iteration fields.
+  - Field surrogates never mix the two kinds: they train on the larger group (time-averaged on a tie), log how many runs they left out, and report the kind in their metrics and in the computed-vs-predicted view.
+  - The 3D view of a run shows "Cp (time-averaged)" next to Cp.
+  - Measured on the Docker Slurm cluster (4 designs at 500 / 1000 / 1500 iterations): the difference between iteration counts drops from 5.4–7.1 % to 0.6–1.1 % (pressure drag from 0.1–0.5 % to under 0.1 %). Re-running the 80-design screen DOE with averaged fields and measuring on the same 16 held-out designs: POD + GP 16.1 % → 14.8 % overall (screen 27.4 % → 23.2 %, drag 1.34 % → 1.06 %); the neural field 14.3 % → 13.7 % overall, with the screen and the drag within its run-to-run spread. Most of the remaining error comes from the model and the amount of data, not from the solver.
+- **SSH connections are opened again after the server closed them** (a cluster's login node or container restarted, an idle timeout): before, every later submission failed with `ChannelOpenError: SSH connection closed` until the API was restarted.
+- **Upgrading from 0.6.0**: the database migrates on start (migration 0015, backup `simkivo.db.bak-0014`). On real clusters, copy the updated solver wrappers with `simkivo deploy-solvers NAME` (the averaging is done by `run_external_aero.sh`; the dev clusters mount it). Existing surface fields stay as they are; to train a field surrogate on time-averaged fields, run the DOE again. Existing clusters stay open to everyone. Make yourself an administrator first if you add clusters or use cloud servers (`uv run simkivo-api user role NAME admin`).
 
 **日本語**
 
@@ -18,7 +25,14 @@
 - **ローカルの既定モデルを `qwen4-ja:35b-a3b-iq4xs` に変更**（従来は `qwen3.5:35b-a3b-q4_K_M`）：LLM ベンチで日本語 60/72、英語 63/72 試行に合格（従来は 38 と 35）。Qwen4-35B-A3B のコミュニティ版 GGUF で、Ollama のライブラリには無い。取り込み方は [SETUP](docs/SETUP.ja.md) の 2 章（LLM ホスト）。従来のモデルを使い続けるには `SIMKIVO_LLM_MODEL=qwen3.5:35b-a3b-q4_K_M` を設定する。
 - **ユーザーごとのクラスタ権限**（Clusters 画面の **Access**）：クラスタは、これまでどおりログインした全員に開くか、メンバーだけに制限する。メンバーはユーザーかグループで、役割は *user*（ランとターミナル）か *manager*（それに加えて起動・停止、ソルバーの配布、設定とメンバーの変更）。管理者はすべてができる。使えないクラスタはその人の一覧に出ず、ラン・試行・再実行・ターミナルでは存在しないクラスタとして断り、Chat のツールとプロンプトからも外す。`GET/PUT /api/clusters/{name}/access`、監査の記録は `cluster.access`。マイグレーション 0015（`cluster_access`、`cluster_members`）。
 - **クラスタの追加・削除とクラウドのサーバーの操作は管理者だけ**（作成、起動、停止、ノードイメージ、削除。費用の見積もりと事前チェックも）。クラスタの設定の変更、起動・停止、ソルバーの配布は、そのクラスタの manager か管理者ができる。
-- **更新時の注意**：既存のクラスタは全員に開いたまま。クラスタを追加したりクラウドのサーバーを使ったりする人は、先に自分を管理者にする（`uv run simkivo-api user role NAME admin`）。
+- **表面の場を時間平均で保存する**（場のサロゲート向け）。定常 CFD の解は反復ごとに動き続けるため、最後の反復の表面の圧力は、同じ設計でも 500・1000・1500 反復の間で 5〜7 % 違っていた。
+  - `motorbike_screen` のランは、最後の反復の圧力を平均する（OpenFOAM の `fieldAverage`、`pMean` として出力）。新しいオプション `average_iterations`（既定 200。指定しないときは反復数の半分まで。0 で平均しない）。
+  - `results/field.npz` は、ランが `pMean` を出力していればそこから Cp を作り、`time_averaged` と `average_iterations` を記録する。以前のランは、最後の反復の場として扱われる。
+  - 場のサロゲートは 2 種類の場を混ぜて学習しない。多いほう（同数なら時間平均）だけで学習し、除いたランの数をログに書き、種類を精度の表示と「計算値と予測の比較」に出す。
+  - ランの 3D 表示に「Cp (time-averaged)」を追加した。
+  - Docker の Slurm 開発用クラスタでの実測（4 案を 500・1000・1500 反復）：反復数による差は 5.4〜7.1 % から 0.6〜1.1 % に、圧力抗力の差は 0.1〜0.5 % から 0.1 % 未満に下がった。風防の 80 案の DOE を時間平均で計算し直し、学習に使わない同じ 16 案で測ると、POD + GP は全体 16.1 % → 14.8 %（風防 27.4 % → 23.2 %、抗力 1.34 % → 1.06 %）、ニューラルな場は全体 14.3 % → 13.7 %（風防と抗力は学習ごとのばらつきの範囲）。残る誤差の大部分は、ソルバーではなくモデルとデータ量による。
+- **サーバーが閉じた SSH 接続を張り直す**（クラスタのログインノードやコンテナの再起動、無通信での切断）。以前は API を再起動するまで、以降の投入がすべて `ChannelOpenError: SSH connection closed` で失敗していた。
+- **0.6.0 からの更新**：起動時に DB を更新する（マイグレーション 0015、元は `simkivo.db.bak-0014`）。実クラスタでは、`simkivo deploy-solvers NAME` で更新したソルバーのラッパーをコピーする（平均は `run_external_aero.sh` が行う。開発用クラスタはマウントしているので不要）。既存の表面の場はそのまま残る。時間平均の場でサロゲートを学習するには、DOE を計算し直す。既存のクラスタは全員に開いたまま。クラスタを追加したりクラウドのサーバーを使ったりする人は、先に自分を管理者にする（`uv run simkivo-api user role NAME admin`）。
 
 ## 0.6.0 — surface-field surrogates
 

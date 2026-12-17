@@ -165,15 +165,21 @@ def _crash_initial(params: dict, options: dict) -> list[float]:
 
 
 def _crash_sample(rng: np.random.Generator, train: dict[str, np.ndarray]) -> dict:
-    """Section and thickness uniform in the trained ranges; 0, 1 (on x, y or both faces) or 2 beads
-    (one on x, one on y, as in the training data) with heights uniform in the trained range."""
+    """Width and thickness uniform in the trained ranges, depth and length at the value most
+    training designs have (a lone design of another size is no range to sample); 0, 1 (on x, y or
+    both faces) or 2 beads (one on x, one on y, as in the training data) with heights uniform in
+    the trained range."""
     def u(name: str) -> float:
         v = train[name]
         return round(float(rng.uniform(v.min(), v.max())), 2)
 
+    def mode(name: str) -> float:
+        vals, counts = np.unique(train[name], return_counts=True)
+        return float(vals[np.argmax(counts)])
+
     z = np.concatenate([v[v > 0] for k, v in train.items() if k.startswith("bead_") and k.endswith("_z_mm")])
     zr = (float(z.min()), float(z.max())) if len(z) else (0.0, 0.0)
-    base = {"width": u("width_mm"), "depth": u("depth_mm"), "length": u("length_mm"),
+    base = {"width": u("width_mm"), "depth": mode("depth_mm"), "length": mode("length_mm"),
             "thickness": u("thickness_mm")}
     if not len(z):
         return base | {"beads": []}

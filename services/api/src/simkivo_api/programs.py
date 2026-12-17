@@ -59,7 +59,7 @@ MAX_PREDICT = 200
 MAX_POOL = 50_000  # random designs a proposal screens
 POOL_CHUNK = 1000  # designs per worker process when screening (L3 V8: ~26 ms a design)
 POOL_WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))  # worker processes at once when screening
-PROPOSE_GAP = 0.05  # least distance between proposed designs, in scalars scaled to the pool's ranges
+PROPOSE_GAP = 0.15  # least distance between proposed designs, in scalars scaled to the pool's ranges
 INITIAL_TOL = 0.005  # KPI change allowed when the first frame is the product's instead of the solver's
 # attributes that read or write files, or reach the interpreter's insides
 IO_ATTRS = {"load", "save", "savez", "savez_compressed", "savetxt", "loadtxt", "genfromtxt", "fromfile",

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — AutoSim export, shared scoring and trajectory programs
 
 **English**
 
@@ -11,8 +11,9 @@
   - Crash box beads are given per face pair, up to two per face from the struck end down (height, depth, width); a bead on both face pairs counts on each.
   - The export is recorded in the audit trail (`study.export`), from the API and the CLI.
 - **Shared scoring of trajectory models** (`simkivo-api autosim score`): per design (peak force, max crush, final energy, force RMSE on the forecast frames), per group (mean and worst), and a verdict against acceptance limits (mean peak and crush errors 5 %, worst crush 15 %, energy 1 %; force RMSE ranks the models that pass; groups of fewer than 3 designs are not judged). The same file is AutoSim's metrics and objective. `--baseline gp` scores a GP on the KPIs and POD + GP on the force history. Surrogate models on the Studies page are unchanged (they still learn from the top-level numeric parameters only).
-
 - **Trajectory programs** ([docs/AUTOSIM.md](docs/AUTOSIM.md#programs)): an AutoSim simulator can be imported into a study (`POST /api/studies/{id}/programs`) with the studies it was trained on. The code is stored and checked statically (imports from numpy, scipy and math only, no file, process or interpreter access), never loaded in the API. An administrator approves it after reading the code: a separate process calls `fit` once and saves the numbers it leaves as the program's state; new processes restore the state and score the program on acceptance studies (computed runs outside the training data) by design group, next to the GP / POD + GP baseline. Only the groups that pass are enabled; predictions of other designs, or outside the training ranges, are marked out of scope. The code, state, inputs, runtime and scope are bound into one hash: a change stops predictions until approved again. A program whose prediction depends on the first frame the solver gives (the crash box base force) cannot be enabled. Worker processes are stopped after a time limit. Shown on the Surrogate tab. Migration 0016.
+- **Upgrading from 0.6.1**: the database migrates on start (migration 0016, backup `simkivo.db.bak-0015`). Nothing else changes for existing studies and surrogates. Measured on the Docker Slurm cluster with a crash box program found by AutoSim: on 12 new acceptance designs computed after the predictions were frozen, it passes for no bead (peak 0.6 %, worst crush 0.9 %) and one bead (peak 4.7 %, worst crush 8.0 %) and fails for two beads (peak 10.0 %, worst crush 17.6 %); the GP / POD + GP baseline fails in every group.
+
 **日本語**
 
 - **AutoSim 向けのエクスポート**（[docs/AUTOSIM.ja.md](docs/AUTOSIM.ja.md)）：`simkivo-api autosim export --study ID --out DIR`（または `GET /api/studies/{id}/export/autosim` で zip）で、study の時刻歴を AutoSim の問題として書き出す。中身は `trajectories.npz`、`draft.json`、カスタム指標としての採点、manifest（`simkivo_meta.json`）。AutoSim 自体は Simkivo の外で動かす。
@@ -23,6 +24,7 @@
   - エクスポートは API でも CLI でも監査に記録される（`study.export`）。
 - **時刻歴モデルの共通の採点**（`simkivo-api autosim score`）：設計ごと（予測区間のピーク反力・最大つぶれ量・最後のエネルギー・反力 RMSE）、群ごと（平均と最悪）に出し、採用基準（ピークとつぶれ量の平均 5 %、つぶれ量の最悪 15 %、エネルギー 1 %。合格したモデルの中で反力 RMSE の順。3 件未満の群は判定しない）で判定する。同じファイルが AutoSim の指標と目的関数になる。`--baseline gp` で KPI の GP と反力の時刻歴の POD + GP を採点する。Studies 画面のサロゲートは変えていない（入力はこれまでどおりトップレベルの数値パラメータだけ）。
 - **軌道プログラム**（[docs/AUTOSIM.ja.md](docs/AUTOSIM.ja.md)）：AutoSim のシミュレータを、学習に使った study と一緒に study へ取り込める（`POST /api/studies/{id}/programs`）。コードは保存して静的に検査するだけで、API の中では読み込まない（import は numpy・scipy・math だけ、ファイル・プロセス・インタプリタの内部には触れない）。管理者がコードを読んで承認すると、別のプロセスで `fit` が 1 回だけ実行され、残った数値が状態として保存される。新しいプロセスで状態を戻し、受入評価の study（学習データにない計算済みのラン）で設計の群ごとに採点され、GP / POD+GP と並べて表示される。合格した群だけが有効になり、それ以外の群や学習データの範囲外の設計の予測には「適用範囲外」が付く。コード・状態・入力・実行環境・適用範囲は 1 つのハッシュに結びつけられ、どれかが変わると再承認まで予測できない。ソルバーの初期フレーム（crashbox の基部反力）に予測が左右されるプログラムは有効にできない。worker のプロセスは制限時間で止められる。Surrogate タブに表示する。Migration 0016。
+- **0.6.1 からの更新**：起動時に DB を更新する（マイグレーション 0016、元は `simkivo.db.bak-0015`）。既存の study とサロゲートは変わらない。Docker の Slurm 開発用クラスタで、AutoSim が見つけたクラッシュボックスのプログラムを測った。予測を固定してから計算した新しい 12 案の受入評価で、ビードなし（ピーク 0.6 %、つぶれ量の最悪 0.9 %）と 1 本（ピーク 4.7 %、最悪 8.0 %）は合格、2 本（ピーク 10.0 %、最悪 17.6 %）は不合格だった。GP / POD + GP はすべての群で不合格。
 
 ## 0.6.1 — time-averaged surface fields, per-user cluster access
 

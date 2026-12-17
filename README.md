@@ -12,7 +12,7 @@
 
 ▶ **[What's new, v0.1.0 → v0.4.0 (30 s, MP4)](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**: design studies, Azure CycleCloud, Bayesian optimisation and job arrays, single sign-on and sharing, the LLM bench (Japanese captions).
 
-**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.6.1**. It:
+**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.7.0**. It:
 
 - turns product parameters into CAD, meshes and solver cases: OpenCourant for crash, OpenFOAM for CFD
 - runs them on Slurm or PBS clusters over SSH: on-premises, Azure CycleCloud or AWS ParallelCluster
@@ -79,7 +79,9 @@ scripts/services.sh start                      # https://localhost:8443
 
 See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant, TLS and real clusters.
 
-## Status and known limitations (v0.6.1)
+## Status and known limitations (v0.7.0)
+
+- **AutoSim trajectory programs are checked, not sandboxed.** A program imported from AutoSim runs in a separate process with a time limit, after static checks and an administrator's review of its code; the process itself can still reach the network and the file system. Programs are enabled per design group only where they pass the acceptance limits: on two independent acceptance sets of the crash box (10 and 12 designs), the first program passed for designs with no bead or one bead and failed for two beads (worst crush error 17.6 to 28.9 %), so two-bead designs are marked out of scope. Only `crashbox` has trajectories so far.
 
 - **Surface-field surrogates are estimates, for `motorbike_screen` so far.** On an 80-design screen DOE computed on the Docker Slurm cluster, the neural field reproduced held-out runs' Cp within 14 % overall (17 % on the screen) and their pressure drag within 0.7 % on average; it trained in 30 min on an NVIDIA GTX 1070. Since 0.6.1 the field is averaged over the last 200 iterations, which cuts the solver's own wobble from 5–7 % to about 1 %; re-measured with averaged fields, POD + GP improved from 16 % to 15 % overall (screen 27 % to 23 %) and the neural field stayed at about 14 %: most of the error is the model's and the data's. Other products need a surface field and CAD of the parts they change.
 

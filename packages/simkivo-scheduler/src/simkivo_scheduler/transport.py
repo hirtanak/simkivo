@@ -176,10 +176,18 @@ class SSHTransport(Transport):
                 except asyncssh.ChannelOpenError:
                     if wait is None:
                         raise
+                    if conn.is_closed():
+                        continue  # the server went away: the next try connects again at once
             await asyncio.sleep(wait)
 
     async def _connection(self) -> asyncssh.SSHClientConnection:
         async with self._lock:
+            if self._conn is not None and self._conn.is_closed():
+                # the server closed the connection (restarted, idle timeout, network): asyncssh
+                # never reopens one, so connect again instead of failing every later call
+                if self._jump is not None:
+                    self._jump.close()
+                self._conn = self._jump = None
             if self._conn is None:
                 opts: dict = {
                     "username": self.user,

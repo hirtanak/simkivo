@@ -12,9 +12,15 @@ class FakeConn:
     def __init__(self, refuse=0):
         self.open = self.peak = self.calls = 0
         self.refuse = refuse
+        self.closed = False
+
+    def is_closed(self):
+        return self.closed
 
     async def run(self, cmd, check=False, **kw):
         self.calls += 1
+        if self.closed:
+            raise asyncssh.ChannelOpenError(asyncssh.OPEN_CONNECT_FAILED, "SSH connection closed")
         if self.refuse > 0:
             self.refuse -= 1
             raise asyncssh.ChannelOpenError(asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED, "open failed")
@@ -63,3 +69,21 @@ def test_a_refused_channel_is_tried_again(monkeypatch):
     with pytest.raises(asyncssh.ChannelOpenError):
         asyncio.run(_transport(always).run("squeue"))
     assert always.calls == 4  # the first try and three more
+
+
+def test_a_connection_the_server_closed_is_opened_again(monkeypatch):
+    # e.g. the cluster's sshd (or the container running it) restarted while the API kept running
+    conns = []
+
+    async def connect(host, **opts):
+        conns.append(FakeConn())
+        return conns[-1]
+    monkeypatch.setattr(transport.asyncssh, "connect", connect)
+    t = SSHTransport("h", "u")
+
+    async def go():
+        assert (await t.run("squeue")).stdout == "ok"
+        conns[0].closed = True
+        return await t.run("squeue")
+    assert asyncio.run(go()).stdout == "ok"
+    assert len(conns) == 2 and conns[1].calls == 1

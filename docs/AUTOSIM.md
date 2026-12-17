@@ -63,4 +63,36 @@ uv run simkivo-api autosim score --bundle bundle/ --pred mymodel=pred.npy --base
   Gaussian process on the KPIs and POD (8 modes) + GP on the force history, trained on the train split.
   `--groups subgroup` breaks the groups down by bead faces; `--split val|test|val+test|all`; `--json`.
 
-AutoSim programs are not run by Simkivo yet; score their saved predictions.
+## Programs
+
+An AutoSim simulator (`fit(train)` and `rollout(initial_window, scalars, dt, n_steps)`) can be imported
+into a study and used as a model. Its code runs only in separate worker processes, and only after an
+administrator approved it.
+
+1. **Import** (study editor): `POST /api/studies/{id}/programs` with `name`, `code` and the training data
+   as for an export (`studies`, `history`, `dedup`, `split_labels` = `{run id: train|val|test}`, and
+   `scalars` = the export's scalars in the order the program reads them). The code is stored and checked
+   statically, not run: imports from `numpy`, `scipy` and `math` only (not `scipy.io` and other parts that
+   read or write files); no `open`, `exec`, `eval`, dunder names, file attributes such as `np.save`;
+   `getattr` only with a literal public name. A program that fails is kept as `rejected`.
+2. **Approve** (administrator, after reading the code): `POST .../programs/{pid}/approve` with
+   `acceptance_studies` (computed runs that are not in the training data). A worker calls `fit` once on
+   the train rows and saves the module's numeric variables (numbers, numpy arrays, and dicts / lists of
+   them) as the state; a program that needs other state fails. New processes restore the state (without
+   calling `fit`) and roll out the val / test rows and the acceptance runs, from the solver's first frame,
+   from the product's own first frame, and a second time. Scores by design group, next to the GP / POD +
+   GP baseline on the same train rows, go to `validation`.
+3. **Enable** (administrator): `POST .../programs/{pid}/enable` (optionally `groups`). Only groups that
+   pass the gates on the acceptance runs with at least 3 designs can be enabled. Refused when two runs
+   differed or when the KPIs change by more than 0.5 % with the product's first frame (the crash box base
+   force at t = 0 does not follow from the load case, so it is 0 there). The code, state, input spec,
+   runtime (Python, numpy, scipy), training data version and this scope are hashed into the approval.
+4. **Predict** (study reader): `POST .../programs/{pid}/predict` with `designs` (parameters). Refused
+   when anything in the approval hash changed. Each design gets the program's time histories and KPIs and
+   the GP / POD + GP KPIs and force, each with its error on the design's group; designs in a group that was
+   not enabled or outside the training ranges are marked `out_of_scope` with the reasons.
+
+Workers run `python -I` in an empty directory with a minimal environment, a CPU limit and a wall-clock
+timeout (`SIMKIVO_PROGRAM_FIT_TIMEOUT`, default 600 s; `SIMKIVO_PROGRAM_TIMEOUT`, 120 s). This is not
+full isolation (no network or file-system sandbox on macOS): the administrator's review and the static
+check are part of the protection.

@@ -39,6 +39,10 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/studies/{study_id}/chats"): "chat.create",
     ("POST", "/api/studies/{study_id}/surrogates"): "surrogate.train",
     ("DELETE", "/api/studies/{study_id}/surrogates/{surrogate_id}"): "surrogate.delete",
+    ("POST", "/api/studies/{study_id}/programs"): "program.import",
+    ("POST", "/api/studies/{study_id}/programs/{program_id}/approve"): "program.approve",
+    ("POST", "/api/studies/{study_id}/programs/{program_id}/enable"): "program.enable",
+    ("DELETE", "/api/studies/{study_id}/programs/{program_id}"): "program.delete",
     ("POST", "/api/chats"): "chat.create",
     ("PATCH", "/api/chats/{chat_id}"): "chat.share",
     ("DELETE", "/api/chats/{chat_id}"): "chat.delete",
@@ -69,7 +73,8 @@ SKIP = {("POST", "/api/auth/login"), ("POST", "/api/chats/{chat_id}/messages"),
         ("POST", "/api/studies/{study_id}/trials/preview"), ("POST", "/api/mcp"),
         ("POST", "/api/studies/{study_id}/surrogates/{surrogate_id}/predict"),
         ("POST", "/api/studies/{study_id}/surrogates/{surrogate_id}/screen"),
-        ("POST", "/api/studies/{study_id}/surrogates/{surrogate_id}/field")}
+        ("POST", "/api/studies/{study_id}/surrogates/{surrogate_id}/field"),
+        ("POST", "/api/studies/{study_id}/programs/{program_id}/predict")}
 
 
 def action_for(method: str, route: str) -> str | None:

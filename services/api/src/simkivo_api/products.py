@@ -56,6 +56,10 @@ class Trajectory:
     time_unit: str = "ms"
     window: int = 1  # input frames
     gates: dict[str, float] = field(default_factory=dict)  # overrides of scoring.GATES
+    # (params, options) -> the first frame of a design nobody computed, from the load case (memo
+    # 15.6); fields it cannot give are in `initial_unknown` and set to 0. None: not offered
+    initial: Callable[[dict, dict], list[float]] | None = None
+    initial_unknown: tuple[str, ...] = ()
 
 
 @dataclass
@@ -105,6 +109,7 @@ class Product:
             "kpi_columns": [{"key": k, "unit": u, "better": b} for k, u, b in self.kpi_columns],
             "objectives": self.objectives, "walltime": self.walltime, "resumable": self.resumable,
             "surface_field": self.field is not None and self.field_parts is not None,
+            "trajectory": self.trajectory is not None and self.trajectory.initial is not None,
         }
 
     @property
@@ -147,6 +152,13 @@ def _crash_read(res: Path, options: dict, source: str) -> dict[str, np.ndarray]:
     o = CrashOptions.model_validate(options)
     th = _read(res / "CRASHBOXT01.csv")
     return kpi.crash_arrays(th, o.load.mass_kg, o.load.velocity_ms) if th else {}
+
+
+def _crash_initial(params: dict, options: dict) -> list[float]:
+    """Impactor at rest position with its impact speed; the base force at t = 0 (16-62 kN in the
+    data, a 0.3 ms moving average) does not follow from the load case: 0."""
+    o = CrashOptions.model_validate(options)
+    return [0.0, o.load.velocity_ms, 0.0, 0.0]
 
 
 def _crash_condition(options: dict) -> dict:
@@ -527,7 +539,8 @@ PRODUCTS: dict[str, Product] = {
             scalars=lambda p: crashbox.trajectory_scalars(CrashBoxParams.model_validate(p)),
             groups=lambda p: crashbox.design_group(CrashBoxParams.model_validate(p)),
             condition=_crash_condition, problem=_crash_problem,
-            kpi_checks={"peak_force_kN": "force_kN", "max_crush_mm": "displacement_mm"}),
+            kpi_checks={"peak_force_kN": "force_kN", "max_crush_mm": "displacement_mm"},
+            initial=_crash_initial, initial_unknown=("force_kN",)),
         kpi_columns=[("absorbed_energy_J", "J", "higher"), ("max_crush_mm", "mm", "lower"),
                      ("peak_force_kN", "kN", "lower"), ("mean_force_kN", "kN", "higher"),
                      ("crush_force_efficiency", "", "higher")],

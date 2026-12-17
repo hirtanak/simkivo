@@ -407,3 +407,47 @@ class Surrogate(Base):
 
     def to_dict(self) -> dict[str, Any]:
         return _iso({c.name: getattr(self, c.name) for c in self.__table__.columns})
+
+
+class TrajectoryProgram(Base):
+    """An imported trajectory program (an AutoSim simulator) of a study (programs.py). Its code is
+    stored, never run in the API; the state that `fit` leaves is the file
+    `<data>/programs/<id>/state.json`, the training data `<data>/programs/<id>/train/`."""
+
+    __tablename__ = "trajectory_programs"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True,
+                                    default=lambda: uuid.uuid4().hex[:12])
+    study_id: Mapped[str] = mapped_column(String(32), index=True)
+    owner_id: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(200))
+    source: Mapped[str] = mapped_column(String(200), default="")  # e.g. the AutoSim version id
+    code: Mapped[str] = mapped_column(Text)
+    code_sha256: Mapped[str] = mapped_column(String(64))
+    # imported | rejected (static check) | fitting | evaluated | enabled | failed
+    status: Mapped[str] = mapped_column(String(20), default="imported")
+    static_check: Mapped[dict] = mapped_column(JSON, default=dict)  # {ok, errors, imports}
+    # product, fields, scalars (names in the order the program reads them), dt, window, frames,
+    # options of the load case, export settings
+    input_spec: Mapped[dict] = mapped_column(JSON, default=dict)
+    data_version: Mapped[str] = mapped_column(String(64), default="")  # arrays_sha256 of the export
+    runtime: Mapped[dict] = mapped_column(JSON, default=dict)  # python / numpy / scipy of the worker
+    state_sha256: Mapped[str] = mapped_column(String(64), default="")
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)  # fit's text, if any
+    # val / test / acceptance scores by group, the initial-frame and repeat checks
+    validation: Mapped[dict] = mapped_column(JSON, default=dict)
+    acceptance_studies: Mapped[list] = mapped_column(JSON, default=list)
+    # {"groups": {group: {"enabled", "reason", ...}}, "ranges": {scalar: [lo, hi]}}
+    scope: Mapped[dict] = mapped_column(JSON, default=dict)
+    approval_sha256: Mapped[str] = mapped_column(String(64), default="")
+    fit_approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    enabled_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    def to_dict(self, code: bool = False) -> dict[str, Any]:
+        d = _iso({c.name: getattr(self, c.name) for c in self.__table__.columns})
+        if not code:
+            d.pop("code")
+        return d

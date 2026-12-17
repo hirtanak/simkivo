@@ -42,4 +42,13 @@ uv run simkivo-api autosim score --bundle bundle/ --pred mymodel=pred.npy --base
 - 3 件未満の群は判定せず、`insufficient`（評価不足）と表示する。
 - `--pred NAME=PATH`：bundle の順に並べた予測 `[設計, フレーム, フィールド]`。`--baseline gp`：train で学習した KPI の GP と、反力の時刻歴の POD（8 モード）+ GP。`--groups subgroup` はビードの面で群を細かく分ける。`--split val|test|val+test|all`、`--json`。
 
-AutoSim のプログラムを Simkivo で実行する機能はまだない。保存した予測を採点する。
+## プログラム
+
+AutoSim のシミュレータ（`fit(train)` と `rollout(initial_window, scalars, dt, n_steps)`）を study に取り込み、モデルとして使える。コードは管理者の承認の後に、別の worker プロセスの中でだけ実行される。
+
+1. **取り込み**（study の編集者）：`POST /api/studies/{id}/programs` に `name`、`code` と、エクスポートと同じ指定の学習データ（`studies`、`history`、`dedup`、`split_labels` = `{ラン ID: train|val|test}`、`scalars` = プログラムが読む順のスカラー名）を渡す。コードは保存して静的に検査するだけで、実行しない。import は `numpy`・`scipy`・`math` だけ（ファイルを読み書きする `scipy.io` などは不可）。`open`・`exec`・`eval`、ダンダー名、`np.save` などのファイル操作の属性は使えない。`getattr` は公開の属性名を文字列で直接書いたときだけ使える。通らないプログラムは `rejected` として残る。
+2. **承認**（管理者がコードを読んだ後）：`POST .../programs/{pid}/approve` に `acceptance_studies`（学習データにない計算済みのラン）を渡す。worker が train の行で `fit` を 1 回だけ呼び、モジュールの数値の変数（数、numpy 配列、それらの dict / list）を状態として保存する。それ以外の状態が要るプログラムは失敗する。新しいプロセスで状態を戻し（`fit` は呼ばない）、val / test の行と受入評価のランを、ソルバーの初期フレーム、製品の初期フレーム、もう 1 回の 3 通りで予測する。群ごとの採点と、同じ train で学習した GP / POD+GP の採点が `validation` に入る。
+3. **有効化**（管理者）：`POST .../programs/{pid}/enable`（`groups` で絞れる）。受入評価のランで基準を満たし、3 件以上ある群だけを有効にできる。2 回の予測が一致しないとき、製品の初期フレームで KPI が 0.5 % を超えて変わるとき（crashbox の t = 0 の基部反力は荷重条件から決まらないので 0 にする）は断る。コード・状態・入力の仕様・実行環境（Python、numpy、scipy）・学習データの版・この適用範囲をまとめたハッシュが承認に記録される。
+4. **予測**（study の閲覧者）：`POST .../programs/{pid}/predict` に `designs`（パラメータ）を渡す。承認のハッシュに入るものが変わっていれば断る。設計ごとに、プログラムの時刻歴と KPI、GP / POD+GP の KPI と反力が、それぞれのその群での誤差と一緒に返る。有効でない群の設計や学習データの範囲外の設計には、理由つきで `out_of_scope` が付く。
+
+worker は `python -I` で、空のディレクトリ、最小の環境変数、CPU 時間の上限、制限時間（`SIMKIVO_PROGRAM_FIT_TIMEOUT` 既定 600 秒、`SIMKIVO_PROGRAM_TIMEOUT` 120 秒）で動く。完全な隔離ではない（macOS ではネットワークとファイルシステムを閉じられない）。管理者のレビューと静的検査を合わせて守る。

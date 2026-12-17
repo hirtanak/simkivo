@@ -185,6 +185,15 @@ class Studies:
         self.groups_of: Callable[[str], set[str]] = lambda _user: set()  # set by the app
         self.users_in: Callable[[str], set[str]] = lambda _group: set()  # set by the app
         self._surrogates: Any = None
+        self._programs: Any = None
+
+    @property
+    def programs(self) -> Any:
+        """The study's imported trajectory programs (programs.Programs)."""
+        if self._programs is None:
+            from .programs import Programs
+            self._programs = Programs(self.db, self, self.runner.data_dir)
+        return self._programs
 
     @property
     def surrogates(self) -> Any:
@@ -423,10 +432,12 @@ class Studies:
         return st
 
     def delete(self, owner: str, study_id: str) -> None:
-        """Removes the study, its trials and surrogates; runs and chats stay, unlinked."""
+        """Removes the study, its trials, surrogates and programs; runs and chats stay, unlinked."""
         self.get(owner, study_id, "owner")
         for sg in self.surrogates.list(owner, study_id):
             self.surrogates.delete(owner, study_id, sg.id)
+        for p in self.programs.list(owner, study_id):
+            self.programs.delete(owner, study_id, p.id)
         with self.db.session() as s:
             s.execute(update(Run).where(Run.study_id == study_id).values(study_id=None, trial_id=None))
             s.execute(update(ChatSession).where(ChatSession.study_id == study_id).values(study_id=None))

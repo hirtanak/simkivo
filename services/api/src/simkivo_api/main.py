@@ -147,6 +147,30 @@ class SurrogatePredict(BaseModel):
                                 description="[{parameter: value} for every input of the surrogate]")
 
 
+class ProgramImport(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    code: str = Field(min_length=1, max_length=200_000, description="the AutoSim simulator (Python)")
+    source: str = Field("", max_length=200, description="where it comes from, e.g. the AutoSim version id")
+    studies: list[str] = Field(default_factory=list, description="more studies for the training data")
+    include_unassigned: bool = Field(False, description="also runs outside any study (administrators)")
+    history: str = Field("csv", pattern="^(csv|series)$")
+    dedup: str = Field("none", pattern="^(none|oldest)$")
+    seed: int = 0
+    split_labels: dict[str, str] | None = Field(None, description="{run id: train | val | test}; "
+                                                "default: stratified by design group")
+    scalars: list[str] | None = Field(None, description="the export's scalars in the order the program "
+                                      "reads them (default: all)")
+
+
+class ProgramApprove(BaseModel):
+    acceptance_studies: list[str] = Field(min_length=1, description="studies of computed runs the "
+                                          "training data does not contain")
+
+
+class ProgramEnable(BaseModel):
+    groups: list[str] | None = Field(None, description="the passing groups to enable (default: all of them)")
+
+
 class FieldDesign(BaseModel):
     design: dict = Field(description="{parameter: value} for every input of the surrogate")
 
@@ -315,6 +339,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         chats.audit = app.state.audit
         runner.resume_all()
         app.state.studies.surrogates.interrupted()
+        app.state.studies.programs.interrupted()
         # chats interrupted by a restart are not resumable mid-turn
         for c in chats.store.all_with_status("thinking"):
             chats.store.update(c.id, status="error")
@@ -1100,6 +1125,59 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                    dedup=dedup, excluded=len(ex.manifest["excluded"]))
         return Response(autosim.zip_bytes(ex), media_type="application/zip", headers={
             "content-disposition": f'attachment; filename="autosim-{st.id}.zip"'})
+
+    @app.get("/api/studies/{study_id}/programs")
+    def list_programs(study_id: str, request: Request, user: UserDep) -> list[dict]:
+        return [p.to_dict() for p in _study_call(_studies(request).programs.list, user, study_id)]
+
+    @app.post("/api/studies/{study_id}/programs", status_code=201)
+    def import_program(study_id: str, body: ProgramImport, request: Request, user: UserDep) -> dict:
+        """Store an AutoSim simulator with its training data and check it statically; its code is
+        not run until an administrator approves it."""
+        if body.include_unassigned:
+            require_admin(request, user)
+        p = _study_call(_studies(request).programs.import_program, user, study_id, body.name, body.code,
+                        source=body.source, studies=body.studies, include_unassigned=body.include_unassigned,
+                        history=body.history, dedup=body.dedup, seed=body.seed,
+                        split_labels=body.split_labels, scalars=body.scalars,
+                        product=None if not body.include_unassigned else _studies(request).get(user, study_id).product)
+        audit_note(request, target_id=p.id, program_status=p.status, code_sha256=p.code_sha256,
+                   data_version=p.data_version)
+        return p.to_dict()
+
+    @app.get("/api/studies/{study_id}/programs/{program_id}")
+    def read_program(study_id: str, program_id: str, request: Request, user: UserDep) -> dict:
+        """The program with its code (to review), static check, scores by group and scope."""
+        return _study_call(_studies(request).programs.get, user, study_id, program_id).to_dict(code=True)
+
+    @app.delete("/api/studies/{study_id}/programs/{program_id}", status_code=204)
+    def delete_program(study_id: str, program_id: str, request: Request, user: UserDep) -> None:
+        _study_call(_studies(request).programs.delete, user, study_id, program_id)
+
+    @app.post("/api/studies/{study_id}/programs/{program_id}/approve", status_code=202)
+    def approve_program(study_id: str, program_id: str, body: ProgramApprove, request: Request,
+                        user: AdminDep) -> dict:
+        """Administrators, after reading the code: fit once in a worker process, then score it on
+        the acceptance studies by design group (in the background; poll its status)."""
+        p = _study_call(_studies(request).programs.approve, user, study_id, program_id, body.acceptance_studies)
+        audit_note(request, target_id=p.id, code_sha256=p.code_sha256, acceptance=body.acceptance_studies)
+        return p.to_dict()
+
+    @app.post("/api/studies/{study_id}/programs/{program_id}/enable")
+    def enable_program(study_id: str, program_id: str, body: ProgramEnable, request: Request,
+                       user: AdminDep) -> dict:
+        """Administrators: enable the groups that passed; binds code, state, spec, runtime and scope."""
+        p = _study_call(_studies(request).programs.enable, user, study_id, program_id, body.groups)
+        audit_note(request, target_id=p.id, approval_sha256=p.approval_sha256,
+                   groups=[g for g, s in p.scope["groups"].items() if s["enabled"]])
+        return p.to_dict()
+
+    @app.post("/api/studies/{study_id}/programs/{program_id}/predict")
+    def predict_program(study_id: str, program_id: str, body: SurrogatePredict, request: Request,
+                        user: UserDep) -> dict:
+        """Time histories and KPIs of designs from the program, next to the GP / POD+GP baseline;
+        designs outside the enabled groups or the training ranges are marked out of scope."""
+        return _study_call(_studies(request).programs.predict, user, study_id, program_id, body.designs)
 
     @app.get("/api/studies/{study_id}/surrogates")
     def list_surrogates(study_id: str, request: Request, user: UserDep) -> list[dict]:

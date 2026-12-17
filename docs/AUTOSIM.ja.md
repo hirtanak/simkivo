@@ -40,7 +40,7 @@ uv run simkivo-api autosim score --bundle bundle/ --pred mymodel=pred.npy --base
 - 設計ごと：ピーク反力・最大つぶれ量・最後の内部エネルギーの相対誤差と、反力の RMSE。
 - 設計の集まり（全体と群ごと）：それぞれの平均と、つぶれ量の最悪値。ピークとつぶれ量の平均誤差が 5 % 以下、つぶれ量の最悪が 15 % 以下、エネルギーの平均誤差が 1 % 以下（整合性の検査）なら合格。合格したモデルの間では反力の RMSE が小さい方を選ぶ。`simkivo_metrics.py` の AutoSim の目的関数も同じ規則にしてある。
 - 3 件未満の群は判定せず、`insufficient`（評価不足）と表示する。
-- `--pred NAME=PATH`：bundle の順に並べた予測 `[設計, フレーム, フィールド]`。`--baseline gp`：train で学習した KPI の GP と、反力の時刻歴の POD（8 モード）+ GP。`--groups subgroup` はビードの面で群を細かく分ける。`--split val|test|val+test|all`、`--json`。
+- `--pred NAME=PATH`：bundle の順に並べた予測 `[設計, フレーム, フィールド]`。`--baseline gp`：train で学習した KPI の GP と、反力の時刻歴の POD（8 モード）+ GP（入力は学習データの範囲で 0〜1 に揃える）。`--groups subgroup` はビードの面で群を細かく分ける。`--split val|test|val+test|all`、`--json`。
 
 ## プログラム
 
@@ -48,7 +48,8 @@ AutoSim のシミュレータ（`fit(train)` と `rollout(initial_window, scalar
 
 1. **取り込み**（study の編集者）：`POST /api/studies/{id}/programs` に `name`、`code` と、エクスポートと同じ指定の学習データ（`studies`、`history`、`dedup`、`split_labels` = `{ラン ID: train|val|test}`、`scalars` = プログラムが読む順のスカラー名）を渡す。コードは保存して静的に検査するだけで、実行しない。import は `numpy`・`scipy`・`math` だけ（ファイルを読み書きする `scipy.io` などは不可）。`open`・`exec`・`eval`、ダンダー名、`np.save` などのファイル操作の属性は使えない。`getattr` は公開の属性名を文字列で直接書いたときだけ使える。通らないプログラムは `rejected` として残る。
 2. **承認**（管理者がコードを読んだ後）：`POST .../programs/{pid}/approve` に `acceptance_studies`（学習データにない計算済みのラン）を渡す。worker が train の行で `fit` を 1 回だけ呼び、モジュールの数値の変数（数、numpy 配列、それらの dict / list）を状態として保存する。それ以外の状態が要るプログラムは失敗する。新しいプロセスで状態を戻し（`fit` は呼ばない）、val / test の行と受入評価のランを、ソルバーの初期フレーム、製品の初期フレーム、もう 1 回の 3 通りで予測する。群ごとの採点と、同じ train で学習した GP / POD+GP の採点が `validation` に入る。
-3. **有効化**（管理者）：`POST .../programs/{pid}/enable`（`groups` で絞れる）。受入評価のランで基準を満たし、3 件以上ある群だけを有効にできる。2 回の予測が一致しないとき、製品の初期フレームで KPI が 0.5 % を超えて変わるとき（crashbox の t = 0 の基部反力は荷重条件から決まらないので 0 にする）は断る。コード・状態・入力の仕様・実行環境（Python、numpy、scipy）・学習データの版・この適用範囲をまとめたハッシュが承認に記録される。
-4. **予測**（study の閲覧者）：`POST .../programs/{pid}/predict` に `designs`（パラメータ）を渡す。承認のハッシュに入るものが変わっていれば断る。設計ごとに、プログラムの時刻歴と KPI、GP / POD+GP の KPI と反力が、それぞれのその群での誤差と一緒に返る。有効でない群の設計や学習データの範囲外の設計には、理由つきで `out_of_scope` が付く。
+3. **有効化**（管理者）：`POST .../programs/{pid}/enable`（`groups` で絞れる）。受入評価のランで基準を満たし、3 件以上ある群だけを有効にできる。細区分（crashbox のビードの面。例：`1 bead xy`）も 3 件以上あれば判定する。不合格の細区分は群から外し、残りの設計で群を判定し直す。その細区分は適用範囲外のまま残る。3 件未満の細区分と、受入評価のランにない細区分は、群の判定に従う。2 回の予測が一致しないとき、製品の初期フレームで KPI が 0.5 % を超えて変わるとき（crashbox の t = 0 の基部反力は荷重条件から決まらないので 0 にする）は断る。コード・状態・入力の仕様・実行環境（Python、numpy、scipy）・学習データの版・この適用範囲をまとめたハッシュが承認に記録される。
+4. **予測**（study の閲覧者）：`POST .../programs/{pid}/predict` に `designs`（パラメータ）を渡す。承認のハッシュに入るものが変わっていれば断る。設計ごとに、プログラムの時刻歴と KPI、GP / POD+GP の KPI（標準偏差つき）と反力が、それぞれのその群での誤差と一緒に返る。有効でない群・細区分の設計や学習データの範囲外の設計には、理由つきで `out_of_scope` が付く。設計ごとに警告の指標 `indicators` も 3 つ返る：`disagreement`（ピーク反力と最大つぶれ量で、プログラムと GP の相対差の大きいほう）、`gp_sd`（GP の標準偏差を予測値で割った値）、`novelty`（最も近い学習設計までの距離を、学習設計どうしの典型的な間隔で割った値）。
+5. **提案**（study の閲覧者）：`POST .../programs/{pid}/propose` に `n`（8）、`pool`（20000）、`seed`、`by`（`disagreement`・`gp_sd`・`novelty`）、`random_fraction`（0.2）を渡す。製品が学習データに似た無作為の設計を `pool` 件作り（crashbox：幅と板厚は学習範囲で一様、奥行と長さは学習データで最も多い値、ビードは 0〜2 本）、worker が KPI だけを計算する。指標の大きい設計と、無作為に選んだ設計が返る。どの群の設計も、範囲外の設計も含む。何も投入しない。無作為の分は、指標が偶然より多く大きな誤差を見つけるかを後で確かめるために使う。crashbox では、`disagreement` は主に GP が外れる設計を見つけ、プログラム自身の誤差には `gp_sd` のほうがよく対応した。2 万件は Mac mini の 4 プロセスで約 3 分（worker 1 つのメモリは 100 MB 未満）。
 
 worker は `python -I` で、空のディレクトリ、最小の環境変数、CPU 時間の上限、制限時間（`SIMKIVO_PROGRAM_FIT_TIMEOUT` 既定 600 秒、`SIMKIVO_PROGRAM_TIMEOUT` 120 秒）で動く。完全な隔離ではない（macOS ではネットワークとファイルシステムを閉じられない）。管理者のレビューと静的検査を合わせて守る。

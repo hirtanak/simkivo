@@ -18,9 +18,11 @@ Request: {"mode": "fit" | "rollout", "code": "...", "runtime": {...} (expected, 
           "cpu_seconds": 600, "memory_mb": 4096,
           fit:     "train": [{"data_in": [[...]], "data_out": [[...]], "scalars": [...], "dt": 0.05}],
           rollout: "state": {...}, "designs": [{"initial": [[...]], "scalars": [...]}], "dt": 0.05,
-                   "n_steps": 399}
+                   "n_steps": 399, "reduce": "extremes" (optional)}
 Answer:  {"runtime": {...}, "seconds": ..., fit: "state": {...}, "summary": "..." | null;
-          rollout: "trajectories": [[[...]]]}   or   {"error": "..."}
+          rollout: "trajectories": [[[...]]], or with reduce "extremes" (screening many designs
+          without sending every frame back) "max": [[...]] and "last": [[...]] per design and field}
+         or   {"error": "..."}
 """
 
 from __future__ import annotations
@@ -189,14 +191,19 @@ def handle(req: dict) -> dict:
         for k, v in req["state"].items():
             if k != "__fit_return__":
                 setattr(mod, k, decode(v))
-        out = []
+        out, top, last = [], [], []
         for d in req["designs"]:
             y = np.asarray(mod.rollout(np.asarray(d["initial"], float), np.asarray(d["scalars"], float),
                                        float(req["dt"]), int(req["n_steps"])), float)
             if y.ndim != 2 or y.shape[0] != int(req["n_steps"]):
                 raise ValueError(f"rollout returned shape {y.shape}, expected ({req['n_steps']}, fields)")
-            out.append(y.tolist())
-        return {"runtime": rt, "seconds": round(time.monotonic() - t0, 3), "trajectories": out}
+            if req.get("reduce") == "extremes":
+                top.append(y.max(0).tolist())
+                last.append(y[-1].tolist())
+            else:
+                out.append(y.tolist())
+        ans = {"runtime": rt, "seconds": round(time.monotonic() - t0, 3)}
+        return ans | ({"max": top, "last": last} if req.get("reduce") == "extremes" else {"trajectories": out})
     raise ValueError(f"unknown mode {req['mode']!r}")
 
 

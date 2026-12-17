@@ -416,24 +416,29 @@ def configure_scoring(b: Bundle) -> None:
 
 
 def baseline_gp(Y: np.ndarray, X: np.ndarray, train: np.ndarray, at: np.ndarray, X_at: np.ndarray | None = None,
-                modes: int = 8, window: int = 1) -> tuple[np.ndarray, np.ndarray]:
+                modes: int = 8, window: int = 1, std: bool = False, force: bool = True) -> tuple:
     """GP on the KPIs (peak, crush, final energy) and POD (`modes`) + GP on the force history,
     trained on `train` rows, predicted for `at` rows (or the designs X_at). Inputs that do not vary
-    in training are left out (a GP cannot scale them). Returns (kpi [m, 3], force [m, frames-window])."""
+    in training are left out (a GP cannot scale them). Returns (kpi [m, 3], force [m, frames-window]),
+    the force None when not `force`, and the KPIs' standard deviations [m, 3] last when `std`."""
     from .surrogate import GPModel
 
     T = Y[:, window:]
     tr = np.flatnonzero(train)
     keep = np.ptp(X[tr], axis=0) > 0
-    xs = (X[at] if X_at is None else X_at)[:, keep]
-    xt = X[tr][:, keep]
+    # scaled to the training ranges, as GPModel's length-scale bounds (0.03-5) assume
+    lo, span = X[tr][:, keep].min(0), np.ptp(X[tr][:, keep], axis=0)
+    xs = ((X[at] if X_at is None else X_at)[:, keep] - lo) / span
+    xt = (X[tr][:, keep] - lo) / span
     kp = np.array([scoring.kpis(T[i]) for i in tr])
-    K, _ = GPModel.train(xt, kp).predict(xs)
+    K, S = GPModel.train(xt, kp).predict(xs)
+    if not force:
+        return (K, None, S) if std else (K, None)
     F = T[tr, :, scoring.ROLES["force"]]
     mu = F.mean(0)
     _, _, Vt = np.linalg.svd(F - mu, full_matrices=False)
     cp, _ = GPModel.train(xt, (F - mu) @ Vt[:modes].T).predict(xs)
-    return K, mu + cp @ Vt[:modes]
+    return (K, mu + cp @ Vt[:modes], S) if std else (K, mu + cp @ Vt[:modes])
 
 
 def score_rows(b: Bundle, rows: np.ndarray, pred: np.ndarray | None = None,

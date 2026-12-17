@@ -60,6 +60,9 @@ class Trajectory:
     # 15.6); fields it cannot give are in `initial_unknown` and set to 0. None: not offered
     initial: Callable[[dict, dict], list[float]] | None = None
     initial_unknown: tuple[str, ...] = ()
+    # (rng, training scalars {name: values}) -> params of a random design like the training ones,
+    # for proposing designs to compute (memo 15.7). None: not offered
+    sample: Callable[[np.random.Generator, dict[str, np.ndarray]], dict] | None = None
 
 
 @dataclass
@@ -159,6 +162,35 @@ def _crash_initial(params: dict, options: dict) -> list[float]:
     data, a 0.3 ms moving average) does not follow from the load case: 0."""
     o = CrashOptions.model_validate(options)
     return [0.0, o.load.velocity_ms, 0.0, 0.0]
+
+
+def _crash_sample(rng: np.random.Generator, train: dict[str, np.ndarray]) -> dict:
+    """Width and thickness uniform in the trained ranges, depth and length at the value most
+    training designs have (a lone design of another size is no range to sample); 0, 1 (on x, y or
+    both faces) or 2 beads (one on x, one on y, as in the training data) with heights uniform in
+    the trained range."""
+    def u(name: str) -> float:
+        v = train[name]
+        return round(float(rng.uniform(v.min(), v.max())), 2)
+
+    def mode(name: str) -> float:
+        vals, counts = np.unique(train[name], return_counts=True)
+        return float(vals[np.argmax(counts)])
+
+    z = np.concatenate([v[v > 0] for k, v in train.items() if k.startswith("bead_") and k.endswith("_z_mm")])
+    zr = (float(z.min()), float(z.max())) if len(z) else (0.0, 0.0)
+    base = {"width": u("width_mm"), "depth": mode("depth_mm"), "length": mode("length_mm"),
+            "thickness": u("thickness_mm")}
+    if not len(z):
+        return base | {"beads": []}
+    n = int(rng.integers(0, 3))
+    faces = [] if n == 0 else [str(rng.choice(["x", "y", "xy"]))] if n == 1 else ["x", "y"]
+    while True:
+        beads = [{"z": round(float(rng.uniform(*zr)), 1), "faces": f} for f in faces]
+        try:
+            return CrashBoxParams.model_validate(base | {"beads": beads}).model_dump()
+        except ValueError:  # overlapping beads: draw their heights again
+            continue
 
 
 def _crash_condition(options: dict) -> dict:
@@ -540,7 +572,7 @@ PRODUCTS: dict[str, Product] = {
             groups=lambda p: crashbox.design_group(CrashBoxParams.model_validate(p)),
             condition=_crash_condition, problem=_crash_problem,
             kpi_checks={"peak_force_kN": "force_kN", "max_crush_mm": "displacement_mm"},
-            initial=_crash_initial, initial_unknown=("force_kN",)),
+            initial=_crash_initial, initial_unknown=("force_kN",), sample=_crash_sample),
         kpi_columns=[("absorbed_energy_J", "J", "higher"), ("max_crush_mm", "mm", "lower"),
                      ("peak_force_kN", "kN", "lower"), ("mean_force_kN", "kN", "higher"),
                      ("crush_force_efficiency", "", "higher")],

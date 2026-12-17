@@ -61,6 +61,7 @@ def svc(tmp_path):
     studies = Studies(lab.db, Runner())
     p = studies.programs
     p.background = False
+    p.lab = lab
     return p
 
 
@@ -182,6 +183,9 @@ def test_import_approve_enable_predict(svc, tmp_path):
     assert d[1]["out_of_scope"] and "failed the acceptance" in d[1]["reasons"][0]
     assert d[2]["out_of_scope"] and "outside the training range 1.3-2.1" in d[2]["reasons"][0]
     assert out["time"][0] == 0.05 and out["initial_unknown"] == ["force_kN"]
+    ind = d[0]["indicators"]
+    assert set(ind) == {"disagreement", "gp_sd", "novelty"} and d[2]["indicators"]["novelty"] > ind["novelty"]
+    assert d[0]["gp"]["kpi_sd"]["max_crush"] >= 0
     again = svc.predict(USER, "T", p.id, [design(thickness=1.75)])
     assert again["designs"][0]["program"]["trajectory"] == d[0]["program"]["trajectory"]
 
@@ -266,3 +270,67 @@ def test_rest_roles_and_audit(make_client):
         acts = [e.action for e in s.scalars(select(AuditEvent).where(AuditEvent.action.like("program.%")))]
     assert acts.count("program.import") == 2 and "program.approve" in acts and "program.enable" in acts
     assert "program.delete" in acts
+
+
+def test_propose_mixes_indicator_and_random_picks(svc):
+    p = imported(svc)
+    with pytest.raises(programs.ProgramError, match="evaluated or enabled"):
+        svc.propose(USER, "T", p.id)
+    svc.approve(USER, "T", p.id, ["A"])
+    out = svc.propose(USER, "T", p.id, n=5, pool=300, seed=3, random_fraction=0.4)
+    d = out["designs"]
+    assert [x["picked_by"] for x in d] == ["disagreement"] * 3 + ["random"] * 2
+    assert sum(out["pool_groups"].values()) == 300 and set(out["pool_groups"]) <= {"plain", "1 bead", "2 beads"}
+    top = [x["indicators"]["disagreement"] for x in d[:3]]
+    assert top == sorted(top, reverse=True)
+    assert all(x["indicators"]["disagreement"] <= top[0] for x in d)
+    # the KPIs from the reduced rollout are those of the full trajectories
+    q = svc.get(USER, "T", p.id)
+    one = d[0]
+    rows, X = svc._designs(q, programs.autosim.load(svc.dir / q.id / "train"), [one["params"]])
+    P = svc._rollout(q, [{"initial": rows[0]["initial"], "scalars": X[0].tolist()}], 399)
+    assert one["program"]["max_crush"] == pytest.approx(float(P[0][:, 0].max()))
+    assert one["program"]["peak_force"] == pytest.approx(float(P[0][:, 2].max()))
+    for x in d:  # the sampler stays inside the trained thickness range
+        assert 1.3 <= x["params"]["thickness"] <= 2.1
+    assert svc.propose(USER, "T", p.id, n=5, pool=300, seed=3, random_fraction=0.4)["designs"] == d
+
+
+
+
+# beads by count and faces (scalars 4-6: n_beads, bead_x_n, bead_y_n): right for a bead on one face
+# pair (0.8, as the toy truth), 25 % high for a bead on all four walls
+FACES = PROGRAM.replace('''    sc = _K["a"] * float(scalars[3])''', '''    n, nx, ny = (float(v) for v in scalars[4:7])
+    sc = _K["a"] * float(scalars[3]) * (1.0 if n == 0 or n == 1 and nx > 0 and ny > 0 else 0.8)''')
+
+
+def test_a_failing_subgroup_is_taken_out_of_its_group(svc):
+    lab = svc.lab
+    lab.study("S")
+    for i, t in enumerate([1.4, 1.65, 1.95]):
+        add(lab, f"sx{i}", "S", t, [(150.0 + 5 * i, "x")])
+    add(lab, "sy", "S", 1.8, [(160.0, "y")])
+    for i, t in enumerate([1.5, 1.7, 1.9]):
+        add(lab, f"sxy{i}", "S", t, [(150.0, "xy")])
+    for i, t in enumerate([1.45, 1.75, 2.0]):
+        add(lab, f"sp{i}", "S", t)
+    p = svc.import_program(USER, "T", "faces", FACES, history="series", split_labels=labels(),
+                           scalars=["width_mm", "depth_mm", "length_mm", "thickness_mm", "n_beads", "bead_x_n", "bead_y_n"])
+    svc.approve(USER, "T", p.id, ["S"])
+    p = svc.get(USER, "T", p.id)
+    whole = p.validation["acceptance"]["program"]["groups"]["1 bead"]
+    assert whole["n"] == 7 and whole["verdict"] == "fail"  # the xy designs (25 % off) pull the mean over the gate
+    p = svc.enable(USER, "T", p.id)
+    g, sub = p.scope["groups"], p.scope["subgroups"]
+    assert g["1 bead"] | {"reason": None} == {"enabled": True, "n": 4, "verdict": "pass",
+                                              "excluded_subgroups": ["1 bead xy"], "reason": None}
+    assert sub["1 bead xy"]["verdict"] == "fail" and not sub["1 bead xy"]["enabled"]
+    assert "crush mean 25" in sub["1 bead xy"]["reason"]
+    assert sub["1 bead x"]["enabled"] and sub["1 bead x"]["verdict"] == "pass"
+    assert sub["1 bead y"]["enabled"] and sub["1 bead y"]["verdict"] == "insufficient"  # 1 design: follows the group
+    assert "follows group '1 bead'" in sub["1 bead y"]["reason"]
+    d = svc.predict(USER, "T", p.id, [design(thickness=1.7, beads=[(160.0, "x")]),
+                                      design(thickness=1.7, beads=[(160.0, "xy")]), design(thickness=1.7),
+                                      design(thickness=1.7, beads=[(160.0, "y")])])["designs"]
+    assert [x["out_of_scope"] for x in d] == [False, True, False, False]
+    assert d[1]["reasons"] == [f"subgroup '1 bead xy': {sub['1 bead xy']['reason']}"]

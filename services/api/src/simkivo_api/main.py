@@ -171,6 +171,14 @@ class ProgramEnable(BaseModel):
     groups: list[str] | None = Field(None, description="the passing groups to enable (default: all of them)")
 
 
+class ProgramPropose(BaseModel):
+    n: int = Field(8, ge=1, le=50, description="designs to propose")
+    pool: int = Field(20000, ge=1, le=50000, description="random designs to screen")
+    seed: int = 1
+    by: str = Field("disagreement", description="disagreement | gp_sd | novelty")
+    random_fraction: float = Field(0.2, ge=0, le=1, description="share of the n drawn at random")
+
+
 class FieldDesign(BaseModel):
     design: dict = Field(description="{parameter: value} for every input of the surrogate")
 
@@ -1178,6 +1186,14 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         """Time histories and KPIs of designs from the program, next to the GP / POD+GP baseline;
         designs outside the enabled groups or the training ranges are marked out of scope."""
         return _study_call(_studies(request).programs.predict, user, study_id, program_id, body.designs)
+
+    @app.post("/api/studies/{study_id}/programs/{program_id}/propose")
+    def propose_program(study_id: str, program_id: str, body: ProgramPropose, request: Request,
+                        user: UserDep) -> dict:
+        """Designs worth computing next: the largest warning indicator among random designs, and a
+        share drawn at random to check the indicator against (memo 15.7). Nothing is submitted."""
+        return _study_call(_studies(request).programs.propose, user, study_id, program_id, body.n, body.pool,
+                           body.seed, body.by, body.random_fraction)
 
     @app.get("/api/studies/{study_id}/surrogates")
     def list_surrogates(study_id: str, request: Request, user: UserDep) -> list[dict]:

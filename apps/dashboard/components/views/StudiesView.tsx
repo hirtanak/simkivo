@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import StudyAnalysis from "@/components/StudyAnalysis";
+import ProgramPanel from "@/components/ProgramPanel";
 import SurrogatePanel from "@/components/SurrogatePanel";
 import TrialForm from "@/components/TrialForm";
 import {
@@ -254,8 +255,11 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
       </div>
 
       {tab === "surrogate" ? (
-        <SurrogatePanel study={study} product={product} runs={studyRuns} trials={trials} canEdit={canEdit}
-                        onTrial={(t) => { reload(); onChanged(); go({ tab: null, trial: t.id }); }} />
+        <div className="stack">
+          <SurrogatePanel study={study} product={product} runs={studyRuns} trials={trials} canEdit={canEdit}
+                          onTrial={(t) => { reload(); onChanged(); go({ tab: null, trial: t.id }); }} />
+          {product.trajectory && <ProgramPanel study={study} product={product} />}
+        </div>
       ) : tab === "chats" ? (
         <div className="card stack" style={{ gap: 8 }}>
           <div className="row" style={{ justifyContent: "space-between" }}>

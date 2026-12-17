@@ -56,6 +56,8 @@ export interface Product {
   resumable: boolean;
   /** keeps its surface field, so field surrogates can learn it */
   surface_field?: boolean;
+  /** time histories that trajectory programs (AutoSim) learn */
+  trajectory?: boolean;
 }
 
 export interface CloudStatus {
@@ -542,3 +544,42 @@ export interface LlmUsage {
   month: string; rows: LlmUsageRow[];
   total: { calls: number; input_tokens: number; output_tokens: number; cost_usd: number };
 }
+
+/** Scores of a set of designs with the shared scoring (one design group, or all). */
+export interface GroupScore {
+  n: number; force_rmse_kN: number | null; peak_force_rel: number | null; max_crush_rel: number | null;
+  final_energy_rel: number | null; max_crush_worst: number | null;
+  verdict: "pass" | "fail" | "insufficient" | "n/a";
+}
+type Scored = { groups: Record<string, GroupScore>; subgroups: Record<string, GroupScore> };
+
+/** An imported trajectory program (AutoSim simulator). */
+export interface TrajectoryProgram {
+  id: string; study_id: string; owner_id: string; name: string; source: string; code?: string;
+  code_sha256: string;
+  status: "imported" | "rejected" | "fitting" | "evaluated" | "enabled" | "failed";
+  static_check: { ok: boolean; errors: string[]; imports: string[] };
+  input_spec: { scalars: string[]; fields: string[]; export: { studies: string[]; counts: Record<string, number> } };
+  runtime: Record<string, string | null>; summary: string | null;
+  validation: {
+    val?: Scored; test?: Scored;
+    acceptance?: { program: Scored; gp: Scored };
+    repeat_identical?: boolean;
+    initial_check?: { ok: boolean; max_kpi_change?: number; tolerance?: number; reason?: string };
+  };
+  acceptance_studies: string[];
+  scope: { groups?: Record<string, { enabled: boolean; n: number; verdict: string; reason: string }>;
+           ranges?: Record<string, [number, number]> };
+  approval_sha256: string; fit_approved_by: string | null; enabled_by: string | null; enabled_at: string | null;
+  error: string | null; created_at: string;
+}
+
+export interface ProgramPrediction {
+  time: number[]; time_unit: string; fields: string[]; units: Record<string, string>;
+  designs: {
+    params: Record<string, unknown>; group: string; subgroup: string; out_of_scope: boolean; reasons: string[];
+    program: { kpis: Record<string, number>; trajectory: Record<string, number[]>; validation: GroupScore | null };
+    gp: { kpis: Record<string, number>; force: number[]; validation: GroupScore | null };
+  }[];
+}
+

@@ -60,7 +60,8 @@ uv run simkivo-api autosim score --bundle bundle/ --pred mymodel=pred.npy --base
   wins. AutoSim's objective in `simkivo_metrics.py` encodes the same rule.
 - Groups with fewer than 3 designs are reported as `insufficient`, not judged.
 - `--pred NAME=PATH`: predictions `[designs, frames, fields]` in bundle order. `--baseline gp`: a
-  Gaussian process on the KPIs and POD (8 modes) + GP on the force history, trained on the train split.
+  Gaussian process on the KPIs and POD (8 modes) + GP on the force history, trained on the train split
+  (inputs scaled to the training ranges).
   `--groups subgroup` breaks the groups down by bead faces; `--split val|test|val+test|all`; `--json`.
 
 ## Programs
@@ -83,14 +84,30 @@ administrator approved it.
    from the product's own first frame, and a second time. Scores by design group, next to the GP / POD +
    GP baseline on the same train rows, go to `validation`.
 3. **Enable** (administrator): `POST .../programs/{pid}/enable` (optionally `groups`). Only groups that
-   pass the gates on the acceptance runs with at least 3 designs can be enabled. Refused when two runs
+   pass the gates on the acceptance runs with at least 3 designs can be enabled. Subgroups (the crash
+   box's bead faces, such as `1 bead xy`) with at least 3 designs are judged too: one that fails is taken
+   out of its group, the group is judged on the rest, and the subgroup stays out of scope. Smaller
+   subgroups, and those the acceptance runs do not contain, follow their group. Refused when two runs
    differed or when the KPIs change by more than 0.5 % with the product's first frame (the crash box base
    force at t = 0 does not follow from the load case, so it is 0 there). The code, state, input spec,
    runtime (Python, numpy, scipy), training data version and this scope are hashed into the approval.
 4. **Predict** (study reader): `POST .../programs/{pid}/predict` with `designs` (parameters). Refused
    when anything in the approval hash changed. Each design gets the program's time histories and KPIs and
-   the GP / POD + GP KPIs and force, each with its error on the design's group; designs in a group that was
-   not enabled or outside the training ranges are marked `out_of_scope` with the reasons.
+   the GP / POD + GP KPIs (with their standard deviations) and force, each with its error on the design's
+   group; designs in a group or subgroup that was not enabled or outside the training ranges are marked
+   `out_of_scope` with the reasons. Each design also gets three warning `indicators`: `disagreement`
+   (the larger relative difference between the program and the GP in peak force and max crush),
+   `gp_sd` (the GP's standard deviation relative to its prediction) and `novelty` (the distance to the
+   nearest training design in typical spacings between training designs).
+5. **Propose** (study reader): `POST .../programs/{pid}/propose` with `n` (8), `pool` (20000), `seed`,
+   `by` (`disagreement`, `gp_sd` or `novelty`) and `random_fraction` (0.2). The product draws `pool`
+   random designs like the training ones (crash box: width and thickness in the trained ranges, depth
+   and length at the most common training value, 0 to 2 beads); workers compute their KPIs only, and the
+   answer holds the designs with the largest indicator plus a share drawn at random, of every group,
+   out of scope too. Nothing is submitted. The random share shows later whether the indicator finds
+   large errors more often than chance: on the crash box, `disagreement` mostly found designs where the
+   GP was wrong, and `gp_sd` followed the program's own error more closely. 20,000 designs take about
+   3 minutes with 4 worker processes on a Mac mini (a worker uses under 100 MB).
 
 Workers run `python -I` in an empty directory with a minimal environment, a CPU limit and a wall-clock
 timeout (`SIMKIVO_PROGRAM_FIT_TIMEOUT`, default 600 s; `SIMKIVO_PROGRAM_TIMEOUT`, 120 s). This is not

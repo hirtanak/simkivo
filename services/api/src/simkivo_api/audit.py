@@ -59,6 +59,8 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/terminal/tickets"): "terminal.open",
     ("PATCH", "/api/admin/users/{name}"): "user.role",
     ("POST", "/api/tokens"): "token.create",
+    # reads recorded all the same: a whole study's data leaves the server
+    ("GET", "/api/studies/{study_id}/export/autosim"): "study.export",
     ("DELETE", "/api/tokens/{token_id}"): "token.revoke",
 }
 # state-changing in form only (previews, plans, checks) or recorded elsewhere
@@ -71,7 +73,9 @@ SKIP = {("POST", "/api/auth/login"), ("POST", "/api/chats/{chat_id}/messages"),
 
 
 def action_for(method: str, route: str) -> str | None:
-    """The action a request is recorded under; None for reads and SKIP."""
+    """The action a request is recorded under; None for reads (except exports) and SKIP."""
+    if (method, route) in ACTIONS:
+        return ACTIONS[(method, route)]
     if method in ("GET", "HEAD", "OPTIONS") or (method, route) in SKIP:
         return None
     return ACTIONS.get((method, route)) or f"{method.lower()} {route.removeprefix('/api')}"

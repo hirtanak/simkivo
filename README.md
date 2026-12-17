@@ -45,6 +45,7 @@ Design studies keep the search for a better design together: trials of runs (a D
 | [docs/BENCH.md](docs/BENCH.md) | The LLM bench: how it works, scoring, commands, adding a case |
 | [docs/MCP.md](docs/MCP.md) | API tokens and the MCP server: scopes, connecting a client, tools, approvals |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Logs, shipping to VictoriaLogs (Vector, syslog), audit trail, health checks, backups, `simkivo-api doctor` |
+| [docs/AUTOSIM.md](docs/AUTOSIM.md) | Exporting a study's time histories for AutoSim, and the shared scoring of trajectory models |
 | [SECURITY.md](SECURITY.md) | Security model and how to report a vulnerability |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
 | [docs/CI.md](docs/CI.md) | CI/CD workflows, releases and repository settings |

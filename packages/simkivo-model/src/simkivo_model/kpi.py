@@ -20,7 +20,7 @@ def _moving_average(y: np.ndarray, n: int) -> np.ndarray:
     return np.convolve(y, k, mode="same")
 
 
-def _crash_arrays(th_csv: str, mass_kg: float, velocity_ms: float,
+def crash_arrays(th_csv: str, mass_kg: float, velocity_ms: float,
                   filter_ms: float = 0.3) -> dict[str, np.ndarray]:
     """Time histories from an OpenCourant T01 CSV (units g-mm-ms).
 
@@ -60,7 +60,7 @@ def _crash_arrays(th_csv: str, mass_kg: float, velocity_ms: float,
 
 
 def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float = 0.3) -> dict:
-    a = _crash_arrays(th_csv, mass_kg, velocity_ms, filter_ms)
+    a = crash_arrays(th_csv, mass_kg, velocity_ms, filter_ms)
     crush = float(a["displacement_mm"].max())
     absorbed_j = float(a["internal_energy_J"][-1])
     peak_kn = float(a["force_kN"].max())
@@ -85,7 +85,7 @@ def _downsample(arrays: dict[str, np.ndarray], max_points: int) -> dict[str, lis
 
 def crash_series(th_csv: str, mass_kg: float, velocity_ms: float, max_points: int = 400) -> dict:
     """Downsampled histories for charts (force-displacement, energies over time)."""
-    return _downsample(_crash_arrays(th_csv, mass_kg, velocity_ms), max_points)
+    return _downsample(crash_arrays(th_csv, mass_kg, velocity_ms), max_points)
 
 
 def engine_status(engine_out: str) -> dict:

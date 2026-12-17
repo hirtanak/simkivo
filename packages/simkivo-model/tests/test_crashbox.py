@@ -106,3 +106,23 @@ def test_transient_coeffs_merge_restarts_and_strouhal():
     assert k["sim_time_s"] == pytest.approx(3.999, abs=1e-3)
     s = transient_series([table(0, 2.0), table(1.5, 4.0)], max_points=100)
     assert len(s["time_s"]) == 100 and s["time_s"] == sorted(s["time_s"])
+
+
+def test_trajectory_scalars_per_face_and_groups():
+    from simkivo_model.products.crashbox import design_group, trajectory_scalars
+
+    plain = trajectory_scalars(CrashBoxParams())
+    assert list(plain)[:5] == ["width_mm", "depth_mm", "length_mm", "thickness_mm", "n_beads"]
+    assert len(plain) == 5 + 2 * (1 + 2 * 3) and plain["bead_x_n"] == plain["bead_y1_z_mm"] == 0
+    assert design_group(CrashBoxParams()) == ("plain", "plain")
+    p = CrashBoxParams(beads=[Bead(z=120, faces="x"), Bead(z=170, faces="y"), Bead(z=150, faces="xy", depth=3)])
+    s = trajectory_scalars(p)
+    # from the struck end (highest z) down; the xy bead counts on both faces
+    assert (s["bead_x_n"], s["bead_x1_z_mm"], s["bead_x1_depth_mm"], s["bead_x2_z_mm"]) == (2, 150, 3, 120)
+    assert (s["bead_y_n"], s["bead_y1_z_mm"], s["bead_y2_z_mm"], s["bead_y2_width_mm"]) == (2, 170, 150, 12)
+    assert s["n_beads"] == 3
+    assert design_group(p) == ("3+ beads", "3+ beads y+xy+x")
+    assert design_group(CrashBoxParams(beads=[Bead(z=150, faces="x"), Bead(z=175, faces="y")])) == \
+        ("2 beads", "2 beads y+x")
+    with pytest.raises(ValueError, match="3 beads on the x faces"):
+        trajectory_scalars(CrashBoxParams(beads=[Bead(z=z) for z in (50, 100, 150)]))

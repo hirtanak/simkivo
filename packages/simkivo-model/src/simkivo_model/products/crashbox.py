@@ -77,3 +77,36 @@ def export(p: CrashBoxParams, step_path: str) -> cq.Shell:
     shell = midsurface(p)
     cq.exporters.export(cq.Workplane().add(shell), step_path)
     return shell
+
+
+# --- numbers for trajectory models (e.g. AutoSim) ------------------------------------------
+
+BEADS_PER_FACE = 2  # bead columns per face; designs with more are left out of a fixed-width table
+
+
+def trajectory_scalars(p: CrashBoxParams, per_face: int = BEADS_PER_FACE) -> dict[str, float]:
+    """The design as fixed numbers: the section, then per face (x, y) the bead count and, from the
+    struck end (highest z) down, each bead's height, depth and width (0 where there is none).
+    A bead on both faces ("xy") counts on each. Raises ValueError when a face has more beads."""
+    out = {"width_mm": p.width, "depth_mm": p.depth, "length_mm": p.length,
+           "thickness_mm": p.thickness, "n_beads": float(len(p.beads))}
+    for face in ("x", "y"):
+        beads = sorted((b for b in p.beads if face in b.faces), key=lambda b: -b.z)
+        if len(beads) > per_face:
+            raise ValueError(f"{len(beads)} beads on the {face} faces (at most {per_face})")
+        out[f"bead_{face}_n"] = float(len(beads))
+        for k in range(per_face):
+            b = beads[k] if k < len(beads) else None
+            out[f"bead_{face}{k + 1}_z_mm"] = b.z if b else 0.0
+            out[f"bead_{face}{k + 1}_depth_mm"] = b.depth if b else 0.0
+            out[f"bead_{face}{k + 1}_width_mm"] = b.width if b else 0.0
+    return out
+
+
+def design_group(p: CrashBoxParams) -> tuple[str, str]:
+    """(group, subgroup): the bead count decides the group models are judged by; the faces holding
+    the beads, from the struck end down, only break it down for display."""
+    n = len(p.beads)
+    group = "plain" if n == 0 else "1 bead" if n == 1 else f"{n} beads" if n == 2 else "3+ beads"
+    faces = "+".join(b.faces for b in sorted(p.beads, key=lambda b: -b.z))
+    return group, f"{group} {faces}" if faces else group

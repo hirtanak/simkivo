@@ -271,6 +271,114 @@ def fields_command(argv: list[str]) -> int:
     return 1 if failed else 0
 
 
+def autosim_command(argv: list[str]) -> int:
+    """Export studies' time histories for AutoSim, and score predictions with the shared scoring."""
+    import numpy as np
+
+    from . import autosim, scoring
+
+    ap = argparse.ArgumentParser(prog="simkivo-api autosim")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    e = sub.add_parser("export", help="write trajectories.npz, draft.json, the metrics and a manifest")
+    e.add_argument("--study", action="append", default=[], help="a study id (repeat for several)")
+    e.add_argument("--include-unassigned", action="store_true",
+                   help="also the completed runs outside any study (needs --product)")
+    e.add_argument("--product", help="the product (needed with --include-unassigned)")
+    e.add_argument("--out", type=Path, required=True, help="directory (or .zip file) to write")
+    e.add_argument("--source", choices=autosim.SOURCES, default="csv",
+                   help="csv: the solver's full-resolution history (default); series: series.json")
+    e.add_argument("--dedup", choices=autosim.DEDUP, default="none",
+                   help="none: keep every run of a design, on the same split side (default); "
+                        "oldest: keep the oldest only")
+    e.add_argument("--split", default="stratified",
+                   help="stratified by design group (default), or file:<json of run id -> split>")
+    e.add_argument("--seed", type=int, default=0)
+    e.add_argument("--allow-mixed", action="store_true",
+                   help="runs with different load cases: give the differing numbers as scalars")
+    sc = sub.add_parser("score", help="score predictions on an export (per design, per group)")
+    sc.add_argument("--bundle", type=Path, required=True, help="an export directory")
+    sc.add_argument("--split", choices=["val", "test", "val+test", "all"], default="val+test")
+    sc.add_argument("--pred", action="append", default=[], metavar="NAME=PATH",
+                    help="predictions .npy [designs, frames, fields] in bundle order (the input "
+                         "window included or not)")
+    sc.add_argument("--baseline", action="append", default=[], choices=["gp"],
+                    help="GP on the KPIs and POD+GP on the force, trained on the train split")
+    sc.add_argument("--groups", default="group",
+                    help="group (judged by, default) | subgroup | file:<json of run id -> label>")
+    sc.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    data = _data_dir()
+
+    if args.cmd == "export":
+        db = Database(f"sqlite:///{data / 'simkivo.db'}")
+        try:
+            product, runs, _ = autosim.collect(db, args.study, args.product, args.include_unassigned)
+            ex = autosim.build(product, runs, data, studies=args.study,
+                               include_unassigned=args.include_unassigned, source=args.source,
+                               dedup=args.dedup, split=args.split, seed=args.seed,
+                               allow_mixed=args.allow_mixed)
+        except (KeyError, ValueError) as err:
+            print(f"error: {str(err).strip(chr(39))}", file=sys.stderr)
+            return 2
+        if args.out.suffix == ".zip":
+            args.out.write_bytes(autosim.zip_bytes(ex))
+        else:
+            autosim.write(ex, args.out)
+        m = ex.manifest
+        _cli_audit(db, "study.export", "study", ",".join(args.study) or "unassigned",
+                   format="autosim", runs=len(m["runs"]), source=args.source, out=str(args.out))
+        print(f"{len(m['runs'])} runs, {len({r['design_id'] for r in m['runs']})} designs "
+              f"(split {m['split']['counts']}), {len(m['excluded'])} left out -> {args.out}")
+        for x in m["excluded"]:
+            print(f"  left out {x['run_id']}: {x['reason']}")
+        for w in ex.warnings:
+            print(f"  warning: {w}")
+        return 0
+
+    b = autosim.load(args.bundle)
+    autosim.configure_scoring(b)
+    splits = {"val": ["val"], "test": ["test"], "val+test": ["val", "test"], "all": ["train", "val", "test"]}
+    rows = np.flatnonzero(np.isin(b.split, splits[args.split]))
+    if args.groups == "group":
+        labels = list(b.group)
+    elif args.groups == "subgroup":
+        labels = list(b.subgroup)
+    elif args.groups.startswith("file:"):
+        given = json.loads(Path(args.groups[5:]).read_text())
+        labels = [given.get(str(r), "other") for r in b.run_id]
+    else:
+        print("error: --groups must be group, subgroup or file:<path>", file=sys.stderr)
+        return 2
+    results = {}
+    for spec in args.pred:
+        name, path = spec.split("=", 1)
+        p = np.load(path)
+        if p.shape[1] == b.Y.shape[1]:
+            p = p[:, b.window:]
+        results[name] = autosim.score_rows(b, rows, pred=p[rows])
+    if "gp" in args.baseline:
+        k, f = autosim.baseline_gp(b.Y, b.X, b.split == "train", rows, window=b.window)
+        results["GP / POD+GP"] = autosim.score_rows(b, rows, kpi=k, force=f)
+    report = {name: scoring.score(r, [labels[i] for i in rows]) for name, r in results.items()}
+    if args.json:
+        print(json.dumps({"split": args.split, "n": len(rows), "models": report,
+                          "designs": {name: [{"run_id": str(b.run_id[i]), "group": labels[i], **r[j]}
+                                             for j, i in enumerate(rows)] for name, r in results.items()}},
+                         indent=1))
+        return 0
+    print(f"{args.split}: {len(rows)} designs, gates {b.manifest['scoring']['gates']}")
+    print("| model | group | n | force RMSE kN | peak | crush mean | crush worst | energy | verdict |")
+    print("|---|---|---|---|---|---|---|---|---|")
+    pct = lambda v: "-" if v is None else f"{v:.1%}"
+    for name, groups in report.items():
+        for g, s in groups.items():
+            rmse = "-" if s["force_rmse_kN"] is None else f"{s['force_rmse_kN']:.1f}"
+            print(f"| {name} | {g} | {s['n']} | {rmse} | {pct(s['peak_force_rel'])} | "
+                  f"{pct(s['max_crush_rel'])} | {pct(s['max_crush_worst'])} | "
+                  f"{pct(s['final_energy_rel'])} | {s['verdict']} |")
+    return 0
+
+
 def doctor_command(argv: list[str]) -> int:
     from . import backup, health
     from .logs import log_dir

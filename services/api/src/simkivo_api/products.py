@@ -8,10 +8,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from pydantic import BaseModel, Field, model_validator
 from simkivo_model import kpi
-from simkivo_model.opencourant_deck import ImpactLoad, RunControl
-from simkivo_model.products import bench_beam, bench_channel, bench_cylinder
+from simkivo_model.opencourant_deck import ImpactLoad, Material, RunControl
+from simkivo_model.products import bench_beam, bench_channel, bench_cylinder, crashbox
 from simkivo_model.products.ahmed import AhmedParams
 from simkivo_model.products.crashbox import CrashBoxParams
 from simkivo_model.products.motorbike_les import LesParams
@@ -31,6 +32,30 @@ class CrashOptions(BaseModel):
 class AeroOptions(BaseModel):
     iterations: int = Field(400, ge=10, le=20000, title="Solver iterations")
     velocity_ms: float = Field(40.0, gt=0, title="Free-stream speed (m/s)")
+
+
+@dataclass
+class Trajectory:
+    """What a trajectory model of a product learns: fields sampled on a common time grid from the
+    first frame(s), given the design as fixed numbers."""
+
+    fields: dict[str, str]  # series key -> unit (the key carries the unit, e.g. force_kN)
+    roles: dict[str, str]  # scoring role (crush, force, energy) -> field
+    dt: float  # common grid step, in the unit of `time`
+    frames: int
+    # (results dir, options, source "csv" | "series") -> arrays incl. `time`; {} when absent.
+    # csv = the solver's full-resolution output, series = the downsampled series.json
+    read: Callable[[Path, dict, str], dict[str, np.ndarray]]
+    scalars: Callable[[dict], dict[str, float]]  # params -> numbers (ValueError: not representable)
+    groups: Callable[[dict], tuple[str, str]]  # params -> (group judged by, display subgroup)
+    condition: Callable[[dict], dict]  # options -> what runs must share (load, mesh, solver run)
+    problem: Callable[[dict], str]  # options -> problem statement for the agent
+    # solver KPI key -> field whose max on the common grid should match it (interpolation check)
+    kpi_checks: dict[str, str] = field(default_factory=dict)
+    time: str = "time_ms"
+    time_unit: str = "ms"
+    window: int = 1  # input frames
+    gates: dict[str, float] = field(default_factory=dict)  # overrides of scoring.GATES
 
 
 @dataclass
@@ -68,6 +93,8 @@ class Product:
     walltime: str = "02:00:00"
     # the job script continues from its last checkpoint when run again in the same directory
     resumable: bool = False
+    # time histories for trajectory models (the AutoSim export); None = not offered
+    trajectory: Trajectory | None = None
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -111,6 +138,42 @@ def _crash_series(res: Path, options: dict) -> dict:
     o = CrashOptions.model_validate(options)
     th = _read(res / "CRASHBOXT01.csv")
     return kpi.crash_series(th, o.load.mass_kg, o.load.velocity_ms) if th else {}
+
+
+def _crash_read(res: Path, options: dict, source: str) -> dict[str, np.ndarray]:
+    if source == "series":
+        path = res / "series.json"
+        return {k: np.asarray(v, float) for k, v in json.loads(path.read_text()).items()} if path.exists() else {}
+    o = CrashOptions.model_validate(options)
+    th = _read(res / "CRASHBOXT01.csv")
+    return kpi.crash_arrays(th, o.load.mass_kg, o.load.velocity_ms) if th else {}
+
+
+def _crash_condition(options: dict) -> dict:
+    o = CrashOptions.model_validate(options).model_dump()
+    o["run"].pop("anim_frames", None)  # animation output only
+    return o
+
+
+def _crash_problem(options: dict) -> str:
+    o, m = CrashOptions.model_validate(options), Material()
+    ke = 0.5 * o.load.mass_kg * o.load.velocity_ms**2
+    return (
+        "Each trajectory is one explicit-FE simulation (OpenCourant, g-mm-ms units) of a thin-walled "
+        "steel rectangular tube (crash box) crushed axially by a rigid impactor. Impactor: "
+        f"{o.load.mass_kg:g} kg rigid wall at {o.load.velocity_ms:g} m/s initial speed ({ke:g} J kinetic "
+        f"energy), starting {o.load.gap_mm:g} mm above the tube top; the tube base is fixed on a rigid "
+        f"wall. Shell elements of {o.element_size_mm:g} mm. Tube: section width_mm x depth_mm, length "
+        f"length_mm, wall thickness thickness_mm; {m.name} with Johnson-Cook plasticity sigma = "
+        f"{m.a:g} + {m.b:g}*eps_p^{m.n:g} MPa (no strain-rate effect), rho {m.rho:g} g/mm^3, "
+        f"E {m.E / 1000:g} GPa, nu {m.nu:g}. Optional crush-initiator beads (grooves pressed into "
+        "the side walls): per face pair (x, y) the count bead_<face>_n and, from the struck end down, "
+        "each bead's centre height above the base (bead_<face><k>_z_mm), depth and axial width; 0 = "
+        "no bead; a bead on both face pairs counts on each. Fields: displacement_mm = impactor travel "
+        "(crush), velocity_ms = impactor speed (m/s = mm/ms, positive towards the tube), force_kN = "
+        "reaction force at the fixed base (0.3 ms moving average), internal_energy_J = energy taken "
+        "by the tube. The simulator gets the first frame and the design numbers and predicts the "
+        "rest of the history.")
 
 
 def _crash_meshes(res: Path, options: dict) -> dict[str, dict]:
@@ -456,6 +519,15 @@ PRODUCTS: dict[str, Product] = {
         results=["CRASHBOXT01.csv", "CRASHBOX_0000.out", "CRASHBOX_0001.out",
                  "CRASHBOXA[0-9][0-9][0-9].vtk", "job*.out"],
         kpis=_crash_kpis, series=_crash_series,
+        trajectory=Trajectory(
+            fields={"displacement_mm": "mm", "velocity_ms": "m/s", "force_kN": "kN",
+                    "internal_energy_J": "J"},
+            roles={"crush": "displacement_mm", "force": "force_kN", "energy": "internal_energy_J"},
+            dt=0.05, frames=400, read=_crash_read,
+            scalars=lambda p: crashbox.trajectory_scalars(CrashBoxParams.model_validate(p)),
+            groups=lambda p: crashbox.design_group(CrashBoxParams.model_validate(p)),
+            condition=_crash_condition, problem=_crash_problem,
+            kpi_checks={"peak_force_kN": "force_kN", "max_crush_mm": "displacement_mm"}),
         kpi_columns=[("absorbed_energy_J", "J", "higher"), ("max_crush_mm", "mm", "lower"),
                      ("peak_force_kN", "kN", "lower"), ("mean_force_kN", "kN", "higher"),
                      ("crush_force_efficiency", "", "higher")],

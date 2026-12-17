@@ -45,6 +45,7 @@
 | [docs/BENCH.ja.md](docs/BENCH.ja.md) | LLM ベンチ：仕組み、判定、コマンド、ケースの追加 |
 | [docs/MCP.ja.md](docs/MCP.ja.md) | API トークンと MCP サーバー：scope、クライアントの接続、ツール、承認 |
 | [docs/OPERATIONS.ja.md](docs/OPERATIONS.ja.md) | ログ、VictoriaLogs への送信（Vector、syslog）、監査ログ、ヘルスチェック、バックアップ、`simkivo-api doctor` |
+| [docs/AUTOSIM.ja.md](docs/AUTOSIM.ja.md) | study の時刻歴の AutoSim 向けエクスポートと、時刻歴モデルの共通の採点 |
 | [SECURITY.md](SECURITY.md) | セキュリティの考え方と脆弱性の報告方法 |
 | [CHANGELOG.md](CHANGELOG.md) | リリースノート |
 | [docs/CI.md](docs/CI.md) | CI/CD のワークフロー、リリース手順、リポジトリの設定 |

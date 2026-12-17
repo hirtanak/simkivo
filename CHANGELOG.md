@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased — warnings and proposals for trajectory programs, GP baseline fix
+## 0.7.1 — warnings and proposals for trajectory programs, GP baseline fix
 
 **English**
 
-- **GP / POD + GP baseline fixed** (`autosim score --baseline gp`, and the GP shown next to a trajectory program): the scalars were passed to the GP unscaled, while its length scales assume inputs scaled to [0, 1], so a short way from the training designs it fell back to its mean. It now scales them to the training ranges. **The 0.7.0 note "the GP / POD + GP baseline fails in every group" is withdrawn**: with the fix, on the same 12 acceptance designs, it passes for no bead (like the program), fails for one bead (worst crush 60 %, the program 8 %) and fails for two beads like the program. The program's own predictions and verdicts are unchanged. The fix ships in this release, not as 0.7.1. Surrogates on the Studies page were not affected (they always scaled their inputs).
+- **GP / POD + GP baseline fixed** (`autosim score --baseline gp`, and the GP shown next to a trajectory program): the scalars were passed to the GP unscaled, while its length scales assume inputs scaled to [0, 1], so a short way from the training designs it fell back to its mean. It now scales them to the training ranges. **The 0.7.0 note "the GP / POD + GP baseline fails in every group" is withdrawn**: with the fix, on the same 12 acceptance designs, it passes for no bead (like the program), fails for one bead (worst crush 60 %, the program 8 %) and fails for two beads like the program. The program's own predictions and verdicts are unchanged. Surrogates on the Studies page were not affected (they always scaled their inputs).
 - **Warning indicators** on program predictions: `disagreement` (program vs GP), `gp_sd` (the GP's relative standard deviation) and `novelty` (distance to the nearest training design); the GP KPIs come with their standard deviations.
 - **Proposals** (`POST /api/studies/{id}/programs/{pid}/propose`): screen random designs like the training ones (20,000 by default, KPIs only, in parallel worker processes) and return those with the largest indicator plus a random share to check the indicator against. Nothing is submitted. Products offer the random designs through `Trajectory.sample` (crash box: width and thickness in the trained ranges, depth and length at the most common training value).
 - **Design subgroups are judged when a program is enabled**: a subgroup (crash box bead faces, e.g. `1 bead xy`) with at least 3 acceptance designs that fails the gates is taken out of its group, the group is judged on the rest, and designs of the subgroup are out of scope. Smaller subgroups follow their group. Measured with the crash box program of 0.7.0 approved again on 28 acceptance designs: beads on all four walls fail (peak 11.8 %), which leaves too few one-bead designs to judge, so only the no-bead group is enabled.
@@ -12,7 +12,7 @@
 
 **日本語**
 
-- **GP / POD + GP のベースラインを修正**（`autosim score --baseline gp` と、軌道プログラムの横に表示する GP）：スカラーを 0〜1 に揃えずに GP に渡していた。GP の長さスケールは 0〜1 の入力を前提にしているので、学習設計から少し離れると平均値に戻っていた。学習データの範囲で揃えるよう直した。**0.7.0 の「GP / POD + GP はすべての群で不合格」は撤回する**。修正後、同じ 12 案の受入評価で、ビードなしは合格（プログラムと同じ）、ビード 1 本は不合格（つぶれ量の最悪 60 %、プログラムは 8 %）、ビード 2 本はプログラムと同じく不合格。プログラム自体の予測と判定は変わらない。この修正は 0.7.1 として分けず、このリリースに含める。Studies 画面のサロゲートは入力を揃えていたので影響はない。
+- **GP / POD + GP のベースラインを修正**（`autosim score --baseline gp` と、軌道プログラムの横に表示する GP）：スカラーを 0〜1 に揃えずに GP に渡していた。GP の長さスケールは 0〜1 の入力を前提にしているので、学習設計から少し離れると平均値に戻っていた。学習データの範囲で揃えるよう直した。**0.7.0 の「GP / POD + GP はすべての群で不合格」は撤回する**。修正後、同じ 12 案の受入評価で、ビードなしは合格（プログラムと同じ）、ビード 1 本は不合格（つぶれ量の最悪 60 %、プログラムは 8 %）、ビード 2 本はプログラムと同じく不合格。プログラム自体の予測と判定は変わらない。Studies 画面のサロゲートは入力を揃えていたので影響はない。
 - **警告の指標**をプログラムの予測に付ける：`disagreement`（プログラムと GP の差）、`gp_sd`（GP の相対的な標準偏差）、`novelty`（最も近い学習設計までの距離）。GP の KPI には標準偏差も付く。
 - **提案**（`POST /api/studies/{id}/programs/{pid}/propose`）：学習データに似た無作為の設計（既定 2 万件、KPI だけ、worker を並列に動かす）を調べ、指標の大きい設計と、指標を確かめるための無作為の設計を返す。何も投入しない。無作為の設計は製品が `Trajectory.sample` で作る（crashbox：幅と板厚は学習範囲で一様、奥行と長さは学習データで最も多い値）。
 - **有効化のときに設計の細区分も判定する**：受入評価に 3 件以上ある細区分（crashbox のビードの面。例：`1 bead xy`）が基準を外れたら、その細区分を群から外して残りで群を判定し直し、その細区分の設計は適用範囲外にする。3 件未満の細区分は群の判定に従う。0.7.0 のクラッシュボックスのプログラムを 28 案の受入評価で承認し直すと、四面のビードが不合格（ピーク 11.8 %）になり、残る 1 本の設計が少なすぎて判定できないため、有効になるのはビードなしの群だけだった。

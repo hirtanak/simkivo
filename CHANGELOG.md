@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+**English**
+
+- **AutoSim export** ([docs/AUTOSIM.md](docs/AUTOSIM.md)): `simkivo-api autosim export --study ID --out DIR` (or `GET /api/studies/{id}/export/autosim`, a zip) writes a study's time histories as an AutoSim problem: `trajectories.npz`, `draft.json`, the scoring as custom metrics and a manifest (`simkivo_meta.json`). AutoSim itself runs outside Simkivo.
+  - Only the named studies' completed runs (`--study` repeated for more); runs outside any study only with `--include-unassigned --product`. Runs with different load cases are refused unless `--allow-mixed` gives the differences as scalars.
+  - Each history is checked before interpolation (fields and their units, finite values, increasing time, the whole grid covered); a run that fails is left out with the reason. Histories are read from the solver's full-resolution output by default (`--source series` for the downsampled `series.json`). The grid's peak force and max crush are compared with the solver's KPIs, and differences above 1 % are warned about.
+  - Runs of the same design stay together on one side of the split (`--dedup oldest` keeps the oldest only). The split is stratified by design group.
+  - Crash box beads are given per face pair, up to two per face from the struck end down (height, depth, width); a bead on both face pairs counts on each.
+  - The export is recorded in the audit trail (`study.export`), from the API and the CLI.
+- **Shared scoring of trajectory models** (`simkivo-api autosim score`): per design (peak force, max crush, final energy, force RMSE on the forecast frames), per group (mean and worst), and a verdict against acceptance limits (mean peak and crush errors 5 %, worst crush 15 %, energy 1 %; force RMSE ranks the models that pass; groups of fewer than 3 designs are not judged). The same file is AutoSim's metrics and objective. `--baseline gp` scores a GP on the KPIs and POD + GP on the force history. Surrogate models on the Studies page are unchanged (they still learn from the top-level numeric parameters only).
+
+**日本語**
+
+- **AutoSim 向けのエクスポート**（[docs/AUTOSIM.ja.md](docs/AUTOSIM.ja.md)）：`simkivo-api autosim export --study ID --out DIR`（または `GET /api/studies/{id}/export/autosim` で zip）で、study の時刻歴を AutoSim の問題として書き出す。中身は `trajectories.npz`、`draft.json`、カスタム指標としての採点、manifest（`simkivo_meta.json`）。AutoSim 自体は Simkivo の外で動かす。
+  - 指定した study の完了ランだけを使う（複数なら `--study` をくり返す）。study に属さないランは `--include-unassigned --product` を指定したときだけ入る。荷重条件が違うランは断る。`--allow-mixed` を指定すると、違いをスカラーとして入れる。
+  - 補間の前に時刻歴を検査する（フィールドと単位、有限値、時刻の単調増加、格子の全区間）。通らないランは理由つきで除外される。時刻歴は既定でソルバーの間引き前の出力から読む（間引き済みの `series.json` は `--source series`）。格子上のピーク反力と最大つぶれ量をソルバーの KPI と比べ、1 % を超える差は警告する。
+  - 同じ設計のランは分割の同じ側にまとめる（`--dedup oldest` で最も古いランだけを残す）。分割は設計の群で層別する。
+  - クラッシュボックスのビードは面ごとに、衝突端から 2 本まで（高さ・深さ・幅）を数値にする。両方の面にあるビードはそれぞれの面に数える。
+  - エクスポートは API でも CLI でも監査に記録される（`study.export`）。
+- **時刻歴モデルの共通の採点**（`simkivo-api autosim score`）：設計ごと（予測区間のピーク反力・最大つぶれ量・最後のエネルギー・反力 RMSE）、群ごと（平均と最悪）に出し、採用基準（ピークとつぶれ量の平均 5 %、つぶれ量の最悪 15 %、エネルギー 1 %。合格したモデルの中で反力 RMSE の順。3 件未満の群は判定しない）で判定する。同じファイルが AutoSim の指標と目的関数になる。`--baseline gp` で KPI の GP と反力の時刻歴の POD + GP を採点する。Studies 画面のサロゲートは変えていない（入力はこれまでどおりトップレベルの数値パラメータだけ）。
+
 ## 0.6.1 — time-averaged surface fields, per-user cluster access
 
 **English**

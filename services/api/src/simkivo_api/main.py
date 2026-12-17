@@ -44,8 +44,8 @@ from simkivo_scheduler.config import Config
 from simkivo_scheduler.providers import ProviderError
 from sqlalchemy import func, select
 
+from . import autosim, health, logs, mcp
 from . import backup as backups
-from . import health, logs, mcp
 from .audit import Audit, action_for, outcome_of, to_csv
 from .audit import note as audit_note
 from .auth import COOKIE, CSRF_HEADER, SESSION_TTL_S, Auth, load_secret
@@ -1086,6 +1086,21 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                    cluster=body.cluster, runs=[r.id for r in runs])
         return {"trial": trial.to_dict(), "runs": [_public(r) for r in runs]}
 
+    @app.get("/api/studies/{study_id}/export/autosim")
+    def export_autosim(study_id: str, request: Request, user: UserDep, source: str = "csv",
+                       dedup: str = "none", seed: int = 0, allow_mixed: bool = False) -> Response:
+        """The study's time histories as an AutoSim problem (zip: trajectories.npz, draft.json,
+        the shared scoring as metrics, simkivo_meta.json). Stratified split; recorded in the audit."""
+        svc = _studies(request)
+        st = _study_call(svc.get, user, study_id)
+        product, runs, _ = _study_call(autosim.collect, request.app.state.db, [st.id])
+        ex = _study_call(autosim.build, product, runs, request.app.state.data_dir, studies=[st.id],
+                         source=source, dedup=dedup, seed=seed, allow_mixed=allow_mixed)
+        audit_note(request, format="autosim", runs=len(ex.manifest["runs"]), source=source,
+                   dedup=dedup, excluded=len(ex.manifest["excluded"]))
+        return Response(autosim.zip_bytes(ex), media_type="application/zip", headers={
+            "content-disposition": f'attachment; filename="autosim-{st.id}.zip"'})
+
     @app.get("/api/studies/{study_id}/surrogates")
     def list_surrogates(study_id: str, request: Request, user: UserDep) -> list[dict]:
         return [sg.to_dict() for sg in _study_call(_studies(request).surrogates.list, user, study_id)]
@@ -1441,7 +1456,7 @@ def run() -> None:
         from .cli import db_command
 
         sys.exit(db_command(sys.argv[2:]))
-    if len(sys.argv) > 1 and sys.argv[1] in ("token", "backup", "doctor", "logs", "fields"):
+    if len(sys.argv) > 1 and sys.argv[1] in ("token", "backup", "doctor", "logs", "fields", "autosim"):
         from . import cli
 
         sys.exit(getattr(cli, f"{sys.argv[1]}_command")(sys.argv[2:]))

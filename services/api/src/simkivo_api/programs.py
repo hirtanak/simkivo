@@ -12,7 +12,9 @@ The life of a program:
    data does not contain), from the true first frame and from the product's own first frame, and
    once more to see the result repeats. Scored by design group with the shared scoring.
 3. enable (admin)         on the scores: only groups that pass the gates on the acceptance studies
-   (with enough designs) are enabled. The code, state, input spec, runtime and this scope are bound
+   (with enough designs) are enabled. A subgroup (crashbox: the faces holding the beads) with
+   enough designs that fails is taken out of its group, which is judged on the rest, and stays out
+   of scope; smaller subgroups follow their group. The code, state, input spec, runtime and this scope are bound
    into one hash; a change of any of them stops the program from predicting.
 4. predict (study reader) in a new process, from the saved state (`fit` is not called again).
    Designs outside the enabled groups or the training ranges get a prediction marked out of scope.
@@ -389,21 +391,37 @@ class Programs:
         if not v.get("initial_check", {}).get("ok"):
             raise ProgramError("the prediction changes when the first frame is the product's own "
                                f"({v.get('initial_check')}): designs nobody computed cannot be predicted")
-        acc = v["acceptance"]["program"]["groups"]
+        # subgroups (the bead faces of crashbox) are judged when they have MIN_GROUP designs or more;
+        # one that fails is taken out of its group and the group is judged on the rest. Smaller
+        # subgroups (and those the acceptance never saw) follow their group
+        acc = v["acceptance"]["program"]
+        designs = acc["designs"]
+        parent = {d["subgroup"]: d["group"] for d in designs}
+        subs = {k: x for k, x in acc.get("subgroups", {}).items() if k in parent and k != parent[k]}
+        failed = {k for k, x in subs.items() if x["verdict"] == "fail"}
         scope_groups = {}
-        for g, s in acc.items():
-            if g == "all":
-                continue
+        for g in sorted({d["group"] for d in designs}):
+            rest = [d for d in designs if d["group"] == g and d["subgroup"] not in failed]
+            s = scoring.summarize(rest) if rest else acc["groups"][g]  # all of it failed: as a whole
             ok = s["verdict"] == "pass" and (groups is None or g in groups)
             scope_groups[g] = {"enabled": ok, "n": s["n"], "verdict": s["verdict"],
+                               "excluded_subgroups": sorted(k for k in failed if parent[k] == g),
                                "reason": _reason(s) if s["verdict"] != "pass" else
                                ("accepted" if ok else "passed, not enabled by the administrator")}
         if groups and (bad := [g for g in groups if scope_groups.get(g, {}).get("verdict") != "pass"]):
             raise ProgramError(f"only groups that passed the acceptance can be enabled, not {', '.join(bad)}")
         if not any(x["enabled"] for x in scope_groups.values()):
             raise ProgramError("no design group passed the acceptance: nothing to enable")
+        scope_subs = {}
+        for k, x in subs.items():
+            g = parent[k]
+            on = scope_groups[g]["enabled"] and k not in failed
+            scope_subs[k] = {"group": g, "enabled": on, "n": x["n"], "verdict": x["verdict"],
+                             "reason": _reason(x) if k in failed else
+                             f"too few designs to judge: follows group {g!r}" if x["verdict"] == "insufficient" else
+                             "accepted" if on else f"group {g!r} is not enabled"}
         b = autosim.load(self.dir / pid / "train")
-        scope = {"groups": scope_groups, "ranges": _ranges(b, p.input_spec["scalars"])}
+        scope = {"groups": scope_groups, "subgroups": scope_subs, "ranges": _ranges(b, p.input_spec["scalars"])}
         p = self._update(pid, scope=scope)
         return self._update(pid, status="enabled", enabled_by=admin, enabled_at=_now(),
                             approval_sha256=approval_hash(p))
@@ -447,6 +465,8 @@ class Programs:
                 reasons.append(f"group {g!r} was not in the acceptance evaluation")
             elif not gs["enabled"]:
                 reasons.append(f"group {g!r}: {gs['reason']}")
+            if (ss := ((p.scope or {}).get("subgroups") or {}).get(sub)) is not None and ss["verdict"] == "fail":
+                reasons.append(f"subgroup {sub!r}: {ss['reason']}")
             for n, v in zip(spec["scalars"], x, strict=True):
                 lo, hi = ranges[n]
                 if not lo - 1e-9 <= v <= hi + 1e-9:

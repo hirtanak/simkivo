@@ -13,7 +13,7 @@
 
 - 公式の OpenRadioss は 2026-09-25 のコミット `bad66886` を最後に終了した。`openradioss.org` は Siemens Simcenter Radioss へリダイレクトされ、GitHub の公式リポジトリも削除されている。
 - **OpenCourant** は 2026-10-02 に始まったコミュニティによる継続版。公式の最終コミットを祖先に持ち、`behind_by: 0`（公式の履歴を欠かさず引き継いでいる）ことを GitHub の compare API で確認した。入力形式とツール名は OpenRadioss と同じ（starter/engine、`anim_to_vtk`、`th_to_csv`）。
-- 実行ファイルは RHEL8 / GCC 8.5 でビルドされている。**Ubuntu 24.04 の OpenMPI 4.1.6 では MPI 版の engine がセグメンテーション違反を起こす**（シリアル版は正常）。Ubuntu 22.04 の OpenMPI 4.1.2 では正常に動く。dev-cluster は両方とも 22.04 にそろえた。実クラスタでも、OpenMPI 4.1.x と古い gfortran の組み合わせを使うこと。
+- 実行ファイルは RHEL8 / GCC 8.5 でビルドされている。**Ubuntu 24.04 の OpenMPI 4.1.6 では MPI 版の engine がセグメンテーション違反を起こす**（シリアル版は正常）。Ubuntu 22.04 の OpenMPI 4.1.2 と、Rocky Linux 9 標準の OpenMPI 4.1.1（x86_64、TRITUBV4 を 1 ノード 8 ランクと 2 ノード 16 ランクで確認）では正常に動く。dev-cluster は両方とも 22.04 にそろえた。実クラスタでも、OpenMPI 4.1.x と古い gfortran の組み合わせを使うこと。
 
 ## 実クラスタへの配置
 

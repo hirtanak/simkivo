@@ -127,3 +127,23 @@ def test_test_job_operation(make_client, monkeypatch):
         items[1] = CheckItem("mpi", "fail", "1 of 2 nodes")
         op = run()
         assert op["state"] == "failed" and "1 of 2 nodes" in op["error"]
+
+
+def test_last_check_is_kept_until_the_settings_change(make_client, monkeypatch):
+    from simkivo_scheduler.check import CheckItem
+
+    async def diagnose(cluster):
+        return [CheckItem("ssh", "ok"), CheckItem("mpi", "warn"), CheckItem("queue", "fail")]
+    monkeypatch.setattr("simkivo_api.main.diagnose", diagnose)
+    client, _ = make_client(None, admin=True)
+
+    def card():
+        return next(c for c in client.get("/api/clusters").json() if c["name"] == "c1")
+    with client:
+        client.post("/api/clusters", json={"name": "c1", "config": SSH})
+        assert card()["last_check"] is None and card()["changed_at"]
+        assert len(client.get("/api/clusters/c1/check").json()) == 3
+        assert (card()["last_check"]["fail"], card()["last_check"]["warn"]) == (1, 1)
+        before = card()["changed_at"]
+        client.put("/api/clusters/c1", json={"name": "c1", "config": {**SSH, "description": "x"}})
+        assert card()["last_check"] is None and card()["changed_at"] > before

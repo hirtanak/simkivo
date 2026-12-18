@@ -664,6 +664,8 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     def clusters(request: Request, user: UserDep) -> list[dict]:
         acc = _access(request)
         roles = {n: acc.role(user, n) for n in request.app.state.config.clusters}
+        reg = request.app.state.clusters
+        changed = reg.changed_at()
         return [{"name": n, "role": roles[n], "restricted": acc.get(n)["restricted"],
                  "scheduler": c.scheduler, "provider": c.provider,
                  "description": c.description, "defaults": c.defaults.model_dump(),
@@ -671,7 +673,8 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                  "price_per_core_hour": c.price_per_core_hour,
                  "max_tasks_per_node": c.max_tasks_per_node, "max_nodes": c.max_nodes,
                  "solvers": c.solvers,
-                 "source": request.app.state.clusters.source(n),
+                 "source": reg.source(n),
+                 "last_check": reg.checks.get(n), "changed_at": changed.get(n),
                  "auto_stop_idle_minutes": c.auto_stop_idle_minutes,
                  # cloud clusters: last seen state and idle time (None on-premises)
                  "cloud_status": request.app.state.autostop.status(n),
@@ -943,7 +946,12 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     async def cluster_check(name: str, request: Request, user: UserDep) -> list[dict]:
         _need(request, user, name)
         """Readiness diagnosis (connection, scheduler, queue, workdir, solvers, MPI)."""
-        return [i.to_dict() for i in await diagnose(_cluster(request, name))]
+        reg = request.app.state.clusters
+        cfg = request.app.state.config.clusters.get(name)
+        items = await diagnose(_cluster(request, name))
+        if request.app.state.config.clusters.get(name) is cfg:  # not changed or removed meanwhile
+            reg.note_check(name, items)
+        return [i.to_dict() for i in items]
 
     @app.get("/api/clusters/{name}/state")
     async def cluster_state(name: str, request: Request, user: UserDep) -> dict:

@@ -45,6 +45,7 @@ class ClusterRegistry:
     def __init__(self, db: Database, config: Config, data_dir: Path, runner: Any) -> None:
         self.db, self.config, self.runner = db, config, runner
         self.yaml_names = set(config.clusters)
+        self.checks: dict[str, dict] = {}  # last readiness check of each cluster, for its card
         self.on_delete: Any = None  # (name) -> None, after a cluster is removed
         self.key_roots = [Path("~/.ssh").expanduser().resolve(), (data_dir / "cloud").resolve()]
         with db.session() as s:
@@ -65,6 +66,16 @@ class ClusterRegistry:
         if name in self.config.clusters:
             return "db"
         raise KeyError(f"cluster {name!r} not found")
+
+    def changed_at(self) -> dict[str, str]:
+        """When the clusters kept in the database were added or last changed."""
+        with self.db.session() as s:
+            return {n: t.replace(tzinfo=UTC).isoformat()
+                    for n, t in s.execute(select(ClusterRecord.name, ClusterRecord.updated_at))}
+
+    def note_check(self, name: str, items: list[Any]) -> None:
+        self.checks[name] = {"at": _now().isoformat(), "fail": sum(i.status == "fail" for i in items),
+                             "warn": sum(i.status == "warn" for i in items)}
 
     def record(self, name: str) -> ClusterRecord | None:
         with self.db.session() as s:
@@ -116,6 +127,7 @@ class ClusterRegistry:
                 rec.cloud = cloud
             s.commit()
         self.config.clusters[name] = c
+        self.checks.pop(name, None)  # of the old settings
         self.runner.forget(name)  # the next use connects with the new settings
         return c
 
@@ -127,6 +139,7 @@ class ClusterRegistry:
             s.delete(s.get(ClusterRecord, name))
             s.commit()
         self.config.clusters.pop(name, None)
+        self.checks.pop(name, None)
         self.runner.forget(name)
         if self.on_delete is not None:  # e.g. its access rules
             self.on_delete(name)

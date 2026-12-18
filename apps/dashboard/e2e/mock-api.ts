@@ -41,6 +41,7 @@ export class MockApi {
   /** answers of POST /cluster-connect/probe, in order (the last one repeats) */
   probes: Json[] = [];
   clusterConfig: Json = {};
+  checkItems: Json[] = [];
   /** cluster name -> its access rules (PUT /clusters/{name}/access) */
   access: Record<string, Json> = {};
   operations: Json[] = [];
@@ -169,7 +170,7 @@ export class MockApi {
       this.operations.unshift(op);
       return ok(op, 202);
     }
-    if (m(/^\/clusters\/[\w-]+\/(state|check)$/)) return ok(path.endsWith("check") ? [] : { state: "READY" });
+    if (m(/^\/clusters\/[\w-]+\/(state|check)$/)) return ok(path.endsWith("check") ? this.checkItems : { state: "READY" });
     if (path === "/runs" && method === "GET") {
       const sid = url.searchParams.get("study_id");
       return ok(this.runs.filter((r) => !sid || r.study_id === sid));

@@ -40,7 +40,7 @@ from pydantic import BaseModel, Field, ValidationError
 from simkivo_llm import allowed_kinds, current_mode, is_online
 from simkivo_scheduler import load_config
 from simkivo_scheduler.check import diagnose
-from simkivo_scheduler.config import Config, TransportConfig
+from simkivo_scheduler.config import Config, KubeAccess, TransportConfig
 from simkivo_scheduler.discover import probe, trust_host
 from simkivo_scheduler.providers import ProviderError
 from simkivo_scheduler.transport import TransportError
@@ -275,7 +275,8 @@ class ClusterIn(BaseModel):
 
 class ProbeIn(BaseModel):
     transport: TransportConfig
-    scheduler: Literal["slurm", "pbs"] | None = None  # None = whichever is there
+    scheduler: Literal["slurm", "pbs", "kubernetes"] | None = None  # None = whichever is there
+    kubernetes: KubeAccess | None = None
 
 
 class TrustIn(BaseModel):
@@ -906,7 +907,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         """Connect to a cluster that is not registered yet and report its scheduler, queues and
         node sizes, the host key to confirm, or why it failed. Changes nothing."""
         _registry_call(request.app.state.clusters.check_paths, body.transport)
-        return await probe(body.transport, body.scheduler)
+        return await probe(body.transport, body.scheduler, access=body.kubernetes)
 
     @app.post("/api/cluster-connect/trust")
     async def cluster_trust(body: TrustIn, request: Request, _: AdminDep) -> dict:

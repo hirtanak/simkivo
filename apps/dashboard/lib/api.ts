@@ -135,7 +135,7 @@ export function progressOf(run: Run): { fraction?: number; done?: number } | und
 
 /** Browser terminal (SIMKIVO_TERMINAL): who may open one and on which clusters. */
 export interface TerminalConfig {
-  enabled: boolean; clusters: string[]; record_days: number; idle_minutes: number; max_hours: number; open: number;
+  enabled: boolean; clusters: string[]; no_compute?: string[]; record_days: number; idle_minutes: number; max_hours: number; open: number;
 }
 export interface TerminalTicket { ticket: string; title: string; node: string; host: string; user: string }
 export interface TerminalSessionInfo {

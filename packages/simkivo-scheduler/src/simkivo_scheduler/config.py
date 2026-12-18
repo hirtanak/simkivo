@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .models import Resources
 
@@ -50,8 +50,33 @@ class ParallelClusterConfig(BaseModel):
     start_timeout_s: int = 1800
 
 
+class KubeAccess(BaseModel):
+    kubeconfig: str | None = None  # path on the submission host; None = kubectl's default
+    context: str | None = None
+    namespace: str | None = Field(None, pattern=r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")  # None = the context's
+
+
+class KubernetesConfig(KubeAccess):
+    """How jobs run in Kubernetes. kubectl and the kubeconfig are on the submission host (the
+    cluster's SSH transport), which mounts the shared volume at the same path as the pods."""
+    image: str = Field(min_length=1)  # OpenFOAM and Open MPI, see infra/k8s/solver-image
+    image_pull_policy: Literal["IfNotPresent", "Always", "Never"] = "IfNotPresent"
+    image_pull_secret: str | None = None
+    pvc: str = Field(min_length=1)  # an existing ReadWriteMany claim in the namespace
+    mount_path: str = Field(pattern=r"^/[^\s]+$")
+    # owner of the files in the job directories; the pods run as this user, never as root
+    run_as_user: int | None = Field(None, ge=1)
+    run_as_group: int | None = Field(None, ge=0)
+    # CPUs reserved per rank (per thread of a rank). Kubernetes counts hardware threads, so about 2
+    # reserves a whole core on nodes with SMT; a little less (1.9) leaves the node's own pods room
+    cpus_per_rank: float = Field(1, gt=0, le=8)
+    node_selector: dict[str, str] = Field(default_factory=dict)
+    tolerations: list[dict[str, Any]] = Field(default_factory=list)
+    priority_class: str | None = None
+
+
 class ClusterConfig(BaseModel):
-    scheduler: Literal["slurm", "pbs"]
+    scheduler: Literal["slurm", "pbs", "kubernetes"]
     provider: Literal["onprem", "cyclecloud", "parallelcluster"] = "onprem"
     transport: TransportConfig
     workdir_root: str = "~/simkivo-jobs"
@@ -81,6 +106,22 @@ class ClusterConfig(BaseModel):
     price_per_core_hour: float | None = None
     # Cloud clusters: stop the cluster after this many minutes without Simkivo runs (None = never)
     auto_stop_idle_minutes: int | None = Field(None, ge=5)
+    kubernetes: KubernetesConfig | None = None
+
+    @model_validator(mode="after")
+    def _kubernetes(self) -> ClusterConfig:
+        if self.scheduler != "kubernetes":
+            return self
+        if self.kubernetes is None:
+            raise ValueError("scheduler kubernetes needs the kubernetes: section (image, pvc, mount_path)")
+        root = self.kubernetes.mount_path.rstrip("/")
+        for name in ("workdir_root", "solvers_root"):
+            if not f"{getattr(self, name)}/".startswith(f"{root}/"):
+                raise ValueError(f"{name} must be on the shared volume, under {root}")
+        if (self.max_nodes or 1) > 1:
+            raise ValueError("a Kubernetes job runs on one node: max_nodes must be 1")
+        self.max_nodes = 1
+        return self
 
 
 class Config(BaseModel):

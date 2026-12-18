@@ -30,7 +30,7 @@ class Cluster:
         self.name, self.cfg = name, cfg
         self.transport = transport or make_transport(cfg)
         self.adapter: SchedulerAdapter = ADAPTERS[cfg.scheduler](
-            self.transport, name, cfg.workdir_root
+            self.transport, name, cfg.workdir_root, cfg
         )
         self.provider: ClusterProvider = PROVIDERS[cfg.provider](name, cfg)
 
@@ -90,14 +90,15 @@ class Cluster:
         last = None
         while True:
             st = await self.status(job_id)
-            if on_change and st.state != last:
+            if on_change and (st.state, st.detail) != last:
                 on_change(st)
-                last = st.state
+                last = (st.state, st.detail)
             # a queued job the scheduler can never start: the caller decides (cancel, report)
             if st.state.is_terminal or st.reason == "unsatisfiable":
                 return st
             if deadline and loop.time() > deadline:
-                raise TimeoutError(f"job {job_id} still {st.state} after {timeout}s")
+                raise TimeoutError(f"job {job_id} still {st.state} after {timeout}s"
+                                   + (f" ({st.detail})" if st.detail else ""))
             await asyncio.sleep(poll)
 
     async def tail(self, path: str, lines: int = 50) -> str:

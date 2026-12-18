@@ -2,13 +2,13 @@
 
 [日本語](README.ja.md)
 
-Runs jobs on Slurm and PBS clusters over SSH and manages cloud clusters. Used by the Simkivo API, and usable on its own through the `simkivo` command or from Python.
+Runs jobs on Slurm, PBS and Kubernetes clusters over SSH and manages cloud clusters. Used by the Simkivo API, and usable on its own through the `simkivo` command or from Python.
 
 | Module | Contents |
 |---|---|
 | `config.py` | `clusters.yaml` schema: SSH transport (key file or ssh-agent, jump host, host-key checking), scheduler, job environment (`solvers_root`, `modules`, `setup`, `env`), defaults, cloud sections, `price_per_core_hour` |
 | `transport.py` | SSH (asyncssh) and local execution, file upload and download |
-| `adapters/` | Slurm and PBS: job script templates, submit, status, cancel |
+| `adapters/` | Slurm, PBS and Kubernetes (`kubectl` on the host reached over SSH): job script templates, submit, status, cancel |
 | `cluster.py` | One object per cluster: transport + scheduler adapter + provider |
 | `providers.py` | Cluster lifecycle: on-premises (always ready), AWS ParallelCluster (`pcluster` CLI), Azure CycleCloud (REST status, `cyclecloud` CLI start and terminate). The cloud providers are **experimental** |
 | `check.py` | Readiness check and solver deployment |

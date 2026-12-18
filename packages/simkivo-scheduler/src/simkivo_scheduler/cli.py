@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .check import CheckItem, deploy_solvers, diagnose, run_test_job
 from .cluster import Cluster
-from .config import SSHTransportConfig, load_config
+from .config import KubeAccess, SSHTransportConfig, load_config
 from .discover import probe, trust_host
 from .models import JobSpec, JobState, Resources
 
@@ -48,10 +48,11 @@ async def _discover(a: argparse.Namespace) -> int:
         sys.exit("give the login as user@host[:port]")
     cfg = SSHTransportConfig(host=host, port=int(port or 22), user=user, key_file=a.key_file,
                              jump_host=a.jump_host)
-    out = await probe(cfg)
+    access = KubeAccess(kubeconfig=a.kubeconfig, context=a.context, namespace=a.namespace)
+    out = await probe(cfg, a.scheduler, access=access)
     if out["status"] == "host_key" and a.trust == out["host_key"]["fingerprint"]:
         await trust_host(cfg, a.trust)
-        out = await probe(cfg)
+        out = await probe(cfg, a.scheduler, access=access)
     if a.json:
         print(json.dumps(out))
     elif out["status"] == "host_key":
@@ -67,6 +68,11 @@ async def _discover(a: argparse.Namespace) -> int:
         for q in d["queues"]:
             print(f"  {q['name'] + ('*' if q['default'] else ''):16} {'up' if q['up'] else 'DOWN':5}"
                   f"{q['nodes'] if q['nodes'] is not None else '?':>4} nodes  {q['cores_per_node'] or '?'} cores/node")
+        if k := d["kubernetes"]:
+            nodes = "nodes: may not be listed" if k["nodes"] is None else (
+                f"{k['nodes']} ready nodes" + (f", {k['cpus_per_node']} CPUs ({k['arch']})" if k["nodes"] else ""))
+            print(f"  context {k['context']}, namespace {k['namespace']}: {nodes}\n"
+                  f"  shared volume claims: {', '.join(k['claims']) or 'none'}")
         for label in ("modules", "openfoam", "accounts", "warnings"):
             if d[label]:
                 print(f"{label}: " + ", ".join(d[label]))
@@ -172,6 +178,10 @@ def build_parser() -> argparse.ArgumentParser:
     f = sub.add_parser("discover", help="what is behind user@host[:port]: scheduler, queues, modules")
     f.add_argument("target", metavar="USER@HOST[:PORT]")
     f.add_argument("--key-file", help="default: ssh-agent")
+    f.add_argument("--scheduler", choices=["slurm", "pbs", "kubernetes"], help="where the host has several")
+    f.add_argument("--kubeconfig", help="Kubernetes: file on that host (default: kubectl's own)")
+    f.add_argument("--context")
+    f.add_argument("--namespace")
     f.add_argument("--jump-host", metavar="USER@HOST[:PORT]")
     f.add_argument("--trust", metavar="SHA256:...", help="add the host key with this fingerprint to known_hosts")
     f.add_argument("--json", action="store_true")

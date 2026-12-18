@@ -159,7 +159,7 @@ class Runner:
 
     def uses_arrays(self, cluster: str, n: int) -> bool:
         cfg = self.config.clusters[cluster]
-        return n >= 2 and cfg.job_arrays and cfg.scheduler in ("slurm", "pbs")
+        return n >= 2 and cfg.job_arrays and cfg.scheduler in ("slurm", "pbs", "kubernetes")
 
     def start_array(self, run_ids: list[str]) -> None:
         """Build the runs' cases and submit them as one job array (same product, cluster,
@@ -359,8 +359,8 @@ class Runner:
 
         def on_change(st) -> None:
             if not st.state.is_terminal:
-                self._set(run_id, state=st.state.value,
-                          **({"notice": None} if st.state == JobState.RUNNING else {}))
+                notice = {"notice": None} if st.state == JobState.RUNNING else {"notice": st.detail} if st.detail else {}
+                self._set(run_id, state=st.state.value, **notice)
 
         product = PRODUCTS[run.product]
         poller = (asyncio.create_task(self._poll_progress(run_id))

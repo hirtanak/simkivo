@@ -18,6 +18,7 @@ from pathlib import Path
 
 from .adapters.base import shell_path
 from .cluster import Cluster
+from .discover import DiscoverError, discover_kubernetes
 from .models import JobSpec, JobState, Resources
 from .providers import ClusterState, ProviderError
 from .transport import TransportError
@@ -42,6 +43,59 @@ def job_env_prelude(cluster: Cluster) -> str:
     lines = [f"export {k}={shlex.quote(v)}" for k, v in spec.env.items()]
     lines += [f"module load {m}" for m in spec.modules]
     return "\n".join(lines + spec.setup)
+
+
+async def _diagnose_queue(cluster: Cluster) -> list[CheckItem]:
+    cfg, run = cluster.cfg, cluster.transport.run
+    items: list[CheckItem] = []
+    cmds = {"slurm": ("sbatch", "squeue", "sacct"), "pbs": ("qsub", "qstat", "qdel")}[cfg.scheduler]
+    out = await run(" ; ".join(f"command -v {c} >/dev/null || echo {c}" for c in cmds), check=False)
+    missing = out.stdout.split()
+    items.append(CheckItem("scheduler", "fail" if missing else "ok",
+                           f"missing: {' '.join(missing)}" if missing
+                           else f"{cfg.scheduler}: {', '.join(cmds)} found"))
+    queue = cfg.defaults.queue
+    if cfg.scheduler == "slurm":
+        out = await run("sinfo -h -o '%P|%a|%D|%c|%t'", check=False)
+        rows = [r.split("|") for r in out.stdout.split()]
+        names = [r[0].rstrip("*") for r in rows]
+        summary = ", ".join(f"{r[0]} {r[2]}x{r[3]}cpu {r[4]}" for r in rows[:6])
+    else:
+        out = await run("qstat -Q", check=False)
+        names = [ln.split()[0] for ln in out.stdout.splitlines()[2:] if ln.strip()]
+        summary = ", ".join(names[:6])
+    if not names:
+        items.append(CheckItem("queue", "fail", (out.stderr or "no queues listed").strip()[:200]))
+    elif queue and queue not in names:
+        items.append(CheckItem("queue", "fail", f"default queue '{queue}' not in: {summary}"))
+    else:
+        items.append(CheckItem("queue", "ok", (f"default '{queue}'; " if queue else "") + summary))
+    return items
+
+
+async def _diagnose_kubernetes(cluster: Cluster) -> list[CheckItem]:
+    k = cluster.cfg.kubernetes
+    out = await cluster.transport.run("command -v kubectl", check=False)
+    if out.returncode:
+        return [CheckItem("scheduler", "fail", "kubectl is not on the PATH of the submission host")]
+    try:
+        version, info, _ = await discover_kubernetes(cluster.transport, k)
+    except (DiscoverError, ValueError) as e:
+        return [CheckItem("scheduler", "fail", str(e))]
+    items = [CheckItem("scheduler", "fail" if info.denied else "ok",
+                       f"{version}, namespace {info.namespace}"
+                       + (f": the account may not {', '.join(info.denied)}" if info.denied else ""))]
+    if info.nodes is None:
+        items.append(CheckItem("nodes", "skip", "the account may not list nodes"))
+    elif not info.nodes:
+        items.append(CheckItem("nodes", "warn", "no node is Ready and open for jobs: jobs will wait"))
+    else:
+        items.append(CheckItem("nodes", "ok", f"{info.nodes} ready, {info.cpus_per_node} CPUs, "
+                               f"{info.memory_mb // 1024} GB ({info.arch})"))
+    found = k.pvc in info.claims
+    items.append(CheckItem("shared volume", "ok" if found else "fail", f"claim {k.pvc} at {k.mount_path}" if found
+                           else f"no bound ReadWriteMany claim {k.pvc!r} in namespace {info.namespace}"))
+    return items
 
 
 async def diagnose(cluster: Cluster) -> list[CheckItem]:
@@ -71,28 +125,10 @@ async def diagnose(cluster: Cluster) -> list[CheckItem]:
     run = cluster.transport.run
 
     # 3. scheduler commands and the default queue
-    cmds = {"slurm": ("sbatch", "squeue", "sacct"), "pbs": ("qsub", "qstat", "qdel")}[cfg.scheduler]
-    out = await run(" ; ".join(f"command -v {c} >/dev/null || echo {c}" for c in cmds), check=False)
-    missing = out.stdout.split()
-    items.append(CheckItem("scheduler", "fail" if missing else "ok",
-                           f"missing: {' '.join(missing)}" if missing
-                           else f"{cfg.scheduler}: {', '.join(cmds)} found"))
-    queue = cfg.defaults.queue
-    if cfg.scheduler == "slurm":
-        out = await run("sinfo -h -o '%P|%a|%D|%c|%t'", check=False)
-        rows = [r.split("|") for r in out.stdout.split()]
-        names = [r[0].rstrip("*") for r in rows]
-        summary = ", ".join(f"{r[0]} {r[2]}x{r[3]}cpu {r[4]}" for r in rows[:6])
+    if cfg.scheduler == "kubernetes":
+        items += await _diagnose_kubernetes(cluster)
     else:
-        out = await run("qstat -Q", check=False)
-        names = [ln.split()[0] for ln in out.stdout.splitlines()[2:] if ln.strip()]
-        summary = ", ".join(names[:6])
-    if not names:
-        items.append(CheckItem("queue", "fail", (out.stderr or "no queues listed").strip()[:200]))
-    elif queue and queue not in names:
-        items.append(CheckItem("queue", "fail", f"default queue '{queue}' not in: {summary}"))
-    else:
-        items.append(CheckItem("queue", "ok", (f"default '{queue}'; " if queue else "") + summary))
+        items += await _diagnose_queue(cluster)
 
     # 4. work directory
     wd = shell_path(cfg.workdir_root)
@@ -103,6 +139,16 @@ async def diagnose(cluster: Cluster) -> list[CheckItem]:
                  out.returncode == 0 and len(df) > 3 else
                  CheckItem("workdir", "fail", f"{cfg.workdir_root} not writable: "
                            f"{out.stderr.strip()[:200]}"))
+
+    if cfg.scheduler == "kubernetes":
+        # OpenFOAM and MPI are in the image; the wrappers and OpenCourant on the shared volume
+        root = shell_path(cfg.solvers_root)
+        out = await run(f"ls {root}/openfoam/env.sh {root}/opencourant/run.sh", check=False)
+        items.append(CheckItem("solver wrappers", "ok" if out.returncode == 0 else "fail",
+                               cfg.solvers_root if out.returncode == 0 else f"not found under {cfg.solvers_root}: "
+                               f"run `simkivo deploy-solvers {cluster.name}`"))
+        items.append(CheckItem("image", "skip", f"{cfg.kubernetes.image}: run a test job to check OpenFOAM and MPI"))
+        return items
 
     # 5. solvers, in the job environment
     prelude = job_env_prelude(cluster)

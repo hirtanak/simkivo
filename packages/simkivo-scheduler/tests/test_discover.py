@@ -85,7 +85,8 @@ def test_probe_reports_the_scheduler_found():
         return asyncio.run(probe(LocalTransportConfig(), scheduler, transport=FakeTransport(rules(has))))
     d = run("has:sbatch\nhas:sinfo\nhas:qsub\nhas:pbsnodes\n")["discovery"]  # Slurm's PBS wrappers
     assert (d["scheduler"], d["version"], d["host"], d["accounts"]) == ("slurm", "slurm 24.05.1", "login1", ["proj1"])
-    assert "runs Slurm, not PBS" in run("has:sbatch\nhas:sinfo\n", "pbs")["error"]
+    assert d["schedulers"] == ["slurm"]
+    assert "has Slurm, not PBS" in run("has:sbatch\nhas:sinfo\n", "pbs")["error"]
     assert "neither Slurm" in run("")["error"]
 
 

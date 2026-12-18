@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.7.3 — Kubernetes clusters
+
+**English**
+
+- **Kubernetes as a third kind of cluster** next to Slurm and PBS, for runs of one node: runs, studies (a trial of several designs becomes one indexed Job), logs, results, cancelling, walltime and the test job work as on the others. Simkivo logs in to a submission host over SSH and runs `kubectl` there; the host and the jobs share a ReadWriteMany volume at the same path. Nothing of Simkivo stays running in the cluster.
+- **Connect cluster** (was *Connect Slurm / PBS cluster*) finds Slurm, PBS and `kubectl` on the host and lets you choose when there are several. For Kubernetes it reads the context, namespace, shared volume claims, node sizes and missing rights. `simkivo discover` has `--scheduler`, `--kubeconfig`, `--context` and `--namespace`.
+- `infra/k8s`: the job image (Dockerfile; no image is published), a namespace with a least-privilege account, and a kind cluster for development. Jobs run as an ordinary user without capabilities or access to the Kubernetes API.
+- A waiting run shows what the cluster says it waits for (no node fits, the image cannot be pulled).
+- The integration workflow runs the test job, a crash box and a short OpenFOAM case on kind too.
+- Not supported on Kubernetes: MPI over several nodes, GPUs, a terminal on compute nodes, creating clusters.
+- API: `POST /api/cluster-connect/probe` takes `scheduler: "kubernetes"` and `kubernetes: {kubeconfig, context, namespace}`; its answer has `schedulers` and `kubernetes`. Cluster configurations have a `kubernetes` section. No migration.
+
+**日本語**
+
+- **Slurm、PBS に続く 3 種類目のクラスタとして Kubernetes に対応**。1 ノードに収まるランが対象。ラン、スタディ（複数の設計のトライアルは 1 つの Indexed Job になる）、ログ、結果、中止、制限時間、Test job を、ほかのクラスタと同じように使える。Simkivo は投入用ホストに SSH で入り、そこで `kubectl` を実行する。投入用ホストとジョブは、ReadWriteMany のボリュームを同じパスで共有する。クラスタの中に Simkivo のプログラムは常駐しない。
+- **Connect cluster**（旧 *Connect Slurm / PBS cluster*）は、ホストにある Slurm、PBS、`kubectl` を検出し、複数あれば選べる。Kubernetes では、コンテキスト、namespace、共有ボリュームの PVC、ノードの大きさ、足りない権限を読み取る。`simkivo discover` に `--scheduler`、`--kubeconfig`、`--context`、`--namespace` を追加した。
+- `infra/k8s`：ジョブのイメージ（Dockerfile。イメージは公開しない）、必要最小限の権限のアカウントと namespace、開発用の kind クラスタ。ジョブは一般ユーザーとして動き、特権も Kubernetes の API へのアクセスもない。
+- 待機中のランに、クラスタが示す待機の理由（入るノードがない、イメージを取得できない）を表示する。
+- 統合テストのワークフローで、Test job、クラッシュボックス、短い OpenFOAM の計算を kind でも流す。
+- Kubernetes で対応していないもの：複数ノードの MPI、GPU、計算ノードのターミナル、クラスタの作成。
+- API：`POST /api/cluster-connect/probe` に `scheduler: "kubernetes"` と `kubernetes: {kubeconfig, context, namespace}` を指定できる。応答に `schedulers` と `kubernetes` が加わる。クラスタの設定に `kubernetes` の項目が加わる。マイグレーションはない。
+
 ## 0.7.2 — connect any Slurm or PBS cluster
 
 **English**

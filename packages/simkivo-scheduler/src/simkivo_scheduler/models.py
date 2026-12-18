@@ -92,6 +92,8 @@ class JobStatus(BaseModel):
     # why a FAILED job ended, when the scheduler says: walltime | memory | node_fail | preempted;
     # for a queued job, unsatisfiable = the scheduler says it can never start (too many cores)
     reason: str | None = None
+    # what a queued job is waiting for, in the scheduler's words (Kubernetes: no node fits, image)
+    detail: str | None = None
 
 
 class SubmittedJob(BaseModel):

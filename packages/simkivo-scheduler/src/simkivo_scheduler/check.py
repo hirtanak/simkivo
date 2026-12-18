@@ -3,11 +3,13 @@
 `diagnose()` answers "will a job from this platform run here?" before the first real submission:
 connection, scheduler, queue, work directory, solver wrappers, OpenFOAM, MPI, OpenCourant. The
 solver checks run on the login node in the job environment (cluster modules / setup / env), which
-is close to, but not the same as, a compute node; a short test job settles the rest.
+is close to, but not the same as, a compute node: some login nodes have neither MPI nor the solvers.
+`run_test_job()` settles the rest with a small job on the compute nodes.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 import shlex
@@ -16,11 +18,12 @@ from pathlib import Path
 
 from .adapters.base import shell_path
 from .cluster import Cluster
-from .models import JobSpec
+from .models import JobSpec, JobState, Resources
 from .providers import ClusterState, ProviderError
 from .transport import TransportError
 
 _MARK = "__simkivo_check__"
+_LOGIN_ONLY = "on the login node; run a test job to check the compute nodes"
 
 
 @dataclass
@@ -123,16 +126,16 @@ async def diagnose(cluster: Cluster) -> list[CheckItem]:
                                "command -v simpleFoam interFoam pimpleFoam snappyHexMesh")
         lines = out.stdout.split()
         ok = out.returncode == 0 and len(lines) >= 5
-        items.append(CheckItem("openfoam", "ok" if ok else "fail",
-                               lines[0] if ok else (out.stderr.strip().splitlines() or
-                                                          ["solvers not on PATH"])[-1][:200]))
+        why = (out.stderr.strip().splitlines() or ["solvers not on PATH"])[-1][:200]
+        items.append(CheckItem("openfoam", "ok" if ok else "warn",
+                               lines[0] if ok else f"{why} ({_LOGIN_ONLY})"))
     else:
         items.append(CheckItem("openfoam", "skip", "solver wrappers missing"))
 
     out = await in_job_env("mpirun --version 2>&1 | head -1")
     m = re.search(r"Open MPI\)? ([\d.]+)", out.stdout)
-    if out.returncode or not out.stdout.strip():
-        items.append(CheckItem("mpi", "fail", "mpirun not found (add an MPI module)"))
+    if out.returncode or not m and "version" not in out.stdout.lower():
+        items.append(CheckItem("mpi", "warn", f"mpirun not found: add an MPI module ({_LOGIN_ONLY})"))
     elif m and m.group(1).startswith("4.1."):
         items.append(CheckItem("mpi", "ok", out.stdout.strip()))
     else:
@@ -149,6 +152,82 @@ async def diagnose(cluster: Cluster) -> list[CheckItem]:
                                f"{cluster.name} --opencourant` (crash products only)"))
     else:
         items.append(CheckItem("opencourant", "skip", "solver wrappers missing"))
+    return items
+
+
+TEST_SCRIPT = r"""
+echo "@node $(hostname)"
+echo "@mpi $(mpirun --version 2>&1 | head -1)"
+{ mpirun ${SIMKIVO_MPIRUN_FLAGS---oversubscribe} -np "$SIMKIVO_NPROCS" hostname 2>mpi.err || echo "@mpifail $(tail -n 1 mpi.err)"; } \
+  | sed 's/^\([^@]\)/@rank \1/'
+( . "$SIMKIVO_SOLVERS/openfoam/env.sh" && command -v simpleFoam snappyHexMesh >/dev/null && echo "@openfoam $WM_PROJECT_VERSION" ) || true
+( . "$SIMKIVO_SOLVERS/opencourant/env.sh" && test -x "$OPENCOURANT_HOME/exec/starter_${OC_ARCH}_gf" \
+  && ! ldd "$OPENCOURANT_HOME/exec/engine_${OC_ARCH}_gf_ompi" | grep "not found" >&2 && echo "@opencourant ok" ) || true
+echo "@end"
+""".strip()
+
+
+async def run_test_job(cluster: Cluster, nodes: int | None = None, timeout: float = 900,
+                       poll: float = 3.0, on_state=None) -> list[CheckItem]:
+    """Submit a job of at most 5 minutes and report what the compute nodes have: the shared job
+    directory, MPI across `nodes` (default: 2 if the cluster allows them), OpenFOAM, OpenCourant.
+    A job still queued after `timeout` is cancelled."""
+    cfg = cluster.cfg
+    nodes = nodes or min(cfg.max_nodes or 1, 2)
+    per_node = min(cfg.max_tasks_per_node or 1, 2)
+    job = await cluster.submit(JobSpec(name="simkivo-test", commands=[TEST_SCRIPT], resources=Resources(
+        nodes=nodes, ntasks_per_node=per_node, walltime="00:05:00")))
+    try:
+        st = await cluster.wait(job.job_id, poll=poll, timeout=timeout, on_change=on_state)
+    except TimeoutError as e:
+        await cluster.cancel(job.job_id)
+        return [CheckItem("test job", "fail", f"{e}; cancelled")]
+    except asyncio.CancelledError:
+        await asyncio.shield(cluster.cancel(job.job_id))
+        raise
+    if st.reason == "unsatisfiable":
+        await cluster.cancel(job.job_id)
+        return [CheckItem("test job", "fail", f"the scheduler can never start job {job.job_id} "
+                          f"({nodes} x {per_node} tasks): check the queue and the node limits; cancelled")]
+    # the file system of the login node may show the job's output a little later
+    q = shlex.quote(job.workdir)
+    for _ in range(10):
+        text = (await cluster.transport.run(f"cat {q}/job*.out", check=False)).stdout
+        if "@end" in text or st.state != JobState.COMPLETED:
+            break
+        await asyncio.sleep(2)
+    if st.state != JobState.COMPLETED or "@end" not in text:
+        last = " / ".join(text.strip().splitlines()[-3:])[:300]
+        return [CheckItem("test job", "fail", f"job {job.job_id} {st.raw_state or st.state}"
+                          + (f", exit code {st.exit_code}" if st.exit_code else "")
+                          + (f": {last}" if last else f": no output in {job.workdir} (is it on a file "
+                             "system the compute nodes share?)"))]
+    items = parse_test_job(text, nodes, nodes * per_node)
+    items.insert(0, CheckItem("test job", "ok", f"job {job.job_id} ran in {job.workdir}"))
+    if all(i.status != "fail" for i in items):
+        await cluster.transport.run(f"rm -rf {q}", check=False)  # made for this job only
+    return items
+
+
+def parse_test_job(text: str, nodes: int, ntasks: int) -> list[CheckItem]:
+    found: dict[str, list[str]] = {}
+    for ln in text.splitlines():
+        if m := re.match(r"@(\w+) ?(.*)", ln):
+            found.setdefault(m.group(1), []).append(m.group(2).strip())
+    ranks = found.get("rank", [])
+    hosts = sorted(set(ranks))
+    mpi = (found.get("mpi") or [""])[0]
+    if len(ranks) == ntasks and len(hosts) == nodes:
+        items = [CheckItem("mpi", "ok", f"{ntasks} ranks on {', '.join(hosts)}; {mpi}")]
+    else:
+        why = (found.get("mpifail") or [""])[0] or f"{len(ranks)} of {ntasks} ranks on {len(hosts)} of {nodes} nodes"
+        items = [CheckItem("mpi", "fail", f"{why}; {mpi}"[:300])]
+    of = found.get("openfoam")
+    items.append(CheckItem("openfoam", "ok" if of else "warn", of[0] if of else
+                           "not found on the compute node: set OPENFOAM_ROOT (flow products only)"))
+    oc = found.get("opencourant")
+    items.append(CheckItem("opencourant", "ok" if oc else "warn", "starter / engine found" if oc else
+                           "not usable on the compute node: deploy the solvers (crash products only)"))
     return items
 
 

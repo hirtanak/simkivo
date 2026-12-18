@@ -8,9 +8,10 @@ import json
 import sys
 from pathlib import Path
 
-from .check import deploy_solvers, diagnose
+from .check import CheckItem, deploy_solvers, diagnose, run_test_job
 from .cluster import Cluster
-from .config import load_config
+from .config import SSHTransportConfig, load_config
+from .discover import probe, trust_host
 from .models import JobSpec, JobState, Resources
 
 
@@ -18,6 +19,7 @@ def _spec_from_args(a: argparse.Namespace) -> JobSpec:
     res = {k: v for k, v in {
         "nodes": a.nodes, "ntasks_per_node": a.ntasks, "cpus_per_task": a.cpus,
         "walltime": a.walltime, "queue": a.queue,
+        "account": a.account, "options": a.option or None,
     }.items() if v is not None}
     env = dict(kv.split("=", 1) for kv in a.env)
     commands = [" ".join(a.command)] if a.command else []
@@ -29,7 +31,51 @@ def _spec_from_args(a: argparse.Namespace) -> JobSpec:
                    resources=Resources(**res), env=env, setup=a.setup)
 
 
+def _print_items(items: list[CheckItem], as_json: bool) -> int:
+    if as_json:
+        print(json.dumps([i.to_dict() for i in items]))
+    else:
+        for i in items:
+            print(f"{_MARK[i.status]} {i.name:16} {i.detail}")
+    return 1 if any(i.status == "fail" for i in items) else 0
+
+
+async def _discover(a: argparse.Namespace) -> int:
+    """`simkivo discover user@host`: no registry needed."""
+    user, _, addr = a.target.rpartition("@")
+    host, _, port = addr.partition(":")
+    if not user:
+        sys.exit("give the login as user@host[:port]")
+    cfg = SSHTransportConfig(host=host, port=int(port or 22), user=user, key_file=a.key_file,
+                             jump_host=a.jump_host)
+    out = await probe(cfg)
+    if out["status"] == "host_key" and a.trust == out["host_key"]["fingerprint"]:
+        await trust_host(cfg, a.trust)
+        out = await probe(cfg)
+    if a.json:
+        print(json.dumps(out))
+    elif out["status"] == "host_key":
+        k = out["host_key"]
+        print(f"{k['host']}:{k['port']} shows a{' CHANGED' if k['changed'] else 'n unknown'} {k['type']} key\n"
+              f"  {k['fingerprint']}\n" + ("Find out why before connecting." if k["changed"] else
+              f"Compare it with the cluster's documentation, then add: --trust {k['fingerprint']}"))
+    elif out["status"] == "error":
+        print(f"{out['error']}\n{out['hint']}".strip())
+    else:
+        d = out["discovery"]
+        print(f"{d['version']} on {d['host']} ({d['os']}, {d['arch']})")
+        for q in d["queues"]:
+            print(f"  {q['name'] + ('*' if q['default'] else ''):16} {'up' if q['up'] else 'DOWN':5}"
+                  f"{q['nodes'] if q['nodes'] is not None else '?':>4} nodes  {q['cores_per_node'] or '?'} cores/node")
+        for label in ("modules", "openfoam", "accounts", "warnings"):
+            if d[label]:
+                print(f"{label}: " + ", ".join(d[label]))
+    return 0 if out["status"] == "ok" else 1
+
+
 async def _run(a: argparse.Namespace) -> int:
+    if a.cmd == "discover":
+        return await _discover(a)
     config = load_config(a.config)
     if a.cmd == "clusters":
         for name, c in config.clusters.items():
@@ -43,13 +89,9 @@ async def _run(a: argparse.Namespace) -> int:
             spec = cluster.with_defaults(_spec_from_args(a))
             print(cluster.adapter.render(spec, cluster.adapter.resolve_workdir(spec)))
         elif a.cmd == "check":
-            items = await diagnose(cluster)
-            if a.json:
-                print(json.dumps([i.to_dict() for i in items]))
-            else:
-                for i in items:
-                    print(f"{_MARK[i.status]} {i.name:16} {i.detail}")
-            return 1 if any(i.status == "fail" for i in items) else 0
+            return _print_items(await diagnose(cluster), a.json)
+        elif a.cmd == "test-job":
+            return _print_items(await run_test_job(cluster, a.nodes, a.timeout, on_state=_print_state), a.json)
         elif a.cmd == "deploy-solvers":
             await deploy_solvers(cluster, Path(a.source), opencourant=a.opencourant)
         elif a.cmd == "cluster-status":
@@ -104,6 +146,9 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--cpus", type=int, help="cpus per task")
         sp.add_argument("--walltime")
         sp.add_argument("--queue")
+        sp.add_argument("--account", help="project to charge (sbatch -A, qsub -A)")
+        sp.add_argument("--option", action="append", default=[], metavar="=DIRECTIVE",
+                        help="further scheduler directive, e.g. --option=--qos=long; replaces the cluster's")
         sp.add_argument("--env", action="append", default=[], metavar="K=V")
         sp.add_argument("--setup", action="append", default=[], help="line run before commands")
         sp.add_argument("--script", help="file whose contents are appended as commands")
@@ -119,6 +164,17 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("check", help="diagnose: connection, scheduler, queue, workdir, solvers, MPI")
     c.add_argument("cluster")
     c.add_argument("--json", action="store_true")
+    j = sub.add_parser("test-job", help="run a small job: MPI across nodes and the solvers on compute nodes")
+    j.add_argument("cluster")
+    j.add_argument("--nodes", type=int, help="default: 2 if the cluster's max_nodes allows it, else 1")
+    j.add_argument("--timeout", type=float, default=900, help="seconds to wait, queue time included")
+    j.add_argument("--json", action="store_true")
+    f = sub.add_parser("discover", help="what is behind user@host[:port]: scheduler, queues, modules")
+    f.add_argument("target", metavar="USER@HOST[:PORT]")
+    f.add_argument("--key-file", help="default: ssh-agent")
+    f.add_argument("--jump-host", metavar="USER@HOST[:PORT]")
+    f.add_argument("--trust", metavar="SHA256:...", help="add the host key with this fingerprint to known_hosts")
+    f.add_argument("--json", action="store_true")
     d = sub.add_parser("deploy-solvers", help="copy the solver wrappers to the cluster's "
                        "solvers_root")
     d.add_argument("cluster")

@@ -194,7 +194,7 @@ ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
 | CSRF | Every state-changing request must carry the `X-SIMKIVO-CSRF: 1` header (the dashboard adds it, cross-site pages cannot) | – |
 | Data separation | Each user sees only their own runs, chats and events | – |
 | Cluster access | SSH key authentication. `key_file` in `clusters.yaml`, or the ssh-agent when it is omitted. Optional `jump_host` | Your key files. `clusters.yaml` holds paths only, never keys |
-| Cluster host keys | `strict_host_key: true` (the default) checks `~/.ssh/known_hosts`. Connect once with `ssh` first, or add the key with `ssh-keyscan`. `false` is for the local Docker clusters only | `~/.ssh/known_hosts` |
+| Cluster host keys | `strict_host_key: true` (the default) checks `~/.ssh/known_hosts`. Confirm the fingerprint when you connect the cluster on the Clusters page, or connect once with `ssh` first. `false` is for the local Docker clusters only | `~/.ssh/known_hosts` |
 | AWS ParallelCluster | `pcluster` CLI with the normal AWS credential chain (`profile` in `clusters.yaml`, environment, SSO) | `~/.aws/` |
 | Azure (created from the dashboard) | The server's `az login`. Each CycleCloud server gets a new SSH key and admin password, never reused, removed with the server | `var/cloud/<server>/` (owner-only) |
 | Azure CycleCloud (existing) | Status: REST with basic auth from the environment variable named by `credentials_env` (default `CYCLECLOUD_CREDENTIALS=user:password`). Start and stop: the `cyclecloud` CLI after `cyclecloud initialize` | Environment or `local.env` (mode 600), CycleCloud CLI config |
@@ -243,7 +243,17 @@ docker compose -f infra/dev-cluster/compose.yaml up -d --build
 uv run simkivo --config examples/clusters.yaml check dev-slurm
 ```
 
-**Option B: an existing cluster (on-premises, Azure CycleCloud or AWS ParallelCluster)**
+**Option B: an existing Slurm or PBS cluster, from the dashboard (administrators)**
+
+1. Put the Simkivo server's public key in `~/.ssh/authorized_keys` of your user on the login node. A key with a passphrase works through ssh-agent only.
+2. On the Clusters page choose **Connect Slurm / PBS cluster**, enter the login node, user and key file, and press **Test connection**. On the first connection, compare the fingerprint shown with the one your administrator gives before you trust the host; it is then added to `~/.ssh/known_hosts`. A key that differs from the one on record cannot be accepted here.
+3. Simkivo finds the scheduler (Slurm, OpenPBS or PBS Professional; Torque is not supported), its queues, node sizes, time limits, MPI modules and OpenFOAM, and fills in the form. Check the job and solvers directories: both must be on a file system the compute nodes share. Account, scheduler options (`--qos=long`, `-l place=scatter:excl`), shell lines and environment variables are under **More settings**.
+4. On the cluster's card, run **Deploy solvers**, then **Test job**: a job of at most 5 minutes that checks, on the compute nodes, the shared directory, MPI across two nodes (if allowed), OpenFOAM and OpenCourant. A login node without MPI or OpenFOAM only gives warnings in **Run check**; the test job decides.
+5. Submit one small run before long jobs. **Edit** changes the settings later, while no run is queued or running.
+
+The same from the command line: `simkivo discover USER@HOST --key-file FILE`, `simkivo test-job CLUSTER`.
+
+**Option B2: an existing cluster in `clusters.yaml` (also an existing Azure CycleCloud or AWS ParallelCluster)**
 
 1. Copy an entry from the commented examples in `examples/clusters.yaml` into your own registry file and point `SIMKIVO_CLUSTERS` at it. Set the host, user, key, `workdir_root`, `solvers_root`, `modules`, `env` (`OPENFOAM_ROOT`, `SIMKIVO_MPIRUN_FLAGS: ""`), queue and walltime. For cloud clusters, also fill in the `parallelcluster:` or `cyclecloud:` section and, optionally, `price_per_core_hour`.
 2. Connect once with `ssh` so that the host key is in `~/.ssh/known_hosts`.
@@ -259,7 +269,7 @@ uv run simkivo --config examples/clusters.yaml check dev-slurm
    uv run simkivo check CLUSTER
    ```
 
-   Every line should be `[ok]`. The same check is on the dashboard's Clusters page.
+   No line should be `[FAIL]`. The same check is on the dashboard's Clusters page. Then check the compute nodes with `uv run simkivo test-job CLUSTER`.
 5. Submit one small run from the dashboard (for example the crash box with default parameters) before running long jobs.
 
 **Option C: an Azure CycleCloud cluster created from the dashboard**

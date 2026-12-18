@@ -12,7 +12,7 @@
 
 ▶ **[What's new, v0.1.0 → v0.4.0 (30 s, MP4)](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**: design studies, Azure CycleCloud, Bayesian optimisation and job arrays, single sign-on and sharing, the LLM bench (Japanese captions).
 
-**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.7.1**. It:
+**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.7.2**. It:
 
 - turns product parameters into CAD, meshes and solver cases: OpenCourant for crash, OpenFOAM for CFD
 - runs them on Slurm or PBS clusters over SSH: on-premises, Azure CycleCloud or AWS ParallelCluster
@@ -79,7 +79,7 @@ scripts/services.sh start                      # https://localhost:8443
 
 See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant, TLS and real clusters.
 
-## Status and known limitations (v0.7.1)
+## Status and known limitations (v0.7.2)
 
 - **AutoSim trajectory programs are checked, not sandboxed.** A program imported from AutoSim runs in a separate process with a time limit, after static checks and an administrator's review of its code; the process itself can still reach the network and the file system. Programs are enabled per design group only where they pass the acceptance limits: since 0.7.1 design subgroups (for example a bead on all four walls) are judged too. Approved again on 28 crash box acceptance designs, the first program passes only for designs with no bead: beads on all four walls miss the peak by 11.8 %, too few other one-bead designs remain to judge, and two beads fail (worst crush error up to 43 %), so every beaded design is marked out of scope. A GP is shown next to each prediction (fixed in 0.7.1: it now scales its inputs). Only `crashbox` has trajectories so far.
 
@@ -89,7 +89,7 @@ See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant
 
 - **Azure CycleCloud is new.** Creating a CycleCloud server and Slurm and OpenPBS clusters, stopping, starting and deleting them have been tested in Azure (japaneast), with the crash box on 8 ranks over 2 nodes on Slurm (Ubuntu 22.04, Open MPI 4.1.2) and OpenPBS (AlmaLinux 8, HPC-X), the Ahmed body (OpenFOAM) on Slurm, and nodes booted from a prebuilt node image. InfiniBand sizes are not verified yet. Only Azure can be created from the dashboard.
 - **AWS ParallelCluster is experimental.** Its provider (start, stop and status of an existing cluster) has only been tested against mocked responses.
-- **Verified environment.** End-to-end runs have been verified on the bundled Docker development clusters (Slurm 21.08, OpenPBS 23.06, Ubuntu 22.04, OpenFOAM v2606, Open MPI 4.1.2) with the server on macOS (Apple silicon). Real on-premises clusters have not been tried yet.
+- **Verified environment.** End-to-end runs have been verified on the bundled Docker development clusters (Slurm 21.08, OpenPBS 23.06, Ubuntu 22.04, OpenFOAM v2606, Open MPI 4.1.2) with the server on macOS (Apple silicon). Since 0.7.2 also a physical on-premises Slurm cluster (Slurm 26.05, Rocky Linux 9, Open MPI 4.1.1, two x86_64 nodes), connected through the new API, with the crash box on 16 ranks over 2 nodes and a short Ahmed body run. Physical PBS clusters have not been tried yet.
 - **Cloud LLMs only in the online or hybrid mode.** The Claude and OpenAI providers were used against the real APIs in the LLM bench; conversations then leave the site (see [SECURITY.md](SECURITY.md)).
 - **LLM bench from the command line.** There is no dashboard page for it yet. Its suite has three cases (structural and CFD) and has been run on the Docker development cluster; a job asking for more ranks than a cluster has waits in the queue instead of failing.
 - **Resume needs a restartable job script.** Only the transient motorBike (DDES) continues a stopped job from its last checkpoint; other products are retried from scratch.

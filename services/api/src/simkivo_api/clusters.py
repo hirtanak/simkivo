@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
-from simkivo_scheduler.config import ClusterConfig, Config, SSHTransportConfig
+from simkivo_scheduler.config import ClusterConfig, Config, SSHTransportConfig, TransportConfig
 from sqlalchemy import JSON, DateTime, String, select
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -72,8 +72,12 @@ class ClusterRegistry:
 
     def _validate(self, cfg: dict) -> ClusterConfig:
         c = ClusterConfig.model_validate(cfg)
-        ssh = [c.transport] + ([c.cyclecloud.ssh] if c.cyclecloud and c.cyclecloud.ssh else [])
-        for t in ssh:
+        self.check_paths(c.transport, *([c.cyclecloud.ssh] if c.cyclecloud and c.cyclecloud.ssh else []))
+        return c
+
+    def check_paths(self, *transports: TransportConfig) -> None:
+        """Key and known_hosts files: only where SSH files belong."""
+        for t in transports:
             if not isinstance(t, SSHTransportConfig):
                 continue
             for label, path in (("key_file", t.key_file), ("known_hosts", t.known_hosts)):
@@ -81,7 +85,6 @@ class ClusterRegistry:
                                     for root in self.key_roots):
                     raise ValueError(f"{label} must be inside ~/.ssh or the data directory's cloud/ "
                                      f"folder (got {path})")
-        return c
 
     def ensure_idle(self, name: str) -> None:
         if any(r.cluster == name for r in self.db.active()):

@@ -64,3 +64,66 @@ def test_busy_cluster_cannot_change(make_client):
         assert r.status_code == 422 and "queued or running" in r.json()["detail"]
         client.app.state.db.update(run.id, state="COMPLETED")
         assert client.delete("/api/clusters/c1").status_code == 204
+
+
+def test_connect_probe_and_trust(make_client, monkeypatch):
+    seen = []
+
+    async def probe(transport, scheduler):
+        seen.append((transport.host, scheduler))
+        return {"status": "host_key", "host_key": {"fingerprint": "SHA256:" + "a" * 43}}
+
+    async def trust(transport, fingerprint):
+        raise ValueError("another key")
+    monkeypatch.setattr("simkivo_api.main.probe", probe)
+    monkeypatch.setattr("simkivo_api.main.trust_host", trust)
+    client, _ = make_client(None, admin=True)
+    body = {"transport": SSH["transport"]}
+    with client:
+        assert client.post("/api/cluster-connect/probe", json=body).json()["status"] == "host_key"
+        assert seen == [("10.0.0.5", None)]
+        # files outside ~/.ssh are not read as keys, nor written as known_hosts
+        for k in ("key_file", "known_hosts"):
+            outside = {"transport": {**SSH["transport"], k: "/etc/passwd"}, "fingerprint": "SHA256:" + "a" * 43}
+            for path in ("probe", "trust"):
+                assert client.post(f"/api/cluster-connect/{path}", json=outside).status_code == 422
+        assert len(seen) == 1
+        r = client.post("/api/cluster-connect/trust", json={**body, "fingerprint": "SHA256:" + "a" * 43})
+        assert r.status_code == 422 and r.json()["detail"] == "another key"
+
+
+def test_connect_is_for_administrators(make_client):
+    client, _ = make_client(None)
+    with client:
+        body = {"transport": SSH["transport"], "fingerprint": "SHA256:" + "a" * 43}
+        assert client.post("/api/cluster-connect/probe", json=body).status_code == 403
+        assert client.post("/api/cluster-connect/trust", json=body).status_code == 403
+        assert client.post("/api/clusters/dev/test-job").status_code == 403
+
+
+def test_test_job_operation(make_client, monkeypatch):
+    import time
+
+    from simkivo_scheduler.check import CheckItem
+    items = [CheckItem("test job", "ok", "job 1"), CheckItem("mpi", "ok", ""), CheckItem("openfoam", "warn", "no")]
+
+    async def job(cluster, nodes):
+        assert nodes == 2
+        return items
+    monkeypatch.setattr("simkivo_api.cloud.run_test_job", job)
+    client, _ = make_client(None, admin=True)
+
+    def run():
+        op = client.post("/api/clusters/dev/test-job", json={"nodes": 2}).json()
+        for _ in range(100):
+            op = next(o for o in client.get("/api/operations").json() if o["id"] == op["id"])
+            if op["state"] != "running":
+                return op
+            time.sleep(0.05)
+    with client:
+        op = run()
+        assert op["state"] == "succeeded"
+        assert [s["state"] for s in op["steps"]] == ["done", "done", "skipped"]
+        items[1] = CheckItem("mpi", "fail", "1 of 2 nodes")
+        op = run()
+        assert op["state"] == "failed" and "1 of 2 nodes" in op["error"]

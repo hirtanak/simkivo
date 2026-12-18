@@ -18,7 +18,7 @@ clusters:
 
   # --- real clusters (uncomment and edit) -------------------------------------------------
   # Onboarding: add the entry -> `simkivo deploy-solvers NAME [--opencourant]` -> `simkivo check NAME`
-  # (or the Clusters page) -> one small run. Credentials never go in this file: SSH keys come
+  # -> `simkivo test-job NAME` (or the Clusters page) -> one small run. Credentials never go in this file: SSH keys come
   # from key_file / ssh-agent, cloud credentials from the AWS CLI chain / an env variable.
   #
   # Job environment, applied before every job (see `simkivo render`):
@@ -36,7 +36,9 @@ clusters:
   #   solvers_root: /home/alice/simkivo-solvers
   #   modules: [openmpi/4.1.5]
   #   env: {OPENFOAM_ROOT: /apps/openfoam/v2606, SIMKIVO_MPIRUN_FLAGS: ""}
-  #   defaults: {queue: normal, walltime: "04:00:00"}
+  #   # account: project to charge; options: further directives, e.g. "--qos=long", or for PBS
+  #   # "-l place=scatter:excl"
+  #   defaults: {queue: normal, walltime: "04:00:00", account: proj1, options: ["--qos=long"]}
   #   max_tasks_per_node: 64
   #   # nodes one job can get: runs needing more than max_nodes x max_tasks_per_node cores are
   #   # refused before submission (otherwise the job would wait in the queue forever)

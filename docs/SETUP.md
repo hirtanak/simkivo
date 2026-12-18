@@ -79,7 +79,7 @@ The cluster only needs SSH access. Nothing on the cluster connects back to the s
 | Scheduler | Slurm or OpenPBS / PBS Pro on the login node (`sbatch`/`squeue`/`sacct` or `qsub`/`qstat`/`qdel`) |
 | Shared file system | The job directory (`workdir_root`) and the solver wrappers (`solvers_root`) must be visible on the login and compute nodes |
 | OpenFOAM | v2606 (openfoam.com). Set `OPENFOAM_ROOT` if it is not in `/usr/lib/openfoam/openfoam2606` |
-| MPI | Open MPI 4.1.x. The OpenCourant MPI build is verified with 4.1.2; it crashes with 4.1.6 |
+| MPI | Open MPI 4.1.x. The OpenCourant MPI build is verified with 4.1.1 (Rocky Linux 9) and 4.1.2 (Ubuntu 22.04); it crashes with 4.1.6 |
 | OpenCourant | Installed by `simkivo deploy-solvers --opencourant`. The login node then needs outbound HTTPS to github.com, or copy the release in yourself |
 | Access | An SSH account with key authentication |
 

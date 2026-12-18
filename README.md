@@ -99,7 +99,7 @@ See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant
 - **Single sign-on tested with Keycloak.** OIDC follows the standard and was verified with Keycloak 26; Microsoft Entra ID and others are expected to work but have not been tried.
 - **MCP clients.** The MCP server was tested with its own client (`simkivo-mcp`) and the protocol's handshake, tools, resources and prompts; connect other clients with care and give them `read` tokens unless they should propose runs.
 - **LLM prompt injection.** Text that the chat assistant reads, such as run labels, could try to steer it. Submitting and cancelling jobs always stop for your approval, which limits the impact, but the risk is inherent to LLM agents.
-- **OpenCourant and Open MPI.** The OpenCourant MPI build is verified with Open MPI 4.1.2 and crashes with 4.1.6.
+- **OpenCourant and Open MPI.** The OpenCourant MPI build is verified with Open MPI 4.1.1 (Rocky Linux 9) and 4.1.2 (Ubuntu 22.04), and crashes with 4.1.6.
 - **Documentation language.** Each component has an English README and a Japanese one (`README.ja.md`). Some code comments and test data are Japanese.
 
 ## License

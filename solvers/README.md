@@ -12,7 +12,7 @@ Solver wrappers that the job scripts call on the clusters. Job scripts find them
 ## OpenCourant
 
 - The official OpenRadioss repository ended in September 2026. OpenCourant started in October 2026 as a community continuation. It contains the complete official history and keeps the same input format and tools (starter/engine, `anim_to_vtk`, `th_to_csv`).
-- The release binaries are built on RHEL 8 / GCC 8.5. **The MPI engine crashes with Open MPI 4.1.6 (Ubuntu 24.04)**; the serial engine is fine. It works with Open MPI 4.1.2 (Ubuntu 22.04). Use Open MPI 4.1.x on real clusters as well.
+- The release binaries are built on RHEL 8 / GCC 8.5. **The MPI engine crashes with Open MPI 4.1.6 (Ubuntu 24.04)**; the serial engine is fine. It works with Open MPI 4.1.2 (Ubuntu 22.04) and with the Open MPI 4.1.1 that Rocky Linux 9 ships (x86_64, TRITUBV4 on 8 ranks on one node and 16 ranks over two nodes). Use Open MPI 4.1.x on real clusters as well.
 
 ## Deploying to a cluster
 

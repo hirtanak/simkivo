@@ -85,7 +85,7 @@ flowchart LR
 | スケジューラ | ログインノードに Slurm、または OpenPBS / PBS Pro（`sbatch`・`squeue`・`sacct`、または `qsub`・`qstat`・`qdel`） |
 | 共有ファイルシステム | ジョブ用ディレクトリ（`workdir_root`）とソルバーのラッパー（`solvers_root`）が、ログインノードと計算ノードの両方から見えること |
 | OpenFOAM | v2606（openfoam.com 版）。`/usr/lib/openfoam/openfoam2606` 以外にある場合は `OPENFOAM_ROOT` を設定 |
-| MPI | Open MPI 4.1.x。OpenCourant の MPI 版は 4.1.2 で確認済み、4.1.6 では異常終了する |
+| MPI | Open MPI 4.1.x。OpenCourant の MPI 版は 4.1.1（Rocky Linux 9）と 4.1.2（Ubuntu 22.04）で確認済み、4.1.6 では異常終了する |
 | OpenCourant | `simkivo deploy-solvers --opencourant` で導入する。この場合、ログインノードから github.com への HTTPS 接続が必要（または自分でリリースを配置する） |
 | アクセス | 鍵認証で入れる SSH アカウント |
 

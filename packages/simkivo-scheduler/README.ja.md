@@ -2,13 +2,13 @@
 
 [English](README.md)
 
-SSH 経由で Slurm / PBS クラスタにジョブを投入し、クラウドのクラスタを管理します。Simkivo の API が使うほか、`simkivo` コマンドや Python から単独でも使えます。
+SSH 経由で Slurm / PBS / Kubernetes クラスタにジョブを投入し、クラウドのクラスタを管理します。Simkivo の API が使うほか、`simkivo` コマンドや Python から単独でも使えます。
 
 | モジュール | 内容 |
 |---|---|
 | `config.py` | `clusters.yaml` のスキーマ：SSH 接続（鍵ファイルまたは ssh-agent、踏み台、ホスト鍵の確認）、スケジューラ、ジョブ環境（`solvers_root`、`modules`、`setup`、`env`）、既定値、クラウドの設定、`price_per_core_hour` |
 | `transport.py` | SSH（asyncssh）とローカル実行、ファイルの転送 |
-| `adapters/` | Slurm と PBS：ジョブスクリプトのテンプレート、投入、状態、キャンセル |
+| `adapters/` | Slurm、PBS、Kubernetes（SSH で入ったホストの `kubectl`）：ジョブスクリプトのテンプレート、投入、状態、キャンセル |
 | `cluster.py` | クラスタごとのオブジェクト（接続＋スケジューラ＋プロバイダ） |
 | `providers.py` | クラスタのライフサイクル：社内（常に利用可）、AWS ParallelCluster（`pcluster` CLI）、Azure CycleCloud（状態は REST、起動・停止は `cyclecloud` CLI）。クラウドのプロバイダは**実験的**な機能 |
 | `check.py` | 接続診断とソルバーの配置 |

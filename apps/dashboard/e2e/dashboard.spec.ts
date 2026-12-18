@@ -507,7 +507,7 @@ test("clusters: a member only runs; a cluster manager restricts it to a group", 
   const errors = await open(page, api, "/clusters");
   // adding clusters and cloud servers is for administrators
   await expect(page.getByRole("heading", { name: "lab-slurm" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Connect Slurm / PBS cluster" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Connect cluster" })).toHaveCount(0);
   await expect(page.getByRole("group", { name: "Create with Azure CycleCloud" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add cluster" })).toHaveCount(0);
   // on an open cluster a member only runs and checks
@@ -540,7 +540,7 @@ test("clusters: connect a Slurm cluster: confirm the host key, settings from the
         { name: "compute", default: true, up: true, nodes: 2, cores_per_node: 8, cpus_per_node: 16, memory_mb: 58990, max_walltime_s: null },
         { name: "short", default: false, up: true, nodes: 4, cores_per_node: 32, cpus_per_node: 32, memory_mb: 128000, max_walltime_s: 5400 }] } }];
   const errors = await open(page, api, "/clusters");
-  await page.getByRole("button", { name: "Connect Slurm / PBS cluster" }).click();
+  await page.getByRole("button", { name: "Connect cluster" }).click();
   await page.getByLabel("Login node").fill("hpc.example.com");
   await page.getByLabel("User", { exact: true }).fill("alice");
   await page.getByRole("button", { name: "Test connection" }).click();
@@ -567,7 +567,49 @@ test("clusters: connect a Slurm cluster: confirm the host key, settings from the
     transport: { type: "ssh", host: "hpc.example.com", user: "alice", port: 22, key_file: "~/.ssh/id_ed25519", jump_host: null },
     defaults: { queue: "short", walltime: "01:30:00", account: "proj1", options: ["--qos=long", "--exclusive"] },
     modules: ["openmpi/4.1.5"], setup: [], env: { SIMKIVO_MPIRUN_FLAGS: "", OPENFOAM_ROOT: "/apps/OpenFOAM/OpenFOAM-v2606" },
-    max_tasks_per_node: 32, max_nodes: 4, array_max_parallel: null, price_per_core_hour: null } });
+    kubernetes: null, max_tasks_per_node: 32, max_nodes: 4, array_max_parallel: null, price_per_core_hour: null } });
+  expect(errors).toEqual([]);
+});
+
+test("clusters: connect Kubernetes through a host that has Slurm too", async ({ page }) => {
+  const api = new MockApi();
+  api.role = "admin";
+  const host = { host: "login1", arch: "x86_64", os: "Rocky Linux 9", modules: ["openmpi/4.1.5"], openfoam: ["/apps/of"], accounts: [],
+    schedulers: ["slurm", "kubernetes"], warnings: [] };
+  api.probes = [
+    { status: "ok", discovery: { ...host, scheduler: "slurm", version: "slurm 24.05", kubernetes: null, queues: [
+      { name: "compute", default: true, up: true, nodes: 2, cores_per_node: 4, cpus_per_node: 4, memory_mb: 8000, max_walltime_s: null }] } },
+    { status: "error", error: "kubectl has no current context on this host: give the kubeconfig file", hint: "", schedulers: ["slurm", "kubernetes"] },
+    { status: "ok", discovery: { ...host, scheduler: "kubernetes", version: "Kubernetes v1.37.4", modules: [], openfoam: [], queues: [],
+      kubernetes: { context: "sim", namespace: "simkivo", contexts: ["sim"], claims: ["shared"], nodes: 2, cpus_per_node: 16, memory_mb: 61440,
+        arch: "amd64", denied: [], uid: 1001, gid: 1001 } } }];
+  const errors = await open(page, api, "/clusters");
+  await page.getByRole("button", { name: "Connect cluster" }).click();
+  await page.getByLabel("Login node").fill("hpc.example.com");
+  await page.getByLabel("User", { exact: true }).fill("alice");
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(page.getByText("slurm 24.05 on login1")).toBeVisible();
+  await page.getByRole("combobox", { name: /^Scheduler/ }).selectOption("kubernetes");
+  await expect(page.getByText(/give the kubeconfig file/)).toBeVisible();
+  await page.getByLabel(/^Kubeconfig/).fill("~/.kube/sim.yaml");
+  await page.getByLabel("Name", { exact: true }).fill("lab-k8s");
+  await expect(page.getByRole("button", { name: "Add cluster", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Read again" }).click();
+  await expect(page.getByText("Kubernetes v1.37.4 on login1")).toBeVisible();
+  expect(api.calls.filter((c) => c.path === "/cluster-connect/probe").at(-1)!.body).toMatchObject({
+    scheduler: "kubernetes", kubernetes: { kubeconfig: "~/.kube/sim.yaml", context: null, namespace: null } });
+  await page.getByLabel(/^Job image/).fill("registry.example.com/solver:1");
+  await page.getByLabel(/^Its directory/).fill("/shared/k8s");
+  await page.getByRole("button", { name: "Add cluster", exact: true }).click();
+  await expect(page.getByLabel(/^Submission host/)).toHaveCount(0);
+  expect(api.calls.find((c) => c.path === "/clusters" && c.method === "POST")!.body).toEqual({ name: "lab-k8s", config: {
+    scheduler: "kubernetes", description: "", workdir_root: "/shared/k8s/jobs", solvers_root: "/shared/k8s/solvers",
+    kubernetes: { kubeconfig: "~/.kube/sim.yaml", context: "sim", namespace: "simkivo", image: "registry.example.com/solver:1",
+      image_pull_secret: null, pvc: "shared", mount_path: "/shared/k8s", run_as_user: 1001, run_as_group: 1001, cpus_per_rank: 1.9, node_selector: {} },
+    transport: { type: "ssh", host: "hpc.example.com", user: "alice", port: 22, key_file: "~/.ssh/id_ed25519", jump_host: null },
+    defaults: { queue: null, walltime: "04:00:00", account: null, options: [] },
+    modules: [], setup: [], env: { SIMKIVO_MPIRUN_FLAGS: "" },
+    max_tasks_per_node: 8, max_nodes: 1, array_max_parallel: null, price_per_core_hour: null } });
   expect(errors).toEqual([]);
 });
 
@@ -626,7 +668,7 @@ test("clusters: states are shown in color and words: connection, check, test job
   await expect(card("c-bad")).toHaveAttribute("data-tone", "good");
   await expect(card("c-bad")).toContainText("Check passed");
 
-  await page.getByRole("button", { name: "Connect Slurm / PBS cluster" }).click();
+  await page.getByRole("button", { name: "Connect cluster" }).click();
   const status = page.getByRole("status");
   await expect(status).toHaveText("Not tested");
   await page.getByLabel("Login node").fill("h");

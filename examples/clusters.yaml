@@ -47,6 +47,26 @@ clusters:
   #   # array_max_parallel caps how many designs run at once, job_arrays: false turns it off
   #   array_max_parallel: 8
   #
+  # lab-k8s:
+  #   description: Kubernetes, jobs of one node each (docs/SETUP.md, option C)
+  #   scheduler: kubernetes
+  #   # submission host: has kubectl and mounts the shared volume at the same path as the jobs
+  #   transport: {type: ssh, host: login.example.co.jp, user: alice, key_file: ~/.ssh/id_ed25519}
+  #   kubernetes:
+  #     kubeconfig: ~/.kube/simkivo.yaml   # on the submission host
+  #     namespace: simkivo
+  #     image: registry.example.com/simkivo-solver:0.7.3   # infra/k8s/solver-image
+  #     pvc: simkivo-shared                # an existing ReadWriteMany claim
+  #     mount_path: /shared/k8s
+  #     run_as_user: 1000                  # owner of the job directories (id -u on that host)
+  #     run_as_group: 1000
+  #     cpus_per_rank: 1.9                 # hardware threads: nearly a whole core with SMT
+  #   workdir_root: /shared/k8s/jobs
+  #   solvers_root: /shared/k8s/solvers
+  #   env: {SIMKIVO_MPIRUN_FLAGS: ""}
+  #   defaults: {walltime: "04:00:00"}
+  #   max_tasks_per_node: 8
+  #
   # azure-cc:
   #   description: Azure CycleCloud Slurm (HBv4, 176 cores/node)
   #   scheduler: slurm            # CycleCloud runs Slurm or OpenPBS

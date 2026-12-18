@@ -5,6 +5,7 @@ import secrets
 import shlex
 from abc import ABC, abstractmethod
 from datetime import datetime
+from typing import Any
 
 import jinja2
 
@@ -28,7 +29,7 @@ class SchedulerAdapter(ABC):
     template: str
     script_name = "job.sh"
 
-    def __init__(self, transport: Transport, cluster_name: str, workdir_root: str) -> None:
+    def __init__(self, transport: Transport, cluster_name: str, workdir_root: str, cfg: Any = None) -> None:
         self.transport = transport
         self.cluster_name = cluster_name
         self.workdir_root = workdir_root.rstrip("/")

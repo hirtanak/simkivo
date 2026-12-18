@@ -76,7 +76,7 @@ The cluster only needs SSH access. Nothing on the cluster connects back to the s
 
 | Item | Requirement |
 |---|---|
-| Scheduler | Slurm or OpenPBS / PBS Pro on the login node (`sbatch`/`squeue`/`sacct` or `qsub`/`qstat`/`qdel`) |
+| Scheduler | Slurm or OpenPBS / PBS Pro on the login node (`sbatch`/`squeue`/`sacct` or `qsub`/`qstat`/`qdel`), or Kubernetes 1.33 or later with `kubectl` on a submission host (option C below) |
 | Shared file system | The job directory (`workdir_root`) and the solver wrappers (`solvers_root`) must be visible on the login and compute nodes |
 | OpenFOAM | v2606 (openfoam.com). Set `OPENFOAM_ROOT` if it is not in `/usr/lib/openfoam/openfoam2606` |
 | MPI | Open MPI 4.1.x. The OpenCourant MPI build is verified with 4.1.1 (Rocky Linux 9) and 4.1.2 (Ubuntu 22.04); it crashes with 4.1.6 |
@@ -246,12 +246,31 @@ uv run simkivo --config examples/clusters.yaml check dev-slurm
 **Option B: an existing Slurm or PBS cluster, from the dashboard (administrators)**
 
 1. Put the Simkivo server's public key in `~/.ssh/authorized_keys` of your user on the login node. A key with a passphrase works through ssh-agent only.
-2. On the Clusters page choose **Connect Slurm / PBS cluster**, enter the login node, user and key file, and press **Test connection**. On the first connection, compare the fingerprint shown with the one your administrator gives before you trust the host; it is then added to `~/.ssh/known_hosts`. A key that differs from the one on record cannot be accepted here.
+2. On the Clusters page choose **Connect cluster**, enter the login node, user and key file, and press **Test connection**. On the first connection, compare the fingerprint shown with the one your administrator gives before you trust the host; it is then added to `~/.ssh/known_hosts`. A key that differs from the one on record cannot be accepted here.
 3. Simkivo finds the scheduler (Slurm, OpenPBS or PBS Professional; Torque is not supported), its queues, node sizes, time limits, MPI modules and OpenFOAM, and fills in the form. Check the job and solvers directories: both must be on a file system the compute nodes share. Account, scheduler options (`--qos=long`, `-l place=scatter:excl`), shell lines and environment variables are under **More settings**.
 4. On the cluster's card, run **Deploy solvers**, then **Test job**: a job of at most 5 minutes that checks, on the compute nodes, the shared directory, MPI across two nodes (if allowed), OpenFOAM and OpenCourant. A login node without MPI or OpenFOAM only gives warnings in **Run check**; the test job decides.
 5. Submit one small run before long jobs. **Edit** changes the settings later, while no run is queued or running.
 
 The same from the command line: `simkivo discover USER@HOST --key-file FILE`, `simkivo test-job CLUSTER`.
+
+**Option C: an existing Kubernetes cluster (administrators)**
+
+Simkivo logs in to a *submission host* over SSH, as it does to a login node, and runs `kubectl` there. Each run is one Kubernetes Job with one pod. Nothing of Simkivo stays running in the cluster, and results of earlier runs can be read while no compute node is up.
+
+1. Choose a submission host outside the compute nodes: it needs `kubectl` and must mount the shared file system. Make that file system available to jobs as a ReadWriteMany PersistentVolumeClaim; jobs mount it at the same path as the submission host.
+2. Create the account: `kubectl apply -f infra/k8s/simkivo.yaml` makes the namespace `simkivo` and a service account that may only create, read and delete jobs, read and delete pods and read volume claims there (and, optionally, read the nodes). Create the claim in the same namespace, and put a kubeconfig with that account's token on the submission host (mode 600). Do not use the cluster administrator's kubeconfig.
+3. Build the job image from `infra/k8s/solver-image` (Ubuntu 22.04, OpenFOAM v2606, Open MPI 4.1.2) for the CPU of the nodes and push it to a registry they can pull from. No image is published with Simkivo.
+4. On the Clusters page choose **Connect cluster**, enter the submission host and press **Test connection**. If the host also has Slurm or PBS, set **Scheduler** to Kubernetes. Enter the kubeconfig's path on that host and press **Read again**: context, namespace, claims, node sizes and missing rights are read from the cluster. Fill in the image and the directory of the shared volume.
+5. **Deploy solvers** (wrappers and OpenCourant go to the shared volume), then **Test job**.
+
+Notes:
+
+- A run uses one node. MPI over several nodes is not supported on Kubernetes yet; use Slurm or PBS for it.
+- **CPUs reserved per rank**: Kubernetes counts hardware threads. The form suggests 1.9 on x86-64, so that each rank has nearly a whole core and 8 ranks still fit on an 8-core, 16-thread node next to the node's own pods.
+- Pods run as the owner of the job directories, never as root, without capabilities and without access to the Kubernetes API.
+- A run that waits shows the scheduler's reason (no free node, image cannot be pulled). A run larger than every node is cancelled.
+- The walltime counts from the moment a node takes the pod, the first download of the image included.
+- A kubeconfig with `insecure-skip-tls-verify` is refused.
 
 **Option B2: an existing cluster in `clusters.yaml` (also an existing Azure CycleCloud or AWS ParallelCluster)**
 

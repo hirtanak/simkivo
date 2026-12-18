@@ -69,7 +69,7 @@ def test_busy_cluster_cannot_change(make_client):
 def test_connect_probe_and_trust(make_client, monkeypatch):
     seen = []
 
-    async def probe(transport, scheduler):
+    async def probe(transport, scheduler, access=None):
         seen.append((transport.host, scheduler))
         return {"status": "host_key", "host_key": {"fingerprint": "SHA256:" + "a" * 43}}
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import ClusterForm from "@/components/ClusterForm";
+import ClusterForm, { SCHEDULER } from "@/components/ClusterForm";
 import Status, { type Tone } from "@/components/Status";
 import SchemaForm from "@/components/SchemaForm";
 import {
@@ -100,7 +100,7 @@ export default function ClustersView() {
           </p>
         </div>
         {admin && <div className="row">
-          <button onClick={() => setPanel({ kind: "connect" })}>Connect Slurm / PBS cluster</button>
+          <button onClick={() => setPanel({ kind: "connect" })}>Connect cluster</button>
           {prov && (
             // everything created in the cloud through CycleCloud, apart from clusters reached over SSH
             <div className="cloud-actions" role="group" aria-label={`Create with ${prov.title}`}>
@@ -573,7 +573,7 @@ function ClusterCard({ c, ops, onChanged, onOperation, onEdit, terminal }: {
           </div>
           <div className="row secondary" style={{ gap: 14, fontSize: 13 }}>
             <span>{PROVIDER[c.provider] ?? c.provider}</span>
-            <span>{c.scheduler === "pbs" ? "PBS" : "Slurm"}</span>
+            <span>{SCHEDULER[c.scheduler] ?? c.scheduler}</span>
             <span className="num">{c.host}</span>
             {c.defaults.queue && <span>queue {c.defaults.queue}</span>}
             <span className="num">walltime {c.defaults.walltime}</span>

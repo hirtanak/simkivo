@@ -38,7 +38,7 @@ def build(name: str, p: CrashBoxParams, root: Path, size: float) -> tuple[Path, 
 
 async def run_case(cluster: Cluster, name: str, case: Path, ntasks: int) -> dict:
     spec = JobSpec(name=f"crashbox-{name}", resources=Resources(ntasks_per_node=ntasks),
-                   commands=["/opt/solvers/opencourant/run.sh CRASHBOX_0000.rad"])
+                   commands=["$SIMKIVO_SOLVERS/opencourant/run.sh CRASHBOX_0000.rad"])
     job = await cluster.submit(spec, inputs=case)
     st = await cluster.wait(job.job_id, poll=5)
     out = await cluster.transport.run(f"cat {job.workdir}/CRASHBOX_0001.out", check=False)

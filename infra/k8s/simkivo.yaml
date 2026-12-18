@@ -1,0 +1,42 @@
+# The account Simkivo submits jobs with: its own namespace, and only the rights that jobs need.
+#   kubectl apply -f infra/k8s/simkivo.yaml
+# Then create a ReadWriteMany PersistentVolumeClaim in the namespace on the file system that the
+# submission host mounts, and a kubeconfig with the account's token (docs/SETUP.md, option C).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: simkivo
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: simkivo, namespace: simkivo}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: simkivo, namespace: simkivo}
+rules:
+  - {apiGroups: [batch], resources: [jobs], verbs: [create, get, list, delete]}
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, delete]}
+  - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: simkivo, namespace: simkivo}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: simkivo}
+subjects: [{kind: ServiceAccount, name: simkivo, namespace: simkivo}]
+---
+# Optional: node sizes for the connection form, and refusing jobs that fit on no node.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: simkivo-nodes}
+rules:
+  - {apiGroups: [""], resources: [nodes], verbs: [get, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: simkivo-nodes}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: simkivo-nodes}
+subjects: [{kind: ServiceAccount, name: simkivo, namespace: simkivo}]

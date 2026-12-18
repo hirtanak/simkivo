@@ -1,4 +1,4 @@
-"""What is this cluster? Read-only discovery for connecting an existing Slurm or PBS cluster.
+"""What is this cluster? Read-only discovery for connecting an existing Slurm, PBS or Kubernetes cluster.
 
 `probe()` connects with a transport configuration that is not registered yet and reports either the
 host key to confirm, why the connection failed, or the scheduler with its queues, node sizes and
@@ -19,7 +19,8 @@ from typing import Any
 
 import asyncssh
 
-from .config import SSHTransportConfig, TransportConfig
+from .adapters.kubernetes import cpu_count, kubectl, memory_mb
+from .config import KubeAccess, SSHTransportConfig, TransportConfig
 from .transport import LocalTransport, SSHTransport, Transport, TransportError
 
 PROBE_TIMEOUT_S = 45.0
@@ -31,7 +32,9 @@ _MODULES = re.compile(r"mpi|openfoam|hpcx", re.IGNORECASE)
 
 
 class DiscoverError(RuntimeError):
-    pass
+    def __init__(self, message: str, schedulers: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.schedulers = schedulers or []  # what the host has, when one of them could not be read
 
 
 @dataclass
@@ -49,6 +52,22 @@ class Queue:
 
 
 @dataclass
+class KubeInfo:
+    """What the kubeconfig on this host reaches. Values the account may not read are None."""
+    context: str = ""
+    namespace: str = ""
+    contexts: list[str] = field(default_factory=list)
+    claims: list[str] = field(default_factory=list)  # bound ReadWriteMany PVCs of the namespace
+    nodes: int | None = None  # Ready and schedulable
+    cpus_per_node: int | None = None  # the smallest node; hardware threads where it has SMT
+    memory_mb: int | None = None
+    arch: str | None = None
+    denied: list[str] = field(default_factory=list)  # rights that jobs need and the account lacks
+    uid: int | None = None  # of the login user: owns the job directories
+    gid: int | None = None
+
+
+@dataclass
 class Discovery:
     scheduler: str
     version: str
@@ -60,6 +79,8 @@ class Discovery:
     openfoam: list[str] = field(default_factory=list)  # OPENFOAM_ROOT candidates seen from this host
     accounts: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    schedulers: list[str] = field(default_factory=list)  # all that this host can submit to
+    kubernetes: KubeInfo | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -174,28 +195,113 @@ def parse_modules(text: str) -> list[str]:
     return sorted(n for n in names if _MODULES.search(n) and not n.endswith("/"))[:60]
 
 
-async def discover(t: Transport, scheduler: str | None = None) -> Discovery:
-    """Ask the scheduler about itself. `scheduler` (slurm | pbs) is needed only to insist on one."""
+NAMES = {"slurm": "Slurm", "pbs": "PBS", "kubernetes": "Kubernetes"}
+KUBE_RIGHTS = ("create jobs.batch", "get jobs.batch", "delete jobs.batch", "list pods", "delete pods")
+
+
+def kube_nodes(text: str) -> list[dict[str, Any]]:
+    """The nodes of `kubectl get nodes -o json` that can take a job now."""
+    out = []
+    for n in json.loads(text).get("items", []):
+        ready = any(c["type"] == "Ready" and c["status"] == "True" for c in n["status"].get("conditions", []))
+        closed = n["spec"].get("unschedulable") or any(
+            x.get("effect") in ("NoSchedule", "NoExecute") for x in n["spec"].get("taints", []))
+        if ready and not closed:
+            a = n["status"]["allocatable"]
+            out.append({"cpus": int(cpu_count(a["cpu"])), "mb": memory_mb(a["memory"]),
+                        "arch": n["status"].get("nodeInfo", {}).get("architecture", "")})
+    return out
+
+
+def insecure_kubeconfig(view: dict[str, Any]) -> bool:
+    return any(c["cluster"].get("insecure-skip-tls-verify") for c in view.get("clusters") or [])
+
+
+async def discover_kubernetes(t: Transport, access: KubeAccess) -> tuple[str, KubeInfo, list[str]]:
+    """Version, what is there, warnings."""
+    async def ask(cmd: str):
+        return await t.run(cmd, check=False)
+
+    view_cmd = kubectl(access, namespaced=False) + " config view -o json"
+    view = await ask(view_cmd)
+    try:
+        conf = json.loads(view.stdout)
+    except ValueError as e:
+        raise DiscoverError((view.stderr.strip() or "kubectl gave no configuration").splitlines()[-1]) from e
+    contexts = {c["name"]: c.get("context", {}) for c in conf.get("contexts") or []}
+    context = access.context or conf.get("current-context") or ""
+    if context not in contexts:
+        raise DiscoverError(f"the kubeconfig has no context {context!r} (it has: {', '.join(contexts) or 'none'})"
+                            if context else "kubectl has no current context on this host: give the kubeconfig file")
+    cluster = contexts[context].get("cluster")
+    if insecure_kubeconfig({"clusters": [c for c in conf.get("clusters") or [] if c["name"] == cluster]}):
+        raise DiscoverError("the kubeconfig turns off certificate checks (insecure-skip-tls-verify): give it the "
+                            "cluster's CA certificate instead")
+    access = access.model_copy(update={"context": context,
+                                       "namespace": access.namespace or contexts[context].get("namespace") or "default"})
+    k = kubectl(access)
+    version, pvcs, nodes, ids, *rights = await asyncio.gather(
+        ask(f"{k} version -o json"), ask(f"{k} get pvc -o json"),
+        ask(f"{kubectl(access, namespaced=False)} get nodes -o json"), ask("id -u; id -g"),
+        *(ask(f"{k} auth can-i {r}") for r in KUBE_RIGHTS))
+    server = (json.loads(version.stdout or "{}")).get("serverVersion")
+    if version.returncode or not server:
+        raise DiscoverError((version.stderr.strip() or "the Kubernetes API did not answer").splitlines()[-1][:300])
+    info = KubeInfo(context=context, namespace=access.namespace, contexts=sorted(contexts))
+    info.denied = [r for r, out in zip(KUBE_RIGHTS, rights, strict=True) if out.stdout.strip() != "yes"]
+    warnings = [f"the account may not {', '.join(info.denied)} in namespace {info.namespace}"] if info.denied else []
+    if pvcs.returncode == 0:
+        info.claims = sorted(p["metadata"]["name"] for p in json.loads(pvcs.stdout)["items"]
+                             if p["status"].get("phase") == "Bound" and "ReadWriteMany" in p["spec"]["accessModes"])
+        if not info.claims:
+            warnings.append(f"namespace {info.namespace} has no bound ReadWriteMany volume claim: jobs need the "
+                            "shared directory of this host as one")
+    if nodes.returncode == 0:
+        ready = kube_nodes(nodes.stdout)
+        info.nodes = len(ready)
+        if ready:
+            info.cpus_per_node, info.memory_mb = min(n["cpus"] for n in ready), min(n["mb"] for n in ready)
+            info.arch = ", ".join(sorted({n["arch"] for n in ready}))
+        else:
+            warnings.append("no node is Ready and open for jobs now: jobs will wait")
+    who = ids.stdout.split()
+    if len(who) == 2 and who[0] != "0":
+        info.uid, info.gid = int(who[0]), int(who[1])
+    return f"Kubernetes {server['gitVersion']}", info, warnings
+
+
+async def discover(t: Transport, scheduler: str | None = None, access: KubeAccess | None = None) -> Discovery:
+    """Ask the scheduler about itself. `scheduler` is needed only to insist on one; `access` says
+    which kubeconfig, context and namespace to look at (default: kubectl's own)."""
     async def ask(cmd: str) -> str:
         # login profiles may print: keep what follows the marker
         r = await t.run(f"echo {_MARK}; {cmd}", check=False)
         return r.stdout.split(f"{_MARK}\n", 1)[-1]
 
     out = await ask("hostname; uname -m; (. /etc/os-release 2>/dev/null; echo \"$PRETTY_NAME\"); "
-                    "for c in sbatch sinfo qsub pbsnodes; do command -v $c >/dev/null && echo has:$c; done; true")
+                    "for c in sbatch sinfo qsub pbsnodes kubectl; do command -v $c >/dev/null && echo has:$c; done; true")
     lines = out.splitlines()
     host, arch, os_name = (lines + ["", "", ""])[:3]
     has = {ln[4:] for ln in lines if ln.startswith("has:")}
     # Slurm first: its PBS wrappers also provide qsub and pbsnodes
-    found = [s for s, need in (("slurm", {"sbatch", "sinfo"}), ("pbs", {"qsub", "pbsnodes"})) if need <= has]
+    found = [s for s, need in (("slurm", {"sbatch", "sinfo"}), ("pbs", {"qsub", "pbsnodes"}),
+                                  ("kubernetes", {"kubectl"})) if need <= has]
     if not found:
-        raise DiscoverError(f"neither Slurm (sbatch, sinfo) nor PBS (qsub, pbsnodes) is on the PATH of a "
-                            f"login shell on {host}. Is this the login or scheduler node?")
+        raise DiscoverError(f"neither Slurm (sbatch, sinfo) nor PBS (qsub, pbsnodes) nor kubectl is on the PATH "
+                            f"of a login shell on {host}. Is this the login or scheduler node?")
     kind = scheduler or found[0]
     if kind not in found:
-        raise DiscoverError(f"{host} runs {found[0].replace('pbs', 'PBS').replace('slurm', 'Slurm')}, not "
-                            f"{kind.replace('pbs', 'PBS').replace('slurm', 'Slurm')}")
-    d = Discovery(kind, "", host, arch, os_name)
+        raise DiscoverError(f"{host} has {' and '.join(NAMES[s] for s in found)}, not {NAMES[kind]}")
+    if "slurm" in found and kind != "pbs":
+        found = [s for s in found if s != "pbs"]  # Slurm's wrappers, not a PBS server
+    d = Discovery(kind, "", host, arch, os_name, schedulers=found)
+    if kind == "kubernetes":
+        try:
+            d.version, d.kubernetes, d.warnings = await discover_kubernetes(t, access or KubeAccess())
+        except DiscoverError as e:
+            e.schedulers = found
+            raise
+        return d
     if kind == "slurm":
         version, rows, accounts = await asyncio.gather(
             ask("sinfo --version"), ask(SINFO),
@@ -323,7 +429,7 @@ def _hint(e: BaseException) -> str:
 
 
 async def probe(cfg: TransportConfig, scheduler: str | None = None,
-                transport: Transport | None = None) -> dict[str, Any]:
+                transport: Transport | None = None, access: KubeAccess | None = None) -> dict[str, Any]:
     """{"status": "ok", "discovery"} | {"status": "host_key", "host_key"} | {"status": "error", ...}."""
     if transport is None:
         transport = (SSHTransport(host=cfg.host, user=cfg.user, port=cfg.port, key_file=cfg.key_file,
@@ -333,7 +439,7 @@ async def probe(cfg: TransportConfig, scheduler: str | None = None,
 
     async def work() -> dict[str, Any]:
         try:
-            return {"status": "ok", "discovery": (await discover(transport, scheduler)).to_dict()}
+            return {"status": "ok", "discovery": (await discover(transport, scheduler, access)).to_dict()}
         except TransportError as e:
             # no known_hosts file yet counts as an unknown key
             if isinstance(cfg, SSHTransportConfig) and cfg.strict_host_key and (
@@ -350,6 +456,6 @@ async def probe(cfg: TransportConfig, scheduler: str | None = None,
                 "hint": "Check the host name, port, VPN and firewall."}
     except (TransportError, DiscoverError, OSError, asyncssh.Error, ValueError) as e:
         return {"status": "error", "error": str(e).splitlines()[0] if str(e) else type(e).__name__,
-                "hint": _hint(e)}
+                "hint": _hint(e), "schedulers": getattr(e, "schedulers", [])}
     finally:
         await transport.close()

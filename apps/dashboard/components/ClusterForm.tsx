@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Status, { type Tone } from "@/components/Status";
+import { suggest } from "@/components/TabComplete";
 import { api } from "@/lib/api";
 
 interface Queue {
@@ -34,6 +35,12 @@ export const SCHEDULER: Record<string, string> = { slurm: "Slurm", pbs: "PBS", k
 type Form = typeof EMPTY;
 // filled in from one scheduler, wrong for another on the same host
 const FROM_SCHEDULER = { queue: "", tasks: "", nodes: "", account: "", options: "", openfoam: "", modules: "" };
+
+// what Tab completes besides the values of the connected clusters; the other placeholders are only examples
+const USUAL: Partial<Record<keyof Form, string[]>> = {
+  kubeconfig: ["~/.kube/simkivo.yaml"], namespace: ["simkivo"], mount_path: ["/shared/k8s"], mpirun: ["--bind-to core"],
+  setup: ["source /etc/profile.d/modules.sh"],
+};
 
 const lines = (t: string) => t.split("\n").map((x) => x.trim()).filter(Boolean);
 const num = (t: string) => (t.trim() ? Number(t) : null);
@@ -118,7 +125,9 @@ function withKube(f: Form, k: Kube, arch: string): Form {
 
 /** Connect an existing Slurm, PBS or Kubernetes cluster over SSH, or edit one connected here: test the login,
     confirm its host key, then fill the settings from what the scheduler reports. */
-export default function ClusterForm({ edit, onCancel, onDone }: { edit?: string; onCancel: () => void; onDone: () => void }) {
+export default function ClusterForm({ edit, clusters = [], onCancel, onDone }: {
+  edit?: string; clusters?: string[]; onCancel: () => void; onDone: () => void;
+}) {
   const [f, setF] = useState<Form>(EMPTY);
   const [base, setBase] = useState<Config>({});
   const [probe, setProbe] = useState<Probe | null>(null);
@@ -131,6 +140,23 @@ export default function ClusterForm({ edit, onCancel, onDone }: { edit?: string;
     if (edit) api<{ config: Config }>(`/clusters/${edit}/config`)
       .then((r) => { setBase(r.config); setF(fromConfig(edit, r.config)); }).catch((e) => setError(String(e)));
   }, [edit]);
+
+  // settings of the clusters already here, to complete from
+  const [used, setUsed] = useState<Form[]>([]);
+  const names = clusters.filter((c) => c !== edit).join(" ");
+  useEffect(() => {
+    let on = true;
+    Promise.all(names.split(" ").filter(Boolean).map((c) => api<{ config: Config }>(`/clusters/${c}/config`)
+      .then((r) => [fromConfig(c, r.config)], () => []))).then((r) => { if (on) setUsed(r.flat()); });
+    return () => { on = false; };
+  }, [names]);
+  const completions = (k: keyof Form) => {
+    if (k === "name") return suggest([]);  // a new cluster needs a name of its own
+    const all = [...(USUAL[k] ?? []), EMPTY[k], ...used.flatMap((u) => u[k].split("\n"))];
+    if (k === "options") all.push(...(f.scheduler === "pbs" ? ["-l place=scatter:excl"] : ["--exclusive"]));
+    // names only: a value may be meant for that cluster alone
+    return suggest(k === "env" ? all.map((l) => l.slice(0, l.indexOf("=") + 1)) : all);
+  };
 
   const set = (k: keyof Form) => (e: { target: { value: string } }) => {
     setF({ ...f, [k]: e.target.value });
@@ -189,9 +215,9 @@ export default function ClusterForm({ edit, onCancel, onDone }: { edit?: string;
     : probe.status === "ok" ? ["good", "Connected"] : unread ? ["warning", "Connected, Kubernetes not read"] : probe.status === "error" ? ["critical", "Connection failed"]
     : probe.host_key.changed ? ["critical", "Host key changed"] : ["warning", "Confirm the host key"];
   const input = (k: keyof Form, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) =>
-    <label className="field">{label}<input value={f[k]} onChange={set(k)} {...props} /></label>;
+    <label className="field">{label}<input value={f[k]} onChange={set(k)} {...completions(k)} {...props} /></label>;
   const area = (k: keyof Form, label: string, placeholder: string) =>
-    <label className="field">{label}<textarea rows={3} cols={34} value={f[k]} onChange={set(k)} placeholder={placeholder} /></label>;
+    <label className="field">{label}<textarea rows={3} cols={34} value={f[k]} onChange={set(k)} placeholder={placeholder} {...completions(k)} /></label>;
 
   return (
     <div className="card stack" style={{ gap: 12 }}>
@@ -270,7 +296,7 @@ export default function ClusterForm({ edit, onCancel, onDone }: { edit?: string;
               {input("image", "Job image (OpenFOAM and Open MPI)", { size: 38, placeholder: "registry.example.com/simkivo-solver:0.7.3" })}
               {input("pvc", "Shared volume claim", { list: "cf-claims" })}
               <datalist id="cf-claims">{claims.map((m) => <option key={m} value={m} />)}</datalist>
-              <label className="field">Its directory on this host<input value={f.mount_path} onChange={setMount} placeholder="/shared/k8s"
+              <label className="field">Its directory on this host<input value={f.mount_path} onChange={setMount} {...completions("mount_path")} placeholder="/shared/k8s"
                 title="Jobs see the volume at the same path" /></label>
               {input("uid", "Run as user ID", { style: { width: 90 }, inputMode: "numeric" })}
               {input("gid", "Group ID", { style: { width: 90 }, inputMode: "numeric" })}

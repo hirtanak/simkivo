@@ -644,6 +644,75 @@ test("clusters: a changed host key cannot be trusted here; editing keeps setting
   expect(errors).toEqual([]);
 });
 
+test("clusters: Tab completes what is typed, and only that", async ({ page }) => {
+  const api = new MockApi();
+  api.role = "admin";
+  api.clusterConfig = { scheduler: "kubernetes", transport: { type: "ssh", host: "submit.example.com", user: "alice", port: 2222 }, workdir_root: "/shared/k8s/jobs",
+    solvers_root: "/shared/k8s/solvers", defaults: { walltime: "04:00:00" }, env: { API_TOKEN: "private" },
+    kubernetes: { kubeconfig: "~/.kube/other.yaml", image: "localhost/simkivo-solver:1", pvc: "shared", mount_path: "/shared/k8s" } };
+  const host = { host: "login1", arch: "x86_64", os: "Rocky Linux 9", modules: [], openfoam: [], accounts: [], schedulers: ["kubernetes"], warnings: [] };
+  api.probes = [{ status: "ok", discovery: { ...host, scheduler: "kubernetes", version: "Kubernetes v1.37.4", queues: [],
+    kubernetes: { context: "sim", namespace: "simkivo", contexts: ["sim"], claims: ["data-a", "data-b"], nodes: 2, cpus_per_node: 16, memory_mb: 61440,
+      arch: "amd64", denied: [], uid: 1001, gid: 1001 } } }];
+  const errors = await open(page, api, "/clusters");
+  await page.getByRole("button", { name: "Connect cluster" }).click();
+  const tab = async (label: string | RegExp, typed: string) => {
+    const box = page.getByLabel(label, { exact: typeof label === "string" });
+    await box.fill("");
+    await box.pressSequentially(typed);
+    await box.press("Tab");
+    return box;
+  };
+  await expect(page.getByLabel("Login node")).toHaveAttribute("data-complete", /submit/);  // the clusters' settings are in
+  // a value of a connected cluster; the cursor stays, and the next Tab moves on
+  const login = await tab("Login node", "sub");
+  await expect(login).toHaveValue("submit.example.com");
+  await expect(login).toBeFocused();
+  await login.press("Tab");
+  await expect(page.getByLabel("User", { exact: true })).toBeFocused();
+  // nothing typed: Tab passes by, also where a longer value is known
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("User", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("Port", { exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("Port", { exact: true })).toHaveValue("22");
+  await (await tab("User", "a")).press("Tab");
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(page.getByText("Kubernetes v1.37.4 on login1")).toBeVisible();
+
+  const dir = page.getByLabel(/^Its directory/);
+  await dir.pressSequentially("/");
+  await expect(page.locator(".tab-hint")).toHaveText("Tab /shared/k8s");
+  await dir.press("Tab");
+  await expect(dir).toHaveValue("/shared/k8s");
+  await expect(page.getByLabel(/^Job directory/)).toHaveValue("/shared/k8s/jobs");  // as if it had been typed
+  await expect(await tab(/^Job image/, "lo")).toHaveValue("localhost/simkivo-solver:1");
+  // several candidates: what they share, then Tab moves on
+  const claim = await tab(/^Shared volume claim/, "d");
+  await expect(claim).toHaveValue("data-");
+  await claim.press("Tab");
+  await expect(claim).not.toBeFocused();
+  await expect(await tab(/^Kubeconfig/, "~/.kube/s")).toHaveValue("~/.kube/simkivo.yaml");
+  // no candidate
+  await expect(await tab(/^OpenFOAM/, "/x")).toHaveValue("/x");
+  // a textarea completes its line; environment variables by name, never another cluster's value
+  await page.getByText("More settings").click();
+  await expect(await tab(/^Environment variables/, "A=1\nAPI")).toHaveValue("A=1\nAPI_TOKEN=");
+  expect(await page.content()).not.toContain("private");
+
+  // the other forms of the page
+  await page.getByRole("button", { name: "New Azure CycleCloud server" }).click();
+  await expect(await tab("Name", "l")).toHaveValue("lab");
+  await page.getByRole("button", { name: "Access" }).first().click();
+  await page.getByRole("radio", { name: "Only the members below" }).first().check();
+  const member = page.getByLabel("Member name").first();
+  const login1 = await page.locator(`datalist[id="${await member.getAttribute("list")}"] option`).first().getAttribute("value");
+  await member.pressSequentially(login1!.slice(0, -1));
+  await member.press("Tab");
+  await expect(member).toHaveValue(login1!);
+  expect(errors).toEqual([]);
+});
+
 test("clusters: states are shown in color and words: connection, check, test job", async ({ page }) => {
   const api = new MockApi();
   api.role = "admin";

@@ -1,5 +1,6 @@
 "use client";
 
+import { suggest } from "@/components/TabComplete";
 import type { JsonSchema } from "@/lib/api";
 
 type Value = Record<string, unknown>;
@@ -137,5 +138,6 @@ function Scalar({ s, v, onChange }: { s: JsonSchema; v: unknown; onChange: (v: u
   if (s.type === "boolean") {
     return <input type="checkbox" checked={Boolean(v)} onChange={(e) => onChange(e.target.checked)} />;
   }
-  return <input type="text" value={String(v ?? "")} onChange={(e) => onChange(e.target.value)} />;
+  return <input type="text" value={String(v ?? "")} onChange={(e) => onChange(e.target.value)}
+                {...suggest([typeof s.default === "string" ? s.default : null])} />;
 }

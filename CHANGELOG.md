@@ -6,6 +6,7 @@
 
 - **Kubernetes as a third kind of cluster** next to Slurm and PBS, for runs of one node: runs, studies (a trial of several designs becomes one indexed Job), logs, results, cancelling, walltime and the test job work as on the others. Simkivo logs in to a submission host over SSH and runs `kubectl` there; the host and the jobs share a ReadWriteMany volume at the same path. Nothing of Simkivo stays running in the cluster.
 - **Connect cluster** (was *Connect Slurm / PBS cluster*) finds Slurm, PBS and `kubectl` on the host and lets you choose when there are several (**Use Kubernetes** next to the result). For Kubernetes it reads the context, namespace, shared volume claims, node sizes and missing rights. `simkivo discover` has `--scheduler`, `--kubeconfig`, `--context` and `--namespace`.
+- **Tab completes** in the text boxes of the Clusters page: type the first letters and press Tab, as in a shell. It knows the usual defaults, what the host reports and the settings of the clusters already connected. With nothing typed, Tab moves on as usual.
 - `infra/k8s`: the job image (Dockerfile; no image is published), a namespace with a least-privilege account, and a kind cluster for development. Jobs run as an ordinary user without capabilities or access to the Kubernetes API.
 - A waiting run shows what the cluster says it waits for (no node fits, the image cannot be pulled).
 - The integration workflow runs the test job, a crash box and a short OpenFOAM case on kind too.
@@ -16,6 +17,7 @@
 
 - **Slurm、PBS に続く 3 種類目のクラスタとして Kubernetes に対応**。1 ノードに収まるランが対象。ラン、スタディ（複数の設計のトライアルは 1 つの Indexed Job になる）、ログ、結果、中止、制限時間、Test job を、ほかのクラスタと同じように使える。Simkivo は投入用ホストに SSH で入り、そこで `kubectl` を実行する。投入用ホストとジョブは、ReadWriteMany のボリュームを同じパスで共有する。クラスタの中に Simkivo のプログラムは常駐しない。
 - **Connect cluster**（旧 *Connect Slurm / PBS cluster*）は、ホストにある Slurm、PBS、`kubectl` を検出し、複数あれば選べる（接続結果の下の **Use Kubernetes**）。Kubernetes では、コンテキスト、namespace、共有ボリュームの PVC、ノードの大きさ、足りない権限を読み取る。`simkivo discover` に `--scheduler`、`--kubeconfig`、`--context`、`--namespace` を追加した。
+- Clusters 画面の入力欄で **Tab キーの補完**に対応。シェルと同じように、先頭の文字を入力して Tab を押す。候補は、よく使う既定値、接続先から読み取った値、登録済みのクラスタの設定。何も入力していなければ、Tab は今までどおり次の欄へ移る。
 - `infra/k8s`：ジョブのイメージ（Dockerfile。イメージは公開しない）、必要最小限の権限のアカウントと namespace、開発用の kind クラスタ。ジョブは一般ユーザーとして動き、特権も Kubernetes の API へのアクセスもない。
 - 待機中のランに、クラスタが示す待機の理由（入るノードがない、イメージを取得できない）を表示する。
 - 統合テストのワークフローで、Test job、クラッシュボックス、短い OpenFOAM の計算を kind でも流す。

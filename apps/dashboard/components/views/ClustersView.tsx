@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import ClusterForm, { SCHEDULER } from "@/components/ClusterForm";
 import Status, { type Tone } from "@/components/Status";
 import SchemaForm from "@/components/SchemaForm";
+import TabComplete, { suggest } from "@/components/TabComplete";
 import {
   api, me, openTerminal, useTerminalConfig, type CloudCheck, type CloudPlan, type CloudProvisionerInfo,
   type CloudServer, type Cluster, type JsonSchema, type Operation, type TerminalSessionInfo,
@@ -89,7 +90,7 @@ export default function ClustersView() {
   }
 
   return (
-    <div className="stack">
+    <TabComplete><div className="stack">
       <div className="page-head">
         <div>
           <h1>Clusters</h1>
@@ -97,6 +98,7 @@ export default function ClustersView() {
             From <code>clusters.yaml</code>, added here, or created in a cloud. The check runs on the login node in the
             job environment; <b>Test job</b> checks the compute nodes. Cloud clusters get the solvers when they are created; use <b>Deploy solvers</b> on
             other clusters before their first job (or after updating Simkivo).
+            {admin && <> In the text boxes, type the first letters and press <kbd>Tab</kbd> to complete.</>}
           </p>
         </div>
         {admin && <div className="row">
@@ -138,7 +140,7 @@ export default function ClustersView() {
                        method: "POST", body: JSON.stringify({ name, spec }) }))} />
       )}
       {panel?.kind === "connect" && (
-        <ClusterForm key={panel.edit ?? ""} edit={panel.edit} onCancel={() => setPanel(null)}
+        <ClusterForm key={panel.edit ?? ""} edit={panel.edit} clusters={clusters?.map((c) => c.name)} onCancel={() => setPanel(null)}
                      onDone={() => { setPanel(null); reload(); }} />
       )}
 
@@ -191,7 +193,7 @@ export default function ClustersView() {
                      onEdit={admin ? () => { setPanel({ kind: "connect", edit: c.name }); window.scrollTo({ top: 0 }); } : undefined}
                      onOperation={(o) => start(o)} />
       ))}
-    </div>
+    </div></TabComplete>
   );
 }
 
@@ -340,7 +342,8 @@ function CloudWizard({ what, prov, server, servers = [], scheduler, also, onCanc
           : `New ${prov.title} ${scheduler ? SCHED[scheduler] + " " : ""}cluster on ${host?.name}`}</h2>
         <button className="ghost" onClick={onCancel}>Close</button>
       </div>
-      <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} maxLength={21} /></label>
+      <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} maxLength={21}
+        {...suggest([what === "server" ? "lab" : `${host?.name ?? "c"}-${scheduler ?? "slurm"}`])} /></label>
       {what === "cluster" && !server && ready.length > 1 && (
         <label className="field">Server
           <select value={serverName} onChange={(e) => setServerName(e.target.value)} aria-label="Server">

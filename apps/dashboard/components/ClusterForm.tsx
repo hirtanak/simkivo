@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Status, { type Tone } from "@/components/Status";
 import { api } from "@/lib/api";
 
 interface Queue {
@@ -90,6 +91,7 @@ export default function ClusterForm({ edit, onCancel, onDone }: { edit?: string;
   const [base, setBase] = useState<Config>({});
   const [probe, setProbe] = useState<Probe | null>(null);
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [error, setError] = useState("");
   const found = probe?.status === "ok" ? probe.discovery : null;
 
@@ -108,7 +110,10 @@ export default function ClusterForm({ edit, onCancel, onDone }: { edit?: string;
     try { await work(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }
   const connect = () => attempt(async () => {
-    const r = await api<Probe>("/cluster-connect/probe", { method: "POST", body: JSON.stringify({ transport: transport(f, base) }) });
+    setProbe(null); setTesting(true);
+    const r = await api<Probe>("/cluster-connect/probe", { method: "POST", body: JSON.stringify({ transport: transport(f, base) }) })
+      .catch((e): Probe => ({ status: "error", error: e instanceof Error ? e.message : String(e), hint: "" }))
+      .finally(() => setTesting(false));
     setProbe(r);
     if (r.status !== "ok") return;
     const d = r.discovery;
@@ -129,6 +134,9 @@ export default function ClusterForm({ edit, onCancel, onDone }: { edit?: string;
   });
 
   const key = probe?.status === "host_key" ? probe.host_key : null;
+  const [tone, word]: [Tone, string] = testing ? ["busy", "Connecting…"] : !probe ? ["neutral", "Not tested"]
+    : probe.status === "ok" ? ["good", "Connected"] : probe.status === "error" ? ["critical", "Connection failed"]
+    : probe.host_key.changed ? ["critical", "Host key changed"] : ["warning", "Confirm the host key"];
   const input = (k: keyof Form, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) =>
     <label className="field">{label}<input value={f[k]} onChange={set(k)} {...props} /></label>;
   const area = (k: keyof Form, label: string, placeholder: string) =>
@@ -140,17 +148,20 @@ export default function ClusterForm({ edit, onCancel, onDone }: { edit?: string;
         <h2 style={{ margin: 0 }}>{edit ? `Edit ${edit}` : "Connect a Slurm or PBS cluster"}</h2>
         <button className="ghost" onClick={onCancel}>Close</button>
       </div>
-      <div className="row" style={{ gap: 12, alignItems: "flex-end" }}>
+      <div className="row" style={{ gap: 12, alignItems: "flex-start" }}>
         {input("host", "Login node", { placeholder: "hpc.example.com" })}
         {input("user", "User")}
         {input("port", "Port", { style: { width: 70 }, inputMode: "numeric" })}
         {input("key_file", "Key file on the server (empty: ssh-agent)", { size: 26 })}
         {input("jump_host", "Jump host (optional)", { placeholder: "user@bastion:22" })}
-        <button className={found ? "" : "primary"} disabled={busy || !f.host.trim() || !f.user.trim()} onClick={connect}>
-          {busy ? "Working…" : "Test connection"}</button>
+        <div className="stack" style={{ gap: 4, paddingTop: 22 }}>{/* level with the inputs, under their labels */}
+          <button className={probe ? "" : "primary"} data-tone={probe ? tone : undefined}
+                  disabled={busy || !f.host.trim() || !f.user.trim()} onClick={connect}>Test connection</button>
+          <span role="status"><Status tone={tone}>{word}</Status></span>
+        </div>
       </div>
       {key && (
-        <div className="stack" role="alert" style={{ gap: 8 }}>
+        <div className="stack notice" data-tone={tone} role="alert" style={{ gap: 8 }}>
           {key.changed
             ? <span className="error">The key of {key.host} is not the one in known_hosts. Find out why (reinstalled, or another machine
                 answering) and remove the old entry on the server with <code>ssh-keygen -R</code> before connecting.</span>
@@ -161,10 +172,10 @@ export default function ClusterForm({ edit, onCancel, onDone }: { edit?: string;
             The fingerprint matches: trust this host</button></div>}
         </div>
       )}
-      {probe?.status === "error" && <p className="error" role="alert" style={{ margin: 0 }}>{probe.error}{probe.hint && <><br />{probe.hint}</>}</p>}
+      {probe?.status === "error" && <p className="notice" data-tone="critical" role="alert" style={{ margin: 0 }}><b>{probe.error}</b>{probe.hint && <><br />{probe.hint}</>}</p>}
       {found && (
-        <p style={{ margin: 0 }}><b>Connected.</b> {found.version} on {found.host} ({found.os}, {found.arch}).
-          {found.warnings.map((w) => <span key={w} className="error"> {w}</span>)}</p>
+        <p className="notice" data-tone={found.warnings.length ? "warning" : "good"} style={{ margin: 0 }}><b>Connected.</b> {found.version} on {found.host} ({found.os}, {found.arch}).
+          {found.warnings.map((w) => <span key={w}><br />{w}</span>)}</p>
       )}
 
       {(found || edit) && (

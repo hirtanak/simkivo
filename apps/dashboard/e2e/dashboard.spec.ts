@@ -545,9 +545,12 @@ test("clusters: connect a Slurm cluster: confirm the host key, settings from the
   await page.getByLabel("User", { exact: true }).fill("alice");
   await page.getByRole("button", { name: "Test connection" }).click();
   await expect(page.getByText("SHA256:abc")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("Confirm the host key");
   await expect(page.getByRole("button", { name: "Add cluster", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: /trust this host/ }).click();
   await expect(page.getByText("slurm 24.05 on login1")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("Connected");
+  await expect(page.getByRole("button", { name: "Test connection" })).toHaveAttribute("data-tone", "good");
   expect(api.calls.find((c) => c.path === "/cluster-connect/trust")!.body).toMatchObject({ fingerprint: "SHA256:abc" });
   await expect(page.getByLabel("MPI ranks per node")).toHaveValue("8");
   // a queue with a time limit brings its node size and shortens the walltime
@@ -592,5 +595,51 @@ test("clusters: a changed host key cannot be trusted here; editing keeps setting
   await page.getByRole("button", { name: "Test job" }).last().click();
   await expect(page.getByText("Test job").first()).toBeVisible();
   expect(api.calls.some((c) => c.path === "/clusters/lab-pbs/test-job")).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("clusters: states are shown in color and words: connection, check, test job", async ({ page }) => {
+  const api = new MockApi();
+  api.role = "admin";
+  const cluster = (name: string, more = {}) => ({ name, scheduler: "slurm", provider: "onprem", source: "db", description: "", host: "h",
+    defaults: {}, price_per_core_hour: null, max_tasks_per_node: 4, cloud_status: null, changed_at: "2026-12-01T09:00:00+00:00", ...more });
+  api.cloudClusters.push(cluster("c-good", { last_check: { at: NOW_ISO, fail: 0, warn: 1 } }), cluster("c-bad", { last_check: { at: NOW_ISO, fail: 2, warn: 0 } }),
+    cluster("c-edited", { changed_at: "2026-12-01T11:00:00+00:00" }));
+  const op = (target: string) => ({ id: target, action: "test_cluster", target, state: "succeeded", error: null, created_at: NOW_ISO,
+    steps: [{ step: "openfoam", state: "skipped", detail: "not found" }] });
+  api.operations.push(op("c-good"), op("c-edited"));
+  api.probes = [{ status: "error", error: "Permission denied", hint: "Add its public key" }];
+  const errors = await open(page, api, "/clusters");
+  const card = (name: string) => page.locator(".card", { has: page.getByRole("heading", { name, exact: true }) });
+  // a passed test job outweighs a warning of the login-node check
+  await expect(card("c-good")).toHaveAttribute("data-tone", "good");
+  await expect(card("c-good")).toContainText("Check: 1 warning");
+  await expect(card("c-good")).toContainText("Test job passed");
+  await expect(card("c-bad")).toHaveAttribute("data-tone", "critical");
+  await expect(card("c-bad")).toContainText("Check: 2 failed");
+  // the test job ran before the settings changed: it says nothing now
+  await expect(card("c-edited")).toHaveAttribute("data-tone", "neutral");
+  await expect(card("c-edited")).toContainText("Not checked");
+  await expect(card("c-edited")).not.toContainText("Test job passed");
+  api.checkItems = [{ name: "ssh", status: "ok", detail: "" }];
+  await card("c-bad").getByRole("button", { name: "Run check" }).click();
+  await expect(card("c-bad")).toHaveAttribute("data-tone", "good");
+  await expect(card("c-bad")).toContainText("Check passed");
+
+  await page.getByRole("button", { name: "Connect Slurm / PBS cluster" }).click();
+  const status = page.getByRole("status");
+  await expect(status).toHaveText("Not tested");
+  await page.getByLabel("Login node").fill("h");
+  await page.getByLabel("User", { exact: true }).fill("u");
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(status).toHaveText("Connection failed");
+  await expect(page.getByRole("button", { name: "Test connection" })).toHaveAttribute("data-tone", "critical");
+  if (process.env.SHOTS) for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.screenshot({ path: `${process.env.SHOTS}/${scheme}.png`, fullPage: true });
+  }
+  // another login: the old result no longer applies
+  await page.getByLabel("User", { exact: true }).fill("v");
+  await expect(status).toHaveText("Not tested");
   expect(errors).toEqual([]);
 });

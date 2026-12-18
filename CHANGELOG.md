@@ -12,6 +12,7 @@
 - `simkivo discover USER@HOST` shows the same findings on the command line.
 - **Fixed**: jobs with `modules` failed with `module: command not found` when the login node has no environment modules; the job now loads them from `/etc/profile.d` itself.
 - **Changed**: `simkivo check` reports a missing MPI or OpenFOAM on the login node as a warning, no longer as a failure: compute nodes may have them. Use the test job to decide.
+- **States in color and words on the Clusters page**: green = works, red = failed, amber = look at it, blue = under way, grey = not checked or stopped on purpose, always with an icon and text. They cover the connection test (button and message), the last check and test job of each cluster (its card's edge), operations and cloud servers. The last check is kept until the settings change or the server restarts (`last_check`, `changed_at` in `GET /api/clusters`).
 - API: `POST /api/cluster-connect/probe`, `POST /api/cluster-connect/trust`, `POST /api/clusters/{name}/test-job`. No migration.
 
 **日本語**
@@ -24,6 +25,7 @@
 - `simkivo discover USER@HOST` で、同じ検出結果をコマンドで表示する。
 - **修正**：ログインノードに environment modules がないと、`modules` を指定したジョブが `module: command not found` で失敗していた。ジョブの中で `/etc/profile.d` から読み込むようにした。
 - **変更**：`simkivo check` は、ログインノードに MPI や OpenFOAM がないことを失敗ではなく警告とする。計算ノードにはある場合があるため。使えるかどうかは Test job で判断する。
+- **Clusters 画面の状態を色と文字で表示する**：緑は正常、赤は失敗、黄は要確認、青は処理中、灰は未確認または意図した停止。必ずアイコンと文字を添える。対象は、接続テスト（ボタンとメッセージ）、各クラスタの最後の診断と Test job（カードの左端）、操作の履歴、クラウドのサーバー。最後の診断結果は、設定を変えるかサーバーを再起動するまで残る（`GET /api/clusters` の `last_check`、`changed_at`）。
 - API：`POST /api/cluster-connect/probe`、`POST /api/cluster-connect/trust`、`POST /api/clusters/{name}/test-job`。マイグレーションはない。
 
 ## 0.7.1 — warnings and proposals for trajectory programs, GP baseline fix

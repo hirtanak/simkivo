@@ -153,6 +153,17 @@ table.data tbody tr:hover { background: var(--surface-2); }
 /* status */
 .status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-primary); }
 .status svg { flex: none; }
+.status[data-tone="good"] { color: var(--delta-good); }
+.status[data-tone="critical"] { color: var(--delta-bad); }
+/* the state of a whole card, a message or the button that was just used */
+.card[data-tone], .notice[data-tone] { border-left: 4px solid var(--tone); }
+[data-tone="good"] { --tone: var(--status-good); }
+[data-tone="critical"] { --tone: var(--status-critical); }
+[data-tone="warning"] { --tone: var(--status-warning); }
+[data-tone="busy"] { --tone: var(--accent); }
+[data-tone="neutral"] { --tone: var(--status-neutral); }
+.notice { padding: 8px 12px; border-radius: 6px; background: color-mix(in srgb, var(--tone) 9%, transparent); }
+button[data-tone] { border-color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, var(--surface-1)); color: var(--text-primary); }
 
 /* KPI tiles */
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }

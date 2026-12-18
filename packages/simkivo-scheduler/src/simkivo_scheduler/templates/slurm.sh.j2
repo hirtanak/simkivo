@@ -10,6 +10,12 @@
 {% if res.memory %}
 #SBATCH --mem={{ res.memory }}
 {% endif %}
+{% if res.account %}
+#SBATCH --account={{ res.account }}
+{% endif %}
+{% for o in res.options %}
+#SBATCH {{ o }}
+{% endfor %}
 #SBATCH --chdir={{ workdir }}
 {% if job.array_size %}
 #SBATCH --array=0-{{ job.array_size - 1 }}{% if job.array_max_parallel %}%{{ job.array_max_parallel }}{% endif %}
@@ -35,6 +41,16 @@ export OMP_NUM_THREADS={{ res.cpus_per_task }}
 {% for k, v in job.env.items() %}
 export {{ k }}={{ v | shquote }}
 {% endfor %}
+{% if job.modules %}
+# a login node without environment modules does not pass the `module` function on to the job
+if ! type module >/dev/null 2>&1; then
+  set +e
+  for f in /etc/profile.d/modules.sh /etc/profile.d/lmod.sh /etc/profile.d/z00_lmod.sh; do
+    if [ -r "$f" ]; then . "$f"; break; fi
+  done
+  set -e
+fi
+{% endif %}
 {% for m in job.modules %}
 module load {{ m }}
 {% endfor %}

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.7.2 — connect any Slurm or PBS cluster
+
+**English**
+
+- **Connect Slurm / PBS cluster** on the Clusters page (administrators) replaces the plain SSH form. **Test connection** logs in, finds the scheduler (Slurm, OpenPBS, PBS Professional), its queues, node sizes, time limits, MPI modules and OpenFOAM, and fills in the settings. Nothing is written on the cluster. Failures come with what to do (key refused, port closed, host not reachable, unknown name).
+- **Host keys are confirmed in the form**: an unknown key is shown as a fingerprint and added to `~/.ssh/known_hosts` only when an administrator confirms it (recorded in the audit trail as `cluster.trust_host`). A key that differs from the one on record is refused.
+- **Edit** for clusters connected this way; settings the form does not show are kept.
+- **Test job** on every cluster's card and `simkivo test-job CLUSTER`: a job of at most 5 minutes checks the shared job directory, MPI across nodes, OpenFOAM and OpenCourant on the compute nodes.
+- **Account and scheduler options** per cluster (`defaults.account`, `defaults.options`) and in `simkivo submit` (`--account`, `--option`), written as `#SBATCH` / `#PBS` lines.
+- `simkivo discover USER@HOST` shows the same findings on the command line.
+- **Fixed**: jobs with `modules` failed with `module: command not found` when the login node has no environment modules; the job now loads them from `/etc/profile.d` itself.
+- **Changed**: `simkivo check` reports a missing MPI or OpenFOAM on the login node as a warning, no longer as a failure: compute nodes may have them. Use the test job to decide.
+- API: `POST /api/cluster-connect/probe`, `POST /api/cluster-connect/trust`, `POST /api/clusters/{name}/test-job`. No migration.
+
+**日本語**
+
+- Clusters 画面の **Connect Slurm / PBS cluster**（管理者）。これまでの SSH の入力欄を置き換える。**Test connection** でログインし、スケジューラ（Slurm、OpenPBS、PBS Professional）、キュー、ノードの大きさ、制限時間、MPI のモジュール、OpenFOAM を検出して設定欄に入力する。クラスタには何も書き込まない。失敗したときは、原因別に対処を表示する（鍵の拒否、ポートが閉じている、ホストに届かない、名前が引けない）。
+- **ホスト鍵を画面で確認する**：未登録の鍵はフィンガープリントを表示し、管理者が確認したときだけ `~/.ssh/known_hosts` に追加する（監査ログに `cluster.trust_host` として残る）。登録済みの鍵と異なる鍵は拒否する。
+- この方法で接続したクラスタの設定を **Edit** で変更できる。画面に出ない設定は元の値を残す。
+- 各クラスタのカードの **Test job** と `simkivo test-job CLUSTER`：最長 5 分のジョブで、共有ディレクトリ、ノード間の MPI、OpenFOAM、OpenCourant を計算ノードで確かめる。
+- **課金先とスケジューラのオプション**をクラスタごと（`defaults.account`、`defaults.options`）と `simkivo submit`（`--account`、`--option`）で指定でき、`#SBATCH` / `#PBS` の行になる。
+- `simkivo discover USER@HOST` で、同じ検出結果をコマンドで表示する。
+- **修正**：ログインノードに environment modules がないと、`modules` を指定したジョブが `module: command not found` で失敗していた。ジョブの中で `/etc/profile.d` から読み込むようにした。
+- **変更**：`simkivo check` は、ログインノードに MPI や OpenFOAM がないことを失敗ではなく警告とする。計算ノードにはある場合があるため。使えるかどうかは Test job で判断する。
+- API：`POST /api/cluster-connect/probe`、`POST /api/cluster-connect/trust`、`POST /api/clusters/{name}/test-job`。マイグレーションはない。
+
 ## 0.7.1 — warnings and proposals for trajectory programs, GP baseline fix
 
 **English**

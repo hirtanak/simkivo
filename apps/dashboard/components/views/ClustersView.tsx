@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import ClusterForm from "@/components/ClusterForm";
 import SchemaForm from "@/components/SchemaForm";
 import {
   api, me, openTerminal, useTerminalConfig, type CloudCheck, type CloudPlan, type CloudProvisionerInfo,
@@ -26,7 +27,7 @@ const ACTION: Record<string, string> = {
   create_server: "Create server", delete_server: "Delete server", create_cluster: "Create cluster",
   delete_cluster: "Delete cluster", start_cluster: "Start cluster", stop_cluster: "Stop cluster",
   start_server: "Start server", stop_server: "Stop server", deploy_solvers: "Deploy solvers",
-  build_image: "Build node image",
+  build_image: "Build node image", test_cluster: "Test job",
 };
 
 /** The CycleCloud VM's power state, read from the cloud (a few seconds). */
@@ -52,7 +53,7 @@ export default function ClustersView() {
   const [ops, setOps] = useState<Operation[]>([]);
   const [error, setError] = useState("");
   const [panel, setPanel] = useState<{ kind: "server"; also?: Sched[] } | { kind: "cluster"; server?: CloudServer; scheduler?: Sched }
-    | { kind: "manual" } | null>(null);
+    | { kind: "connect"; edit?: string } | null>(null);
 
   const reload = useCallback(() => {
     api<Cluster[]>("/clusters").then(setClusters).catch((e) => setError(String(e)));
@@ -90,12 +91,12 @@ export default function ClustersView() {
           <h1>Clusters</h1>
           <p className="secondary" style={{ margin: 0 }}>
             From <code>clusters.yaml</code>, added here, or created in a cloud. The check runs on the login node in the
-            job environment. Cloud clusters get the solvers when they are created; use <b>Deploy solvers</b> on
+            job environment; <b>Test job</b> checks the compute nodes. Cloud clusters get the solvers when they are created; use <b>Deploy solvers</b> on
             other clusters before their first job (or after updating Simkivo).
           </p>
         </div>
         {admin && <div className="row">
-          <button onClick={() => setPanel({ kind: "manual" })}>Add SSH cluster</button>
+          <button onClick={() => setPanel({ kind: "connect" })}>Connect Slurm / PBS cluster</button>
           {prov && (
             // everything created in the cloud through CycleCloud, apart from clusters reached over SSH
             <div className="cloud-actions" role="group" aria-label={`Create with ${prov.title}`}>
@@ -132,7 +133,10 @@ export default function ClustersView() {
                      onCreate={(name, spec, extra) => start(api<Operation>(`/cloud/servers/${extra.server}/clusters`, {
                        method: "POST", body: JSON.stringify({ name, spec }) }))} />
       )}
-      {panel?.kind === "manual" && <ManualCluster onCancel={() => setPanel(null)} onDone={() => { setPanel(null); reload(); }} />}
+      {panel?.kind === "connect" && (
+        <ClusterForm key={panel.edit ?? ""} edit={panel.edit} onCancel={() => setPanel(null)}
+                     onDone={() => { setPanel(null); reload(); }} />
+      )}
 
       {(running.length > 0 || ops.length > 0) && <Operations ops={ops.slice(0, 5)} />}
 
@@ -180,6 +184,7 @@ export default function ClustersView() {
       {!clusters && !error && <p className="muted">Loading…</p>}
       {clusters?.map((c) => (
         <ClusterCard key={c.name} c={c} onChanged={reload} terminal={!!term?.clusters.includes(c.name)}
+                     onEdit={admin ? () => { setPanel({ kind: "connect", edit: c.name }); window.scrollTo({ top: 0 }); } : undefined}
                      onOperation={(o) => start(o)} />
       ))}
     </div>
@@ -425,48 +430,6 @@ function CloudWizard({ what, prov, server, servers = [], scheduler, also, onCanc
   );
 }
 
-function ManualCluster({ onCancel, onDone }: { onCancel: () => void; onDone: () => void }) {
-  const [f, setF] = useState({ name: "", scheduler: "slurm", host: "", user: "", port: "22", key_file: "~/.ssh/id_ed25519",
-                               jump_host: "", workdir_root: "~/simkivo-jobs", solvers_root: "/opt/solvers" });
-  const [error, setError] = useState("");
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
-  async function add() {
-    setError("");
-    try {
-      await api("/clusters", { method: "POST", body: JSON.stringify({ name: f.name, config: {
-        scheduler: f.scheduler, workdir_root: f.workdir_root, solvers_root: f.solvers_root,
-        transport: { type: "ssh", host: f.host, user: f.user, port: Number(f.port), key_file: f.key_file || null,
-                     jump_host: f.jump_host || null } } }) });
-      onDone();
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-  }
-  return (
-    <div className="card stack" style={{ gap: 10 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h2 style={{ margin: 0 }}>Add a cluster reached over SSH</h2>
-        <button className="ghost" onClick={onCancel}>Close</button>
-      </div>
-      <div className="row" style={{ gap: 12 }}>
-        <label className="field">Name<input value={f.name} onChange={set("name")} /></label>
-        <label className="field">Scheduler<select value={f.scheduler} onChange={set("scheduler")}>
-          <option value="slurm">Slurm</option><option value="pbs">PBS</option></select></label>
-        <label className="field">Login node<input value={f.host} onChange={set("host")} placeholder="hpc.example.com" /></label>
-        <label className="field">User<input value={f.user} onChange={set("user")} /></label>
-        <label className="field">Port<input value={f.port} onChange={set("port")} style={{ width: 70 }} /></label>
-      </div>
-      <div className="row" style={{ gap: 12 }}>
-        <label className="field">Key file (inside ~/.ssh)<input value={f.key_file} onChange={set("key_file")} /></label>
-        <label className="field">Jump host (optional)<input value={f.jump_host} onChange={set("jump_host")} placeholder="user@bastion:22" /></label>
-        <label className="field">Job directory<input value={f.workdir_root} onChange={set("workdir_root")} /></label>
-        <label className="field">Solvers directory<input value={f.solvers_root} onChange={set("solvers_root")} /></label>
-      </div>
-      <span className="muted" style={{ fontSize: 13 }}>The host key must already be in ~/.ssh/known_hosts (connect once with ssh).</span>
-      {error && <pre className="error">{error}</pre>}
-      <div className="row"><button className="primary" disabled={!f.name || !f.host || !f.user} onClick={add}>Add cluster</button></div>
-    </div>
-  );
-}
-
 /** Who may use (user) and manage (manager) a cluster: open to everyone, or only its members. */
 function AccessPanel({ cluster, onClose, onSaved }: { cluster: string; onClose: () => void; onSaved: () => void }) {
   type Member = { type: "user" | "group"; principal: string; role: "user" | "manager" };
@@ -540,8 +503,8 @@ function AccessPanel({ cluster, onClose, onSaved }: { cluster: string; onClose: 
   );
 }
 
-function ClusterCard({ c, onChanged, onOperation, terminal }: {
-  c: Cluster; onChanged: () => void; onOperation: (o: Promise<Operation>) => void; terminal: boolean;
+function ClusterCard({ c, onChanged, onOperation, onEdit, terminal }: {
+  c: Cluster; onEdit?: () => void; onChanged: () => void; onOperation: (o: Promise<Operation>) => void; terminal: boolean;
 }) {
   const [state, setState] = useState<ProviderState | null>(null);
   const [disks, setDisks] = useState<ClusterDisk[] | null>(null);
@@ -612,6 +575,9 @@ function ClusterCard({ c, onChanged, onOperation, terminal }: {
           {manage && <button title="Copy the solver wrappers to the cluster and install OpenCourant there"
             onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/deploy-solvers`,
               { method: "POST", body: JSON.stringify({ opencourant: true }) }))}>Deploy solvers</button>}
+          {manage && <button title="Run a job of at most 5 minutes: MPI across nodes, OpenFOAM and OpenCourant on the compute nodes"
+            onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/test-job`, { method: "POST" }))}>Test job</button>}
+          {onEdit && c.source === "db" && !cloud && <button onClick={onEdit}>Edit</button>}
           {manage && <button aria-expanded={access} onClick={() => setAccess(!access)}>Access</button>}
           {c.source === "db" && c.role === "admin" && <button className="ghost" onClick={remove}>Delete</button>}
         </div>

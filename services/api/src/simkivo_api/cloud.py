@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from simkivo_cloud import CloudError, CloudProvisioner, available, load
-from simkivo_scheduler.check import deploy_solvers
+from simkivo_scheduler.check import deploy_solvers, run_test_job
 from simkivo_scheduler.providers import ProviderError
 from simkivo_scheduler.transport import TransportError
 from sqlalchemy import JSON, DateTime, String, Text, select
@@ -319,6 +319,24 @@ class CloudService:
                 await progress("start", "done", "")
             await self._deploy(name, cluster, progress, opencourant)
         return self._start(owner, "deploy_solvers", name, work)
+
+    def test_job(self, owner: str, name: str, runner: Any, nodes: int | None = None) -> Operation:
+        """Run a small job on the cluster's compute nodes; each finding is a step."""
+        cfg = self.registry.config.clusters.get(name)
+        if cfg is None:
+            raise KeyError(f"cluster {name!r} not found")
+
+        async def work(progress):
+            if self.autostop and cfg.provider != "onprem":
+                self.autostop.touch(name)
+            await progress("test job", "running", "submit a job of at most 5 minutes")
+            items = await run_test_job(runner.cluster(name), nodes)
+            for i in items:
+                await progress(i.name, "failed" if i.status == "fail" else
+                               "skipped" if i.status == "warn" else "done", i.detail)
+            if bad := [i for i in items if i.status == "fail"]:
+                raise ValueError("; ".join(f"{i.name}: {i.detail}" for i in bad))
+        return self._start(owner, "test_cluster", name, work)
 
     def delete_cluster(self, owner: str, name: str) -> Operation:
         rec = self.registry.record(name)

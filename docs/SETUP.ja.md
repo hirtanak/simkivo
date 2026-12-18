@@ -200,7 +200,7 @@ ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
 | CSRF 対策 | 状態を変えるリクエストには `X-SIMKIVO-CSRF: 1` ヘッダが必須（Dashboard は付けるが、他サイトのページからは付けられない） | – |
 | データの分離 | 各ユーザーには自分のラン・会話・イベントだけが見える | – |
 | クラスタへの接続 | SSH の鍵認証。`clusters.yaml` の `key_file`、省略時は ssh-agent。踏み台（`jump_host`）も指定可 | 鍵ファイル。`clusters.yaml` にはパスだけを書き、鍵そのものは書かない |
-| クラスタのホスト鍵 | `strict_host_key: true`（既定）で `~/.ssh/known_hosts` と照合する。事前に一度 `ssh` で接続するか、`ssh-keyscan` で登録する。`false` はローカルの Docker クラスタ専用 | `~/.ssh/known_hosts` |
+| クラスタのホスト鍵 | `strict_host_key: true`（既定）で `~/.ssh/known_hosts` と照合する。Clusters 画面で接続するときにフィンガープリントを確認するか、事前に一度 `ssh` で接続する。`false` はローカルの Docker クラスタ専用 | `~/.ssh/known_hosts` |
 | AWS ParallelCluster | `pcluster` CLI と、AWS の通常の資格情報（`clusters.yaml` の `profile`、環境変数、SSO） | `~/.aws/` |
 | Azure（Dashboard から作成） | サーバーの `az login`。CycleCloud サーバーごとに新しい SSH 鍵と管理者パスワードを作り、再利用しない。サーバーの削除とともに消す | `var/cloud/<サーバー>/`（所有者のみ） |
 | Azure CycleCloud（既存） | 状態の取得は REST の Basic 認証で、`credentials_env` で指定した環境変数から読む（既定 `CYCLECLOUD_CREDENTIALS=user:password`）。起動・停止は `cyclecloud initialize` 済みの `cyclecloud` CLI | 環境変数または `local.env`（権限 600）、CycleCloud CLI の設定 |
@@ -249,7 +249,17 @@ docker compose -f infra/dev-cluster/compose.yaml up -d --build
 uv run simkivo --config examples/clusters.yaml check dev-slurm
 ```
 
-**B：既存のクラスタ（社内、Azure CycleCloud、AWS ParallelCluster）**
+**B：既存の Slurm / PBS クラスタを Dashboard から接続する（管理者）**
+
+1. Simkivo サーバーの公開鍵を、ログインノードの自分のユーザーの `~/.ssh/authorized_keys` に登録します。パスフレーズ付きの鍵は ssh-agent 経由でだけ使えます。
+2. Clusters 画面の **Connect Slurm / PBS cluster** で、ログインノード、ユーザー、鍵ファイルを入力し、**Test connection** を押します。初回は、表示されたフィンガープリントをクラスタ管理者から受け取った値と見比べてから信頼します。信頼した鍵は `~/.ssh/known_hosts` に追加されます。登録済みの鍵と異なる鍵は、この画面では受け入れられません。
+3. スケジューラ（Slurm、OpenPBS、PBS Professional。Torque は非対応）、キュー、ノードの大きさ、制限時間、MPI のモジュール、OpenFOAM の場所が検出され、フォームに入力されます。ジョブとソルバーのディレクトリは、計算ノードと共有しているファイルシステムを指定します。課金先、スケジューラのオプション（`--qos=long`、`-l place=scatter:excl`）、シェルの行、環境変数は **More settings** で設定します。
+4. クラスタのカードで **Deploy solvers**、続けて **Test job** を実行します。Test job は最長 5 分のジョブで、共有ディレクトリ、MPI（許可されていれば 2 ノード）、OpenFOAM、OpenCourant を計算ノードで確かめます。ログインノードに MPI や OpenFOAM がないと **Run check** は警告を出しますが、使えるかどうかは Test job の結果で判断します。
+5. 長い計算の前に、小さなランを 1 件流します。設定は、実行中や待機中のランがないときに **Edit** で変更できます。
+
+コマンドでは `simkivo discover USER@HOST --key-file FILE` と `simkivo test-job CLUSTER` を使います。
+
+**B2：既存のクラスタを `clusters.yaml` に書く（既存の Azure CycleCloud、AWS ParallelCluster もこちら）**
 
 1. `examples/clusters.yaml` のコメント内の例を、自分の登録ファイルにコピーし、`SIMKIVO_CLUSTERS` でそのファイルを指定します。設定する項目は次のとおりです。
    - ホスト、ユーザー、鍵
@@ -270,7 +280,7 @@ uv run simkivo --config examples/clusters.yaml check dev-slurm
    uv run simkivo check CLUSTER
    ```
 
-   すべての行が `[ok]` になれば準備完了です。同じ診断は Dashboard の Clusters ページからも実行できます。
+   `[FAIL]` の行がないことを確認します。同じ診断は Dashboard の Clusters ページからも実行できます。続けて `uv run simkivo test-job CLUSTER` で計算ノードを確かめます。
 5. 長い計算の前に、Dashboard から小さなランを 1 件流します（例：既定パラメータのクラッシュボックス）。
 
 **C：Dashboard から Azure CycleCloud のクラスタを作る**

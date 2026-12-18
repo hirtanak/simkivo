@@ -30,6 +30,18 @@ class Resources(BaseModel):
     walltime: str = "01:00:00"
     queue: str | None = None
     memory: str | None = None
+    account: str | None = Field(None, pattern=r"^[\w.+@:-]+$")  # project charged: sbatch -A, qsub -A
+    # further directives of the site, one per line as in a job script, e.g. "--qos=long" (Slurm)
+    # or "-l place=scatter:excl" (PBS)
+    options: list[str] = Field(default_factory=list)
+
+    @field_validator("options")
+    @classmethod
+    def _one_directive_each(cls, v: list[str]) -> list[str]:
+        bad = [o for o in v if not re.fullmatch(r"-[^\r\n]*", o)]
+        if bad:
+            raise ValueError(f"scheduler options start with '-' and are one line each: {bad}")
+        return v
 
     @property
     def total_tasks(self) -> int:

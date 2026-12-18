@@ -38,6 +38,9 @@ export class MockApi {
     server_schema: { type: "object", properties: { region: { type: "string", title: "Region", default: "japaneast" } } },
     cluster_schema: { type: "object", properties: { scheduler: { type: "string", title: "Scheduler", enum: ["slurm", "pbs"], default: "slurm" } } } }];
   cloudClusters: Json[] = [];
+  /** answers of POST /cluster-connect/probe, in order (the last one repeats) */
+  probes: Json[] = [];
+  clusterConfig: Json = {};
   /** cluster name -> its access rules (PUT /clusters/{name}/access) */
   access: Record<string, Json> = {};
   operations: Json[] = [];
@@ -110,7 +113,7 @@ export class MockApi {
       return route.fulfill({ status: 204 });
     }
     if (path === "/products") return ok(products.map((p) => ({ ...p, surface_field: p.name === "motorbike_screen" })));
-    if (path === "/clusters") return ok([
+    if (path === "/clusters" && method === "GET") return ok([
       { name: "dev-slurm", scheduler: "slurm", provider: "onprem", description: "test", host: "127.0.0.1",
         defaults: { queue: null, walltime: "00:30:00" }, price_per_core_hour: null, max_tasks_per_node: 8 },
       ...this.cloudClusters].map((c) => ({ role: this.role === "admin" ? "admin" : "user",
@@ -153,6 +156,16 @@ export class MockApi {
       const op = { id: this.id("op"), action: "deploy_solvers", target: g[1], state: "running",
         steps: [{ step: "solvers", state: "running", detail: "copy the solver wrappers and install OpenCourant" }],
         error: null, created_at: NOW, updated_at: NOW };
+      this.operations.unshift(op);
+      return ok(op, 202);
+    }
+    if (path === "/cluster-connect/probe") return ok(this.probes.length > 1 ? this.probes.shift() : this.probes[0]);
+    if (path === "/cluster-connect/trust") return ok({});
+    if (path === "/clusters" && method === "POST") return ok({ name: body.name, source: "db" }, 201);
+    if ((g = m(/^\/clusters\/([\w-]+)\/config$/))) return ok({ name: g[1], source: "db", config: this.clusterConfig, cloud: null });
+    if (m(/^\/clusters\/[\w-]+$/) && method === "PUT") return ok({ source: "db" });
+    if ((g = m(/^\/clusters\/([\w-]+)\/test-job$/)) && method === "POST") {
+      const op = { id: this.id("op"), action: "test_cluster", target: g[1], state: "running", steps: [], error: null, created_at: NOW };
       this.operations.unshift(op);
       return ok(op, 202);
     }

@@ -167,6 +167,7 @@ export default function ClusterForm({ edit, onCancel, onDone }: { edit?: string;
       modules: p.modules || (d.modules.find((m) => /openmpi/i.test(m)) ?? ""), account: p.account || (d.accounts.length === 1 ? d.accounts[0] : "") },
       d.queues.find((q) => q.default) ?? d.queues[0]));
   });
+  const choose = (s: string) => { setF({ ...f, ...FROM_SCHEDULER, scheduler: s }); connect(s); };
   const trust = (fingerprint: string, want?: string) => attempt(async () => {
     await api("/cluster-connect/trust", { method: "POST", body: JSON.stringify({ transport: transport(f, base), fingerprint }) });
     await connect(want);
@@ -180,9 +181,12 @@ export default function ClusterForm({ edit, onCancel, onDone }: { edit?: string;
   const kube = f.scheduler === "kubernetes";
   const claims = found?.kubernetes?.claims ?? [];
   const ready = kube ? !!(f.image.trim() && f.pvc.trim() && f.mount_path.trim()) : true;
+  const others = found?.schedulers?.filter((s) => s !== found.scheduler) ?? [];
+  // the login worked, only Kubernetes could not be read: usually the kubeconfig is still missing
+  const unread = kube && probe?.status === "error" && !!probe.schedulers?.length;
   const key = probe?.status === "host_key" ? probe.host_key : null;
   const [tone, word]: [Tone, string] = testing ? ["busy", "Connecting…"] : !probe ? ["neutral", "Not tested"]
-    : probe.status === "ok" ? ["good", "Connected"] : probe.status === "error" ? ["critical", "Connection failed"]
+    : probe.status === "ok" ? ["good", "Connected"] : unread ? ["warning", "Connected, Kubernetes not read"] : probe.status === "error" ? ["critical", "Connection failed"]
     : probe.host_key.changed ? ["critical", "Host key changed"] : ["warning", "Confirm the host key"];
   const input = (k: keyof Form, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) =>
     <label className="field">{label}<input value={f[k]} onChange={set(k)} {...props} /></label>;
@@ -219,10 +223,17 @@ export default function ClusterForm({ edit, onCancel, onDone }: { edit?: string;
             The fingerprint matches: trust this host</button></div>}
         </div>
       )}
-      {probe?.status === "error" && <p className="notice" data-tone="critical" role="alert" style={{ margin: 0 }}><b>{probe.error}</b>{probe.hint && <><br />{probe.hint}</>}</p>}
+      {probe?.status === "error" && <p className="notice" data-tone={tone} role="alert" style={{ margin: 0 }}><b>{probe.error}</b>{probe.hint && <><br />{probe.hint}</>}
+        {unread && <><br />Check the kubeconfig below, then press <b>Read again</b>.</>}</p>}
       {found && (
         <p className="notice" data-tone={found.warnings.length ? "warning" : "good"} style={{ margin: 0 }}><b>Connected.</b> {found.version} on {found.host} ({found.os}, {found.arch}).
           {found.warnings.map((w) => <span key={w}><br />{w}</span>)}</p>
+      )}
+      {found && others.length > 0 && (
+        <div className="row">
+          <span>This host also has {others.map((s) => SCHEDULER[s]).join(" and ")}.{edit && " To use it, connect this host again as a new cluster."}</span>
+          {!edit && others.map((s) => <button key={s} disabled={busy} onClick={() => choose(s)}>Use {SCHEDULER[s]}</button>)}
+        </div>
       )}
 
       {(found || edit || kube) && (
@@ -230,7 +241,7 @@ export default function ClusterForm({ edit, onCancel, onDone }: { edit?: string;
           <div className="row" style={{ gap: 12 }}>
             {!edit && input("name", "Name", { placeholder: "lab-hpc" })}
             <label className="field">Scheduler<select value={f.scheduler} disabled={busy || (!!found && (found.schedulers?.length ?? 1) < 2) || !!edit}
-              onChange={(e) => { const s = e.target.value; setF({ ...f, ...FROM_SCHEDULER, scheduler: s }); connect(s); }}>
+              onChange={(e) => choose(e.target.value)}>
               {(found?.schedulers && !edit ? found.schedulers : Object.keys(SCHEDULER)).map((s) => <option key={s} value={s}>{SCHEDULER[s]}</option>)}</select></label>
             {kube ? (
               <>

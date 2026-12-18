@@ -589,13 +589,17 @@ test("clusters: connect Kubernetes through a host that has Slurm too", async ({ 
   await page.getByLabel("User", { exact: true }).fill("alice");
   await page.getByRole("button", { name: "Test connection" }).click();
   await expect(page.getByText("slurm 24.05 on login1")).toBeVisible();
-  await page.getByRole("combobox", { name: /^Scheduler/ }).selectOption("kubernetes");
+  await expect(page.getByText("This host also has Kubernetes.")).toBeVisible();
+  await page.getByRole("button", { name: "Use Kubernetes" }).click();
   await expect(page.getByText(/give the kubeconfig file/)).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Connected, Kubernetes not read" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: /^Scheduler/ })).toHaveValue("kubernetes");
   await page.getByLabel(/^Kubeconfig/).fill("~/.kube/sim.yaml");
   await page.getByLabel("Name", { exact: true }).fill("lab-k8s");
   await expect(page.getByRole("button", { name: "Add cluster", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Read again" }).click();
   await expect(page.getByText("Kubernetes v1.37.4 on login1")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use Slurm" })).toBeVisible();
   expect(api.calls.filter((c) => c.path === "/cluster-connect/probe").at(-1)!.body).toMatchObject({
     scheduler: "kubernetes", kubernetes: { kubeconfig: "~/.kube/sim.yaml", context: null, namespace: null } });
   await page.getByLabel(/^Job image/).fill("registry.example.com/solver:1");

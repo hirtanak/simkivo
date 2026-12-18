@@ -266,7 +266,7 @@ Simkivo は、ログインノードと同じように「投入用ホスト」に
 1. 計算ノード以外のホストを投入用ホストに決めます。`kubectl` が必要で、共有ファイルシステムをマウントしている必要があります。そのファイルシステムを ReadWriteMany の PersistentVolumeClaim にします。ジョブは、投入用ホストと同じパスにマウントします。
 2. アカウントを作ります。`kubectl apply -f infra/k8s/simkivo.yaml` で、namespace `simkivo` とサービスアカウントができます。このアカウントにできるのは、その中での Job の作成・参照・削除、Pod の参照・削除、PVC の参照と、任意でノードの参照だけです。同じ namespace に PVC を作り、このアカウントのトークンを入れた kubeconfig を投入用ホストに置きます（モード 600）。クラスタ管理者の kubeconfig は使わないでください。
 3. `infra/k8s/solver-image` から、ノードの CPU に合わせてジョブのイメージ（Ubuntu 22.04、OpenFOAM v2606、Open MPI 4.1.2）を作り、ノードから取得できるレジストリに置きます。Simkivo はイメージを公開していません。
-4. Clusters 画面の **Connect cluster** で投入用ホストを入力し、**Test connection** を押します。ホストに Slurm や PBS もある場合は、**Scheduler** で Kubernetes を選びます。そのホスト上の kubeconfig のパスを入力して **Read again** を押すと、コンテキスト、namespace、PVC、ノードの大きさ、足りない権限が読み込まれます。イメージと、共有ボリュームのディレクトリを入力します。
+4. Clusters 画面の **Connect cluster** で投入用ホストを入力し、**Test connection** を押します。ホストに Slurm や PBS もある場合は、そちらが先に読み込まれるので、**Use Kubernetes** を押します。そのホスト上の kubeconfig のパスを入力して **Read again** を押すと、コンテキスト、namespace、PVC、ノードの大きさ、足りない権限が読み込まれます。イメージと、共有ボリュームのディレクトリを入力します。
 5. **Deploy solvers**（ラッパーと OpenCourant を共有ボリュームに置く）、続けて **Test job** を実行します。
 
 補足：

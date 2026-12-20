@@ -97,6 +97,20 @@ jobs:
               max_nodes: 2
           YAML
           echo "SIMKIVO_CLUSTERS=$RUNNER_TEMP/clusters.yaml" >> "$GITHUB_ENV"
+      - name: TEMPORARY network probe
+        run: |
+          pod() { kubectl -n simkivo run "$1" --restart=Never --image=localhost/simkivo-solver:ci --image-pull-policy=Never --overrides="{\"spec\":{\"nodeName\":\"$2\"}}" --command -- sleep 900; }
+          pod a kind-worker; pod b kind-worker2
+          kubectl -n simkivo wait pod/a pod/b --for=condition=Ready --timeout=60s; kubectl -n simkivo get pods -o wide
+          A=$(kubectl -n simkivo get pod a -o jsonpath='{.status.podIP}')
+          kubectl -n simkivo exec a -- bash -c 'command -v python3 perl; (python3 -m http.server 8080 >/dev/null 2>&1 &) ; sleep 1; ip -4 addr 2>/dev/null; cat /proc/net/route'
+          try() { kubectl -n simkivo exec "$1" -- timeout 8 bash -c "exec 3<>/dev/tcp/$A/8080 && echo $1 connected" || echo "$1 NOT connected"; }
+          echo "== with the policy"; try a; try b; sleep 20; try b
+          kubectl -n simkivo delete networkpolicy simkivo-jobs; sleep 5
+          echo "== without"; try b
+          kubectl apply -f infra/k8s/simkivo.yaml | tail -1; sleep 5
+          echo "== with it again"; try b
+          kubectl -n simkivo delete pod a b --now
       - name: Solvers, check and test job
         run: |
           uv run simkivo deploy-solvers kind --opencourant
@@ -118,4 +132,8 @@ jobs:
           done
       - name: Cluster state on failure
         if: failure()
-        run: kubectl -n simkivo get jobs,pods,events -o wide
+        run: |
+          kubectl -n simkivo get jobs,pods,events -o wide
+          # what the pods of a job over several nodes asked of each other
+          find /shared/k8s/jobs -path '*/.simkivo-mpi/*' \( -name 'node.*' -o -name hosts -o -name '*.log' -o -name '*.rc' \) -exec tail -n 20 {} +
+          kubectl -n kube-system logs -l app=kindnet --tail 30 --prefix

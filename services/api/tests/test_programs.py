@@ -265,11 +265,19 @@ def test_rest_roles_and_audit(make_client):
     with client:
         r = client.post(f"/api/studies/{sid}/programs/{pid}/predict", json={"designs": [design(thickness=1.7)]})
         assert r.status_code == 200 and not r.json()["designs"][0]["out_of_scope"]
+        r = client.post(f"/api/studies/{sid}/predict", json={"designs": [design(thickness=1.7)]})
+        assert r.status_code == 200 and r.json()["designs"][0]["program_id"] == pid, r.text
+        assert client.post(f"/api/studies/{sid}/programs/{pid}/disable", json={}).status_code == 403
+    with LoggedInClient(client.app, user="boss") as admin:
+        r = admin.post(f"/api/studies/{sid}/programs/{pid}/disable", json={})
+        assert r.status_code == 200 and r.json()["status"] == "evaluated", r.text
+    with client:
+        assert client.post(f"/api/studies/{sid}/predict", json={"designs": [design()]}).status_code == 422
         assert client.delete(f"/api/studies/{sid}/programs/{pid}").status_code == 204
     with db.session() as s:
         acts = [e.action for e in s.scalars(select(AuditEvent).where(AuditEvent.action.like("program.%")))]
     assert acts.count("program.import") == 2 and "program.approve" in acts and "program.enable" in acts
-    assert "program.delete" in acts
+    assert "program.delete" in acts and "program.disable" in acts
 
 
 def test_propose_mixes_indicator_and_random_picks(svc):
@@ -334,3 +342,95 @@ def test_a_failing_subgroup_is_taken_out_of_its_group(svc):
                                       design(thickness=1.7, beads=[(160.0, "y")])])["designs"]
     assert [x["out_of_scope"] for x in d] == [False, True, False, False]
     assert d[1]["reasons"] == [f"subgroup '1 bead xy': {sub['1 bead xy']['reason']}"]
+
+
+# right for any bead (the toy truth), unlike PROGRAM, which ignores them
+BEADS = PROGRAM.replace('''    sc = _K["a"] * float(scalars[3])''', '''    sc = _K["a"] * float(scalars[3]) * (0.8 if float(scalars[4]) > 0 else 1.0)''')
+SCALARS = ["width_mm", "depth_mm", "length_mm", "thickness_mm", "n_beads", "bead_x_n", "bead_y_n"]
+
+
+def test_programs_combined_by_group(svc):
+    a = imported(svc)
+    b = svc.import_program(USER, "T", "beads", BEADS, history="series", split_labels=labels(), scalars=SCALARS)
+    for p in (a, b):
+        svc.approve(USER, "T", p.id, ["A"])
+    with pytest.raises(programs.ProgramError, match="no program is enabled"):
+        svc.predict_study(USER, "T", [design()])
+    svc.enable(USER, "T", a.id)  # plain only: 1 bead fails
+    assert svc.get(USER, "T", b.id).validation["acceptance"]["program"]["groups"]["1 bead"]["verdict"] == "pass"
+    with pytest.raises(programs.ProgramError, match=f"program {a.id} \\(toy\\) already serves plain"):
+        svc.enable(USER, "T", b.id)  # by default every passing group, plain too
+    assert svc.get(USER, "T", b.id).status == "evaluated"
+    svc.enable(USER, "T", b.id, ["1 bead"])
+
+    ds = [design(thickness=1.75), design(thickness=1.75, beads=[(150.0, "y")]),
+          design(thickness=1.75, beads=[(150.0, "x"), (130.0, "y")]), design(thickness=2.4)]
+    out = svc.predict_study(USER, "T", ds)
+    d = out["designs"]
+    assert [x["program_id"] for x in d] == [a.id, b.id, None, a.id]
+    assert d[0]["program"]["kpis"]["max_crush"] == pytest.approx(30 * scale(1.75, ()), rel=1e-3)
+    assert d[1]["program"]["kpis"]["max_crush"] == pytest.approx(30 * scale(1.75, [1]), rel=1e-3)
+    assert not d[1]["out_of_scope"] and d[1]["program"]["validation"]["verdict"] == "pass"
+    assert d[2]["out_of_scope"] and d[2]["program"] is None and d[2]["gp"]["kpis"]["max_crush"] > 0
+    assert d[2]["reasons"] == ["no program of this study serves group '2 beads' (subgroup '2 beads x+y')"] and d[2]["gp_from"] == a.id
+    assert d[3]["out_of_scope"] and "outside the training range" in d[3]["reasons"][0]
+    assert out["programs"][a.id]["groups"] == ["plain"] and out["programs"][b.id]["groups"] == ["1 bead"]
+    assert len(out["time"]) == 399
+
+    # the assignment moves only through the administrators: take plain off A, then B can serve it
+    with pytest.raises(ValueError, match="no group 'nope'"):
+        svc.disable(USER, "T", a.id, ["nope"])
+    p = svc.disable(USER, "T", a.id)
+    assert p.status == "evaluated" and p.scope == {} and not p.approval_sha256
+    with pytest.raises(programs.ProgramError, match="evaluated, not enabled"):
+        svc.predict(USER, "T", a.id, [design()])
+    p = svc.disable(USER, "T", b.id)
+    p = svc.enable(USER, "T", b.id)
+    assert {g for g, x in p.scope["groups"].items() if x["enabled"]} == {"plain", "1 bead"}
+    with pytest.raises(programs.ProgramError, match="already serves plain"):
+        svc.enable(USER, "T", a.id)
+    p = svc.disable(USER, "T", b.id, ["plain"])
+    assert p.status == "enabled" and p.approval_sha256 == programs.approval_hash(p)
+    assert svc.predict(USER, "T", b.id, [design()])["designs"][0]["out_of_scope"]
+    svc.enable(USER, "T", a.id)
+    assert [x["program_id"] for x in svc.predict_study(USER, "T", ds[:2])["designs"]] == [a.id, b.id]
+
+
+def test_a_program_serves_a_subgroup_on_its_own(svc):
+    lab = svc.lab
+    lab.study("S")
+    for i, t in enumerate([1.4, 1.65, 1.95]):
+        add(lab, f"sx{i}", "S", t, [(150.0 + 5 * i, "x")])
+    for i, t in enumerate([1.5, 1.7, 1.9]):
+        add(lab, f"sxy{i}", "S", t, [(150.0, "xy")])
+    for i, t in enumerate([1.45, 1.75, 2.0]):
+        add(lab, f"sp{i}", "S", t)
+    f = svc.import_program(USER, "T", "faces", FACES, history="series", split_labels=labels(), scalars=SCALARS)
+    b = svc.import_program(USER, "T", "beads", BEADS, history="series", split_labels=labels(), scalars=SCALARS)
+    for p in (f, b):
+        svc.approve(USER, "T", p.id, ["S"])
+    f = svc.enable(USER, "T", f.id)
+    assert f.scope["groups"]["1 bead"]["excluded_subgroups"] == ["1 bead xy"]
+    with pytest.raises(programs.ProgramError, match="already serves 1 bead x in"):
+        svc.enable(USER, "T", b.id, [], ["1 bead x"])
+    with pytest.raises(programs.ProgramError, match="no subgroup 'nope'"):
+        svc.enable(USER, "T", b.id, [], ["nope"])
+    with pytest.raises(programs.ProgramError, match="already served with its group"):
+        svc.enable(USER, "T", b.id, ["1 bead"], ["1 bead xy"])
+    b = svc.enable(USER, "T", b.id, [], ["1 bead xy"])
+    sub = b.scope["subgroups"]
+    assert sub["1 bead xy"] | {"n": 0} == {"group": "1 bead", "enabled": True, "n": 0, "verdict": "pass",
+                                           "explicit": True, "reason": "accepted on its own"}
+    assert not sub["1 bead x"]["enabled"] and not b.scope["groups"]["1 bead"]["enabled"]
+    ds = [design(thickness=1.7, beads=[(160.0, "x")]), design(thickness=1.7, beads=[(160.0, "xy")]),
+          design(thickness=1.7)]
+    d = svc.predict_study(USER, "T", ds)["designs"]
+    assert [x["program_id"] for x in d] == [f.id, b.id, f.id] and not any(x["out_of_scope"] for x in d)
+    assert d[1]["program"]["kpis"]["max_crush"] == pytest.approx(30 * scale(1.7, [1]), rel=1e-3)
+    own = svc.predict(USER, "T", b.id, ds)["designs"]
+    assert [x["out_of_scope"] for x in own] == [True, False, True]
+    assert own[0]["reasons"] == ["group '1 bead': passed, not enabled by the administrator"] and own[2]["reasons"][0].startswith("group 'plain'")
+    # taking the subgroup off leaves B with nothing: evaluated again, and xy unserved
+    assert svc.disable(USER, "T", b.id, subgroups=["1 bead xy"]).status == "evaluated"
+    d = svc.predict_study(USER, "T", ds)["designs"]
+    assert d[1]["program_id"] is None and "subgroup '1 bead xy'" in d[1]["reasons"][0]

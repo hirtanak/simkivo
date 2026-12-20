@@ -170,7 +170,14 @@ class ProgramApprove(BaseModel):
 
 
 class ProgramEnable(BaseModel):
-    groups: list[str] | None = Field(None, description="the passing groups to enable (default: all of them)")
+    groups: list[str] | None = Field(None, description="the passing groups to enable (default: all of them; [] for none)")
+    subgroups: list[str] | None = Field(None, description="passing subgroups to enable on their own, "
+                                        "outside the groups enabled (a program made for one bead face)")
+
+
+class ProgramDisable(BaseModel):
+    groups: list[str] | None = Field(None, description="groups to take off (default, with no subgroups: all)")
+    subgroups: list[str] | None = Field(None, description="subgroups to take off")
 
 
 class ProgramPropose(BaseModel):
@@ -1227,10 +1234,29 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     def enable_program(study_id: str, program_id: str, body: ProgramEnable, request: Request,
                        user: AdminDep) -> dict:
         """Administrators: enable the groups that passed; binds code, state, spec, runtime and scope."""
-        p = _study_call(_studies(request).programs.enable, user, study_id, program_id, body.groups)
+        p = _study_call(_studies(request).programs.enable, user, study_id, program_id, body.groups,
+                        body.subgroups)
         audit_note(request, target_id=p.id, approval_sha256=p.approval_sha256,
-                   groups=[g for g, s in p.scope["groups"].items() if s["enabled"]])
+                   groups=[g for g, s in p.scope["groups"].items() if s["enabled"]],
+                   subgroups=[k for k, s in p.scope["subgroups"].items() if s.get("explicit")])
         return p.to_dict()
+
+    @app.post("/api/studies/{study_id}/programs/{program_id}/disable")
+    def disable_program(study_id: str, program_id: str, body: ProgramDisable, request: Request,
+                        user: AdminDep) -> dict:
+        """Administrators: take groups or subgroups off an enabled program (all of it by default), so
+        that another program of the study can serve them."""
+        p = _study_call(_studies(request).programs.disable, user, study_id, program_id, body.groups,
+                        body.subgroups)
+        audit_note(request, target_id=p.id, program_status=p.status, groups=body.groups,
+                   subgroups=body.subgroups)
+        return p.to_dict()
+
+    @app.post("/api/studies/{study_id}/predict")
+    def predict_study(study_id: str, body: SurrogatePredict, request: Request, user: UserDep) -> dict:
+        """Designs from the enabled programs of the study, each from the program serving its design
+        group (memo 20), next to the GP baseline; designs no program serves get the baseline only."""
+        return _study_call(_studies(request).programs.predict_study, user, study_id, body.designs)
 
     @app.post("/api/studies/{study_id}/programs/{program_id}/predict")
     def predict_program(study_id: str, program_id: str, body: SurrogatePredict, request: Request,

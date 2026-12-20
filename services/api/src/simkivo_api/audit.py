@@ -42,6 +42,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/studies/{study_id}/programs"): "program.import",
     ("POST", "/api/studies/{study_id}/programs/{program_id}/approve"): "program.approve",
     ("POST", "/api/studies/{study_id}/programs/{program_id}/enable"): "program.enable",
+    ("POST", "/api/studies/{study_id}/programs/{program_id}/disable"): "program.disable",
     ("DELETE", "/api/studies/{study_id}/programs/{program_id}"): "program.delete",
     ("POST", "/api/chats"): "chat.create",
     ("PATCH", "/api/chats/{chat_id}"): "chat.share",
@@ -75,6 +76,7 @@ SKIP = {("POST", "/api/auth/login"), ("POST", "/api/chats/{chat_id}/messages"),
         ("POST", "/api/studies/{study_id}/surrogates/{surrogate_id}/screen"),
         ("POST", "/api/studies/{study_id}/surrogates/{surrogate_id}/field"),
         ("POST", "/api/studies/{study_id}/programs/{program_id}/predict"),
+        ("POST", "/api/studies/{study_id}/predict"),
         ("POST", "/api/studies/{study_id}/programs/{program_id}/propose")}
 
 

@@ -108,6 +108,20 @@ administrator approved it.
    large errors more often than chance: on the crash box, `disagreement` mostly found designs where the
    GP was wrong, and `gp_sd` followed the program's own error more closely. 20,000 designs take about
    3 minutes with 4 worker processes on a Mac mini (a worker uses under 100 MB).
+6. **Combine** (administrator, memo 20): several programs of one study can be enabled for different
+   design groups, so that, for example, a program written for the bead groups serves those while another
+   serves designs without beads. One group or subgroup is served by one program at most: enabling a
+   program for a group another enabled program serves is refused (pass `groups` to enable fewer; `[]`
+   for none). `subgroups` enables, on its own, a passing subgroup of a group the program is not enabled
+   for (a program made for one bead face, where the program serving the group took that subgroup out).
+   `POST .../programs/{pid}/disable` (optionally `groups` / `subgroups`; all by default) takes them off
+   again; with nothing left the program is `evaluated` and can be enabled anew. Programs combined in a
+   study must predict the same trajectories (product, fields, time step, window and frames).
+   `POST /api/studies/{id}/predict` with `designs` sends each design to the program serving its group
+   or subgroup (`program_id` on each design, `programs` lists who serves what); designs no program
+   serves are out of scope and get the GP / POD + GP baseline only (on the training rows of the earliest
+   enabled program, `gp_from`). The assignment is the administrators', fixed when enabling: models are
+   never chosen from their errors at prediction time.
 
 Workers run `python -I` in an empty directory with a minimal environment, a CPU limit and a wall-clock
 timeout (`SIMKIVO_PROGRAM_FIT_TIMEOUT`, default 600 s; `SIMKIVO_PROGRAM_TIMEOUT`, 120 s). This is not

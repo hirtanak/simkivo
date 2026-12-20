@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .estimate import LOCAL_KINDS
 from .schema import AXES
 
 FORMAT = "simkivo-llmbench-report/1"
@@ -434,14 +435,16 @@ SPEED_NOTES = {
 
 def speed_notes(models: list[str], judge: str | None, lang: str) -> list[str]:
     """SPEED_NOTES plus where the models ran, worded from the models of this run."""
-    local = [m for m in models if m.startswith("ollama:")]
-    cloud = [m for m in models if not m.startswith("ollama:")]
+    local = [m for m in models if m.split(":", 1)[0] in LOCAL_KINDS]
+    cloud = [m for m in models if m not in local]
+    runtimes = " + ".join(r for k, r in (("ollama", "Ollama"), ("openai_compat", "OpenAI-compatible server"))
+                          if any(m.startswith(k + ":") for m in local))
     judge_tested = bool(judge) and f"ollama:{judge}" in local
     where = []
     if lang == "en":
         if local:
             where.append(f"The {len(local)} local model{'s' if len(local) > 1 else ''} ran one after another on one "
-                         f"Mac Studio (M5 Max, 128 GB, Ollama), alternating with the scripted user's judge ({judge}): "
+                         f"Mac Studio (M5 Max, 128 GB, {runtimes}), alternating with the scripted user's judge ({judge}): "
                          "a model swap (load) can fall into the LLM time"
                          + (f"; {judge} is the judge itself and never swaps." if judge_tested else "."))
         if cloud:
@@ -449,7 +452,7 @@ def speed_notes(models: list[str], judge: str | None, lang: str) -> list[str]:
                          "their providers' APIs.")
     else:
         if local:
-            where.append(f"ローカルの {len(local)} モデルは 1 台の Mac Studio（M5 Max、128 GB、Ollama）で順番に動き、"
+            where.append(f"ローカルの {len(local)} モデルは 1 台の Mac Studio（M5 Max、128 GB、{runtimes}）で順番に動き、"
                          f"ユーザー役の判定（{judge}）と交互に呼ばれた。モデルの入れ替え（読み込み）が LLM 時間に入ることがある。"
                          + (f"{judge} は判定と同じモデルなので入れ替えがない。" if judge_tested else ""))
         if cloud:

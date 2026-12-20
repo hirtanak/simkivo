@@ -40,3 +40,9 @@ def test_speed_per_call_from_the_usage_records():
     tr = {"transcript": transcript, "usage": {"output_tokens": 400}, "score": {"passed": True}}
     assert speed([tr | {"llm_calls": calls}])["call_tok_per_s_p50"] == 50.0  # median of 50 and 100 (lower)
     assert speed([tr])["call_tok_per_s_p50"] is None  # trials recorded before the usage records
+
+
+def test_speed_notes_count_openai_compat_as_local():
+    notes = " ".join(speed_notes(["openai_compat:nano", "ollama:qwen4-ja", "openai:gpt-6.2-sol"], "gpt-oss:120b", "en"))
+    assert "The 2 local models" in notes and "Ollama + OpenAI-compatible server" in notes
+    assert "The 1 cloud model ran" in notes

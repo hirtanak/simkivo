@@ -160,6 +160,7 @@ chmod 600 local.env
 | `SIMKIVO_LLM_MODE` | `offline` | `offline`, `online` or `hybrid` (see section 2, LLM host) |
 | `SIMKIVO_CLAUDE_MODEL` / `SIMKIVO_CLAUDE_EFFORT` | `claude-opus-5-5` / `medium` | Claude model and effort (`low` to `max`) for online chats |
 | `SIMKIVO_OPENAI_MODEL` / `SIMKIVO_OPENAI_EFFORT` | `gpt-6.2-sol` / `medium` | OpenAI model and reasoning effort for online chats |
+| `SIMKIVO_OPENAI_COMPAT_URL` / `SIMKIVO_OPENAI_COMPAT_MAX_TOKENS` | `http://localhost:8000/v1` / `8192` | Local server with an OpenAI-compatible Chat Completions API (provider `openai_compat`: mlx-lm, vLLM, llama-server) and the longest answer it may generate; keep prompt + answer inside the server's context. `SIMKIVO_OPENAI_COMPAT_KEY` is sent as a bearer token when set |
 | `SIMKIVO_STUDY_BUDGET_USD` / `SIMKIVO_STUDY_MAX_RUNS` | `100` / `1000` | Default study budget (each study can override it) |
 | `SIMKIVO_SURROGATE_HOST` | – | `user@host` that trains neural-network surrogates over SSH (key-based, `BatchMode`); unset: next to the API, which then needs `torch` |
 | `SIMKIVO_SURROGATE_PYTHON` | `python3` | Command that runs Python on that host, with numpy and PyTorch (e.g. `~/venv/bin/python`; for a Pascal GPU a CUDA 12.6 build). A site may put its own wrapper in front, e.g. one that frees the GPU from other services for the job: `~/bin/gpu-wrapper ~/venv/bin/python` |

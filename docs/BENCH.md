@@ -67,8 +67,12 @@ simkivo-bench report var/bench/reports/my-run        # re-evaluate and rewrite t
 simkivo-bench run --resume var/bench/reports/my-run --add-langs en   # add the English conversations
 ```
 
-- Models are `kind:model` with kind `ollama`, `anthropic` or `openai`. Local models share one lane and
-  run one after another; each cloud model has its own lane.
+- Models are `kind:model` with kind `ollama`, `anthropic`, `openai` or `openai_compat` (a local server
+  with an OpenAI-compatible Chat Completions API, such as mlx-lm or vLLM, at `SIMKIVO_OPENAI_COMPAT_URL`).
+  Local models (`ollama`, `openai_compat`) share one lane and run one after another; each cloud model has
+  its own lane.
+- A local server and the judge share the machine: a server that loses its generation (mlx-lm reports
+  `generation thread died` after a GPU out-of-memory) pauses the lane instead of failing the trials.
 - `--dry-run` writes the plan and an estimate (time and cost per model from earlier trials) and stops.
 - Errors of the environment do not count as trials: no credit or a bad key pauses that model's lane, a
   network or server error is retried (3 times, 2 minutes apart). `--resume` continues with what is left.

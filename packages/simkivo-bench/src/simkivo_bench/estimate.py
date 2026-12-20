@@ -15,8 +15,10 @@ from pathlib import Path
 from typing import Any
 
 # before any history: rough per-trial figures by provider kind (from the 2026-12-05 smoke)
-DEFAULTS = {"ollama": (90.0, 0.0), "anthropic": (60.0, 0.05), "openai": (60.0, 0.10)}
-LOCAL_LANE = "local"  # all Ollama models share one machine and run one after another
+DEFAULTS = {"ollama": (90.0, 0.0), "openai_compat": (90.0, 0.0), "anthropic": (60.0, 0.05),
+            "openai": (60.0, 0.10)}
+LOCAL_LANE = "local"  # all local models share one machine and run one after another
+LOCAL_KINDS = ("ollama", "openai_compat")
 
 
 def history(reports_root: Path) -> list[dict]:
@@ -49,7 +51,7 @@ def predict(pending: list[dict], hist: list[dict]) -> dict[str, Any]:
         m["trials"] += 1
         m["seconds"] += s
         m["cost_usd"] += c
-        lanes[LOCAL_LANE if kind == "ollama" else t["model"]] += s
+        lanes[LOCAL_LANE if kind in LOCAL_KINDS else t["model"]] += s
     for m in models.values():
         m["seconds"], m["cost_usd"] = round(m["seconds"]), round(m["cost_usd"], 2)
     by_kind: dict[str, float] = defaultdict(float)

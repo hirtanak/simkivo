@@ -102,7 +102,15 @@ def _openai(cfg: dict[str, Any]) -> LLMProvider:
 
 @register("openai_compat")
 def _openai_compat(cfg: dict[str, Any]) -> LLMProvider:
-    raise NotImplementedError("openai_compat provider (vLLM etc.): planned")
+    from .openai_compat import DEFAULT_BASE_URL, OpenAICompatProvider
+
+    return OpenAICompatProvider(
+        model=cfg["model"],
+        base_url=cfg.get("base_url") or os.environ.get("SIMKIVO_OPENAI_COMPAT_URL", DEFAULT_BASE_URL),
+        max_tokens=cfg.get("max_tokens", 8192),
+        timeout=cfg.get("timeout", 600.0),
+        api_key=cfg.get("api_key") or os.environ.get("SIMKIVO_OPENAI_COMPAT_KEY"),
+    )
 
 
 def create_provider(cfg: dict[str, Any], mode: Mode | None = None) -> LLMProvider:

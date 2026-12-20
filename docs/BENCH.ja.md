@@ -63,8 +63,11 @@ simkivo-bench report var/bench/reports/my-run        # 採点し直してレポ�
 simkivo-bench run --resume var/bench/reports/my-run --add-langs en   # 英語の会話を追加
 ```
 
-- モデルは `種類:モデル` で、種類は `ollama`・`anthropic`・`openai`。ローカルのモデルは 1 本の列で順番に動き、
-  クラウドのモデルはそれぞれ別の列で動く。
+- モデルは `種類:モデル` で、種類は `ollama`・`anthropic`・`openai`・`openai_compat`（OpenAI 互換の Chat
+  Completions API を持つローカルのサーバー。mlx-lm や vLLM など。URL は `SIMKIVO_OPENAI_COMPAT_URL`）。ローカルの
+  モデル（`ollama`、`openai_compat`）は 1 本の列で順番に動き、クラウドのモデルはそれぞれ別の列で動く。
+- ローカルのサーバーと判定役は同じマシンを使う。サーバーの生成が止まったとき（mlx-lm は GPU のメモリ不足の後に
+  `generation thread died` を返す）は、試行を不合格にせず、その列を一時停止する。
 - `--dry-run` は計画と見積もり（過去の試行から、モデルごとの時間と費用）を書いて止まる。
 - 環境の誤りは試行として数えない。残高切れやキーの誤りはそのモデルの列を一時停止し、接続やサーバーの誤りは
   再試行する（2 分おきに 3 回）。`--resume` で残りから続ける。

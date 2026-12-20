@@ -291,7 +291,7 @@ async def run_bench(a) -> Path:
     lanes: dict[str, list[dict]] = {}
     for i in todo:
         kind = i["model"].split(":", 1)[0]
-        lanes.setdefault(estimate.LOCAL_LANE if kind == "ollama" else i["model"], []).append(i)
+        lanes.setdefault(estimate.LOCAL_LANE if kind in estimate.LOCAL_KINDS else i["model"], []).append(i)
     try:
         await asyncio.gather(*(lane(k, v) for k, v in lanes.items()))
     finally:

@@ -99,7 +99,24 @@ jobs:
           echo "SIMKIVO_CLUSTERS=$RUNNER_TEMP/clusters.yaml" >> "$GITHUB_ENV"
       - name: TEMPORARY network probe
         run: |
-          pod() { kubectl -n simkivo run "$1" --restart=Never --image=localhost/simkivo-solver:ci --image-pull-policy=Never --overrides="{\"spec\":{\"nodeName\":\"$2\"}}" --command -- sleep 900; }
+          set +e
+          pod() {
+            kubectl apply -f - <<YAML
+          apiVersion: v1
+          kind: Pod
+          metadata: {name: $1, namespace: simkivo}
+          spec:
+            nodeName: $2
+            restartPolicy: Never
+            securityContext: {runAsNonRoot: true, runAsUser: 1001, runAsGroup: 1001, seccompProfile: {type: RuntimeDefault}}
+            containers:
+              - name: c
+                image: localhost/simkivo-solver:ci
+                imagePullPolicy: Never
+                command: [sleep, "900"]
+                securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          YAML
+          }
           pod a kind-worker; pod b kind-worker2
           kubectl -n simkivo wait pod/a pod/b --for=condition=Ready --timeout=60s; kubectl -n simkivo get pods -o wide
           A=$(kubectl -n simkivo get pod a -o jsonpath='{.status.podIP}')
@@ -135,5 +152,5 @@ jobs:
         run: |
           kubectl -n simkivo get jobs,pods,events -o wide
           # what the pods of a job over several nodes asked of each other
-          find /shared/k8s/jobs -path '*/.simkivo-mpi/*' \( -name 'node.*' -o -name hosts -o -name '*.log' -o -name '*.rc' \) -exec tail -n 20 {} +
+          find /shared/k8s/jobs -path '*/.simkivo-mpi/*' \( -name 'node.*' -o -name hosts -o -name '*.log' -o -name '*.rc' \) -exec tail -n 20 {} + || true
           kubectl -n kube-system logs -l app=kindnet --tail 30 --prefix

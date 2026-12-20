@@ -90,6 +90,7 @@ def test_several_nodes_manifest_and_script():
     assert pod["containers"][0]["resources"]["requests"]["cpu"] == "15200m"  # per node
     script = t.files["/shared/jobs/j1/job.sh"]
     assert "export SIMKIVO_NPROCS=16" in script and "slots=8" in script and "timeout -k 10 600" in script
+    assert "ulimit -Sn 65536" in script  # before mpirun, which closes every possible file number
     assert script.index("orte_default_hostfile") < script.index("run-it")
     with pytest.raises(ValueError, match="one by one"):
         submit(JobSpec(name="x", commands=[], resources=TWO, array_size=3))

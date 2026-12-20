@@ -6,6 +6,9 @@ cd {{ workdir | shquote }}{% if job.array_size %}/"d${JOB_COMPLETION_INDEX}"{% e
 # daemons when its mpirun asks, through files in a directory of this job on the shared volume. It is private: who can
 # write there runs commands here. Files are looked up by listing it, since NFS may hide a new file from a direct
 # look-up for half a minute.
+# mpirun closes every possible file number, one by one, before it calls for another node. Some container runtimes
+# allow a billion of them: that takes minutes
+case $(ulimit -Sn) in unlimited | ??????*) ulimit -Sn 65536 ;; esac
 umask_before=$(umask); umask 077
 mpi="$PWD/.simkivo-mpi/${HOSTNAME%-*}"
 mkdir -p "$mpi"

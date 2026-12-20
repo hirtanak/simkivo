@@ -212,7 +212,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, pres
         Also run the unchanged baseline
       </label>
       <label className="row" style={{ gap: 6 }}
-             title="One scheduler job for all the designs (Slurm --array, PBS -J): fewer submissions and status queries; the cluster may limit how many run at once">
+             title="One scheduler job for all the designs (Slurm --array, PBS -J, Kubernetes indexed Job): fewer submissions and status queries; the cluster may limit how many run at once">
         <input type="checkbox" checked={asArray} onChange={(e) => setAsArray(e.target.checked)} />
         Submit the designs as one job array
       </label>

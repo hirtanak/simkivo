@@ -1,0 +1,20 @@
+# The machine's /shared/k8s as the shared volume of a one-node kind cluster.
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: simkivo-shared}
+spec:
+  capacity: {storage: 20Gi}
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  hostPath: {path: /shared/k8s, type: Directory}
+  claimRef: {namespace: simkivo, name: simkivo-shared}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: simkivo-shared, namespace: simkivo}
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: simkivo-shared
+  resources: {requests: {storage: 20Gi}}

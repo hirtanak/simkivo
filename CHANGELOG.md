@@ -9,6 +9,57 @@
 **日本語**
 
 - **軌道プログラムを群ごとに組み合わせる**（[docs/AUTOSIM.ja.md](docs/AUTOSIM.ja.md) のプログラム 6）：1 つの study で、群ごとに別のプログラムを有効にできる。1 つの群・細区分を受け持つプログラムは 1 つだけで、重なる有効化は断る。`enable` に `subgroups`（合格した細区分だけ）と `groups: []` を足した。新しい `POST /api/studies/{id}/programs/{pid}/disable`（監査では `program.disable`）で群・細区分を外せる。`POST /api/studies/{id}/predict` は、設計ごとにその群を受け持つプログラムで予測する。どのプログラムも受け持たない設計には GP のベースラインだけを返す。マイグレーションはない。
+## 0.7.3 — Kubernetes clusters
+
+**English**
+
+- **Kubernetes as a third kind of cluster** next to Slurm and PBS, for runs of one node: runs, studies (a trial of several designs becomes one indexed Job), logs, results, cancelling, walltime and the test job work as on the others. Simkivo logs in to a submission host over SSH and runs `kubectl` there; the host and the jobs share a ReadWriteMany volume at the same path. Nothing of Simkivo stays running in the cluster.
+- **Connect cluster** (was *Connect Slurm / PBS cluster*) finds Slurm, PBS and `kubectl` on the host and lets you choose when there are several (**Use Kubernetes** next to the result). For Kubernetes it reads the context, namespace, shared volume claims, node sizes and missing rights. `simkivo discover` has `--scheduler`, `--kubeconfig`, `--context` and `--namespace`.
+- **Tab completes** in the text boxes of the Clusters page: type the first letters and press Tab, as in a shell. It knows the usual defaults, what the host reports and the settings of the clusters already connected. With nothing typed, Tab moves on as usual.
+- `infra/k8s`: the job image (Dockerfile; no image is published), a namespace with a least-privilege account, and a kind cluster for development. Jobs run as an ordinary user without capabilities or access to the Kubernetes API.
+- A waiting run shows what the cluster says it waits for (no node fits, the image cannot be pulled).
+- The integration workflow runs the test job, a crash box and a short OpenFOAM case on kind too.
+- Not supported on Kubernetes: MPI over several nodes, GPUs, a terminal on compute nodes, creating clusters.
+- API: `POST /api/cluster-connect/probe` takes `scheduler: "kubernetes"` and `kubernetes: {kubeconfig, context, namespace}`; its answer has `schedulers` and `kubernetes`. Cluster configurations have a `kubernetes` section. No migration.
+
+**日本語**
+
+- **Slurm、PBS に続く 3 種類目のクラスタとして Kubernetes に対応**。1 ノードに収まるランが対象。ラン、スタディ（複数の設計のトライアルは 1 つの Indexed Job になる）、ログ、結果、中止、制限時間、Test job を、ほかのクラスタと同じように使える。Simkivo は投入用ホストに SSH で入り、そこで `kubectl` を実行する。投入用ホストとジョブは、ReadWriteMany のボリュームを同じパスで共有する。クラスタの中に Simkivo のプログラムは常駐しない。
+- **Connect cluster**（旧 *Connect Slurm / PBS cluster*）は、ホストにある Slurm、PBS、`kubectl` を検出し、複数あれば選べる（接続結果の下の **Use Kubernetes**）。Kubernetes では、コンテキスト、namespace、共有ボリュームの PVC、ノードの大きさ、足りない権限を読み取る。`simkivo discover` に `--scheduler`、`--kubeconfig`、`--context`、`--namespace` を追加した。
+- Clusters 画面の入力欄で **Tab キーの補完**に対応。シェルと同じように、先頭の文字を入力して Tab を押す。候補は、よく使う既定値、接続先から読み取った値、登録済みのクラスタの設定。何も入力していなければ、Tab は今までどおり次の欄へ移る。
+- `infra/k8s`：ジョブのイメージ（Dockerfile。イメージは公開しない）、必要最小限の権限のアカウントと namespace、開発用の kind クラスタ。ジョブは一般ユーザーとして動き、特権も Kubernetes の API へのアクセスもない。
+- 待機中のランに、クラスタが示す待機の理由（入るノードがない、イメージを取得できない）を表示する。
+- 統合テストのワークフローで、Test job、クラッシュボックス、短い OpenFOAM の計算を kind でも流す。
+- Kubernetes で対応していないもの：複数ノードの MPI、GPU、計算ノードのターミナル、クラスタの作成。
+- API：`POST /api/cluster-connect/probe` に `scheduler: "kubernetes"` と `kubernetes: {kubeconfig, context, namespace}` を指定できる。応答に `schedulers` と `kubernetes` が加わる。クラスタの設定に `kubernetes` の項目が加わる。マイグレーションはない。
+
+## 0.7.2 — connect any Slurm or PBS cluster
+
+**English**
+
+- **Connect Slurm / PBS cluster** on the Clusters page (administrators) replaces the plain SSH form. **Test connection** logs in, finds the scheduler (Slurm, OpenPBS, PBS Professional), its queues, node sizes, time limits, MPI modules and OpenFOAM, and fills in the settings. Nothing is written on the cluster. Failures come with what to do (key refused, port closed, host not reachable, unknown name).
+- **Host keys are confirmed in the form**: an unknown key is shown as a fingerprint and added to `~/.ssh/known_hosts` only when an administrator confirms it (recorded in the audit trail as `cluster.trust_host`). A key that differs from the one on record is refused.
+- **Edit** for clusters connected this way; settings the form does not show are kept.
+- **Test job** on every cluster's card and `simkivo test-job CLUSTER`: a job of at most 5 minutes checks the shared job directory, MPI across nodes, OpenFOAM and OpenCourant on the compute nodes.
+- **Account and scheduler options** per cluster (`defaults.account`, `defaults.options`) and in `simkivo submit` (`--account`, `--option`), written as `#SBATCH` / `#PBS` lines.
+- `simkivo discover USER@HOST` shows the same findings on the command line.
+- **Fixed**: jobs with `modules` failed with `module: command not found` when the login node has no environment modules; the job now loads them from `/etc/profile.d` itself.
+- **Changed**: `simkivo check` reports a missing MPI or OpenFOAM on the login node as a warning, no longer as a failure: compute nodes may have them. Use the test job to decide.
+- **States in color and words on the Clusters page**: green = works, red = failed, amber = look at it, blue = under way, grey = not checked or stopped on purpose, always with an icon and text. They cover the connection test (button and message), the last check and test job of each cluster (its card's edge), operations and cloud servers. The last check is kept until the settings change or the server restarts (`last_check`, `changed_at` in `GET /api/clusters`).
+- API: `POST /api/cluster-connect/probe`, `POST /api/cluster-connect/trust`, `POST /api/clusters/{name}/test-job`. No migration.
+
+**日本語**
+
+- Clusters 画面の **Connect Slurm / PBS cluster**（管理者）。これまでの SSH の入力欄を置き換える。**Test connection** でログインし、スケジューラ（Slurm、OpenPBS、PBS Professional）、キュー、ノードの大きさ、制限時間、MPI のモジュール、OpenFOAM を検出して設定欄に入力する。クラスタには何も書き込まない。失敗したときは、原因別に対処を表示する（鍵の拒否、ポートが閉じている、ホストに届かない、名前が引けない）。
+- **ホスト鍵を画面で確認する**：未登録の鍵はフィンガープリントを表示し、管理者が確認したときだけ `~/.ssh/known_hosts` に追加する（監査ログに `cluster.trust_host` として残る）。登録済みの鍵と異なる鍵は拒否する。
+- この方法で接続したクラスタの設定を **Edit** で変更できる。画面に出ない設定は元の値を残す。
+- 各クラスタのカードの **Test job** と `simkivo test-job CLUSTER`：最長 5 分のジョブで、共有ディレクトリ、ノード間の MPI、OpenFOAM、OpenCourant を計算ノードで確かめる。
+- **課金先とスケジューラのオプション**をクラスタごと（`defaults.account`、`defaults.options`）と `simkivo submit`（`--account`、`--option`）で指定でき、`#SBATCH` / `#PBS` の行になる。
+- `simkivo discover USER@HOST` で、同じ検出結果をコマンドで表示する。
+- **修正**：ログインノードに environment modules がないと、`modules` を指定したジョブが `module: command not found` で失敗していた。ジョブの中で `/etc/profile.d` から読み込むようにした。
+- **変更**：`simkivo check` は、ログインノードに MPI や OpenFOAM がないことを失敗ではなく警告とする。計算ノードにはある場合があるため。使えるかどうかは Test job で判断する。
+- **Clusters 画面の状態を色と文字で表示する**：緑は正常、赤は失敗、黄は要確認、青は処理中、灰は未確認または意図した停止。必ずアイコンと文字を添える。対象は、接続テスト（ボタンとメッセージ）、各クラスタの最後の診断と Test job（カードの左端）、操作の履歴、クラウドのサーバー。最後の診断結果は、設定を変えるかサーバーを再起動するまで残る（`GET /api/clusters` の `last_check`、`changed_at`）。
+- API：`POST /api/cluster-connect/probe`、`POST /api/cluster-connect/trust`、`POST /api/clusters/{name}/test-job`。マイグレーションはない。
 
 ## 0.7.1 — warnings and proposals for trajectory programs, GP baseline fix
 

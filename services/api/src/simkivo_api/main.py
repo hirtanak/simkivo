@@ -20,7 +20,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 import httpx
@@ -40,8 +40,10 @@ from pydantic import BaseModel, Field, ValidationError
 from simkivo_llm import allowed_kinds, current_mode, is_online
 from simkivo_scheduler import load_config
 from simkivo_scheduler.check import diagnose
-from simkivo_scheduler.config import Config
+from simkivo_scheduler.config import Config, KubeAccess, TransportConfig
+from simkivo_scheduler.discover import probe, trust_host
 from simkivo_scheduler.providers import ProviderError
+from simkivo_scheduler.transport import TransportError
 from sqlalchemy import func, select
 
 from . import autosim, health, logs, mcp
@@ -276,6 +278,21 @@ class DeploySolvers(BaseModel):
 class ClusterIn(BaseModel):
     name: str = Field(min_length=2, max_length=41)
     config: dict
+
+
+class ProbeIn(BaseModel):
+    transport: TransportConfig
+    scheduler: Literal["slurm", "pbs", "kubernetes"] | None = None  # None = whichever is there
+    kubernetes: KubeAccess | None = None
+
+
+class TrustIn(BaseModel):
+    transport: TransportConfig
+    fingerprint: str = Field(pattern=r"^SHA256:[A-Za-z0-9+/=]{20,60}$")
+
+
+class JobTestIn(BaseModel):
+    nodes: int | None = Field(None, ge=1, le=8)
 
 
 class LoginIn(BaseModel):
@@ -655,6 +672,8 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     def clusters(request: Request, user: UserDep) -> list[dict]:
         acc = _access(request)
         roles = {n: acc.role(user, n) for n in request.app.state.config.clusters}
+        reg = request.app.state.clusters
+        changed = reg.changed_at()
         return [{"name": n, "role": roles[n], "restricted": acc.get(n)["restricted"],
                  "scheduler": c.scheduler, "provider": c.provider,
                  "description": c.description, "defaults": c.defaults.model_dump(),
@@ -662,7 +681,8 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                  "price_per_core_hour": c.price_per_core_hour,
                  "max_tasks_per_node": c.max_tasks_per_node, "max_nodes": c.max_nodes,
                  "solvers": c.solvers,
-                 "source": request.app.state.clusters.source(n),
+                 "source": reg.source(n),
+                 "last_check": reg.checks.get(n), "changed_at": changed.get(n),
                  "auto_stop_idle_minutes": c.auto_stop_idle_minutes,
                  # cloud clusters: last seen state and idle time (None on-premises)
                  "cloud_status": request.app.state.autostop.status(n),
@@ -834,6 +854,14 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         return _registry_call(_cloud(request).deploy_solvers, user, name, request.app.state.runner,
                               (body or DeploySolvers()).opencourant).to_dict()
 
+    @app.post("/api/clusters/{name}/test-job", status_code=202)
+    async def cluster_test_job(name: str, request: Request, user: UserDep,
+                               body: JobTestIn | None = None) -> dict:
+        """Run a small job (at most 5 minutes): MPI across nodes and the solvers on compute nodes."""
+        _need(request, user, name, "manager")
+        return _registry_call(_cloud(request).test_job, user, name, request.app.state.runner,
+                              (body or JobTestIn()).nodes).to_dict()
+
     @app.post("/api/clusters/{name}/{action}", status_code=202)
     async def cluster_power(name: str, action: str, request: Request, user: UserDep) -> dict:
         if action not in ("start", "stop"):
@@ -881,6 +909,25 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     def read_operation(op_id: str, request: Request, user: UserDep) -> dict:
         return _registry_call(_cloud(request).operation, user, op_id).to_dict()
 
+    @app.post("/api/cluster-connect/probe")
+    async def cluster_probe(body: ProbeIn, request: Request, _: AdminDep) -> dict:
+        """Connect to a cluster that is not registered yet and report its scheduler, queues and
+        node sizes, the host key to confirm, or why it failed. Changes nothing."""
+        _registry_call(request.app.state.clusters.check_paths, body.transport)
+        return await probe(body.transport, body.scheduler, access=body.kubernetes)
+
+    @app.post("/api/cluster-connect/trust")
+    async def cluster_trust(body: TrustIn, request: Request, _: AdminDep) -> dict:
+        """Add the confirmed host key (by fingerprint) to known_hosts."""
+        _registry_call(request.app.state.clusters.check_paths, body.transport)
+        if body.transport.type != "ssh":
+            raise HTTPException(422, "only SSH clusters have host keys")
+        audit_note(request, target_id=body.transport.host, fingerprint=body.fingerprint)
+        try:
+            return (await trust_host(body.transport, body.fingerprint)).to_dict()
+        except (ValueError, TransportError) as e:
+            raise HTTPException(422, str(e)) from e
+
     @app.post("/api/clusters", status_code=201)
     async def add_cluster(body: ClusterIn, request: Request, _: AdminDep) -> dict:
         _registry_call(request.app.state.clusters.add, body.name, body.config)
@@ -907,7 +954,12 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     async def cluster_check(name: str, request: Request, user: UserDep) -> list[dict]:
         _need(request, user, name)
         """Readiness diagnosis (connection, scheduler, queue, workdir, solvers, MPI)."""
-        return [i.to_dict() for i in await diagnose(_cluster(request, name))]
+        reg = request.app.state.clusters
+        cfg = request.app.state.config.clusters.get(name)
+        items = await diagnose(_cluster(request, name))
+        if request.app.state.config.clusters.get(name) is cfg:  # not changed or removed meanwhile
+            reg.note_check(name, items)
+        return [i.to_dict() for i in items]
 
     @app.get("/api/clusters/{name}/state")
     async def cluster_state(name: str, request: Request, user: UserDep) -> dict:

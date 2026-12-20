@@ -1,5 +1,6 @@
 # End-to-end check on the bundled Docker clusters: build Slurm and PBS, install OpenCourant,
 # run the cluster check, one crash box and one short OpenFOAM motorBike job.
+# A second job does the same on Kubernetes (kind), with the runner as the submission host.
 # About 10 min (mostly image builds), so it runs weekly and on demand only.
 name: Integration (dev clusters)
 
@@ -58,3 +59,55 @@ jobs:
       - name: Cluster logs on failure
         if: failure()
         run: docker compose -f infra/dev-cluster/compose.yaml logs --tail 200
+
+  kubernetes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System libraries for Gmsh and VTK
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            libglu1-mesa libgl1 libxrender1 libxcursor1 libxft2 libxinerama1 libxext6 libgomp1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Cluster (kind, on the runner image), account, shared volume and job image
+        run: |
+          sudo install -d -o "$(id -u)" -g "$(id -g)" /shared/k8s
+          kind create cluster --config infra/k8s/kind/cluster.yaml --wait 120s
+          kubectl apply -f infra/k8s/simkivo.yaml -f infra/k8s/kind/volume.yaml
+          kubectl -n simkivo wait pvc/simkivo-shared --for=jsonpath='{.status.phase}'=Bound --timeout=60s
+          docker build -q -t localhost/simkivo-solver:ci infra/k8s/solver-image
+          kind load docker-image localhost/simkivo-solver:ci
+          cat > "$RUNNER_TEMP/clusters.yaml" <<YAML
+          clusters:
+            kind:
+              scheduler: kubernetes
+              transport: {type: local}
+              kubernetes: {namespace: simkivo, image: "localhost/simkivo-solver:ci", pvc: simkivo-shared,
+                           mount_path: /shared/k8s, run_as_user: $(id -u), run_as_group: $(id -g), cpus_per_rank: 0.9}
+              workdir_root: /shared/k8s/jobs
+              solvers_root: /shared/k8s/solvers
+              max_tasks_per_node: 2
+          YAML
+          echo "SIMKIVO_CLUSTERS=$RUNNER_TEMP/clusters.yaml" >> "$GITHUB_ENV"
+      - name: Solvers, check and test job
+        run: |
+          uv run simkivo deploy-solvers kind --opencourant
+          uv run simkivo check kind
+          uv run simkivo test-job kind
+      - name: Crash box (OpenCourant)
+        run: uv run python examples/p2_crashbox.py --config "$SIMKIVO_CLUSTERS" --cluster kind --only plain --ntasks 2
+      - name: motorBike (OpenFOAM, 20 iterations)
+        run: |
+          # shellcheck disable=SC2016
+          uv run simkivo submit kind --name motorbike --ntasks 2 --wait -- \
+            '$SIMKIVO_SOLVERS/openfoam/run_motorbike.sh "$SIMKIVO_NPROCS" 20'
+      - name: Cluster state on failure
+        if: failure()
+        run: kubectl -n simkivo get jobs,pods,events -o wide

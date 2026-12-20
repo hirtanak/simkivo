@@ -507,7 +507,7 @@ test("clusters: a member only runs; a cluster manager restricts it to a group", 
   const errors = await open(page, api, "/clusters");
   // adding clusters and cloud servers is for administrators
   await expect(page.getByRole("heading", { name: "lab-slurm" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Add SSH cluster" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Connect cluster" })).toHaveCount(0);
   await expect(page.getByRole("group", { name: "Create with Azure CycleCloud" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add cluster" })).toHaveCount(0);
   // on an open cluster a member only runs and checks
@@ -527,5 +527,234 @@ test("clusters: a member only runs; a cluster manager restricts it to a group", 
   const puts = api.calls.filter((c) => c.path === "/clusters/lab-slurm/access" && c.method === "PUT");
   expect(puts.at(-1)?.body).toEqual({ restricted: true, members: [{ type: "group", principal: "cfd-team", role: "user" }] });
   await expect(lab.getByText("members only")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("clusters: connect a Slurm cluster: confirm the host key, settings from the scheduler", async ({ page }) => {
+  const api = new MockApi();
+  api.role = "admin";
+  api.probes = [
+    { status: "host_key", host_key: { host: "hpc.example.com", port: 22, type: "ssh-ed25519", fingerprint: "SHA256:abc", changed: false } },
+    { status: "ok", discovery: { scheduler: "slurm", version: "slurm 24.05", host: "login1", arch: "x86_64", os: "Rocky Linux 9",
+      modules: ["openmpi/4.1.5"], openfoam: ["/apps/OpenFOAM/OpenFOAM-v2606"], accounts: ["proj1"], warnings: [], queues: [
+        { name: "compute", default: true, up: true, nodes: 2, cores_per_node: 8, cpus_per_node: 16, memory_mb: 58990, max_walltime_s: null },
+        { name: "short", default: false, up: true, nodes: 4, cores_per_node: 32, cpus_per_node: 32, memory_mb: 128000, max_walltime_s: 5400 }] } }];
+  const errors = await open(page, api, "/clusters");
+  await page.getByRole("button", { name: "Connect cluster" }).click();
+  await page.getByLabel("Login node").fill("hpc.example.com");
+  await page.getByLabel("User", { exact: true }).fill("alice");
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(page.getByText("SHA256:abc")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("Confirm the host key");
+  await expect(page.getByRole("button", { name: "Add cluster", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: /trust this host/ }).click();
+  await expect(page.getByText("slurm 24.05 on login1")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("Connected");
+  await expect(page.getByRole("button", { name: "Test connection" })).toHaveAttribute("data-tone", "good");
+  expect(api.calls.find((c) => c.path === "/cluster-connect/trust")!.body).toMatchObject({ fingerprint: "SHA256:abc" });
+  await expect(page.getByLabel("MPI ranks per node")).toHaveValue("8");
+  // a queue with a time limit brings its node size and shortens the walltime
+  await page.getByLabel("Queue").selectOption("short");
+  await expect(page.getByLabel("MPI ranks per node")).toHaveValue("32");
+  await expect(page.getByLabel("Walltime")).toHaveValue("01:30:00");
+  await page.getByLabel("Name", { exact: true }).fill("lab-hpc");
+  await page.getByText("More settings").click();
+  await page.getByLabel("Scheduler options, one per line").fill("--qos=long\n\n--exclusive");
+  await page.getByRole("button", { name: "Add cluster", exact: true }).click();
+  await expect(page.getByLabel("Login node")).toHaveCount(0);
+  expect(api.calls.find((c) => c.path === "/clusters" && c.method === "POST")!.body).toEqual({ name: "lab-hpc", config: {
+    scheduler: "slurm", description: "", workdir_root: "~/simkivo-jobs", solvers_root: "~/simkivo-solvers",
+    transport: { type: "ssh", host: "hpc.example.com", user: "alice", port: 22, key_file: "~/.ssh/id_ed25519", jump_host: null },
+    defaults: { queue: "short", walltime: "01:30:00", account: "proj1", options: ["--qos=long", "--exclusive"] },
+    modules: ["openmpi/4.1.5"], setup: [], env: { SIMKIVO_MPIRUN_FLAGS: "", OPENFOAM_ROOT: "/apps/OpenFOAM/OpenFOAM-v2606" },
+    kubernetes: null, max_tasks_per_node: 32, max_nodes: 4, array_max_parallel: null, price_per_core_hour: null } });
+  expect(errors).toEqual([]);
+});
+
+test("clusters: connect Kubernetes through a host that has Slurm too", async ({ page }) => {
+  const api = new MockApi();
+  api.role = "admin";
+  const host = { host: "login1", arch: "x86_64", os: "Rocky Linux 9", modules: ["openmpi/4.1.5"], openfoam: ["/apps/of"], accounts: [],
+    schedulers: ["slurm", "kubernetes"], warnings: [] };
+  api.probes = [
+    { status: "ok", discovery: { ...host, scheduler: "slurm", version: "slurm 24.05", kubernetes: null, queues: [
+      { name: "compute", default: true, up: true, nodes: 2, cores_per_node: 4, cpus_per_node: 4, memory_mb: 8000, max_walltime_s: null }] } },
+    { status: "error", error: "kubectl has no current context on this host: give the kubeconfig file", hint: "", schedulers: ["slurm", "kubernetes"] },
+    { status: "ok", discovery: { ...host, scheduler: "kubernetes", version: "Kubernetes v1.37.4", modules: [], openfoam: [], queues: [],
+      kubernetes: { context: "sim", namespace: "simkivo", contexts: ["sim"], claims: ["shared"], nodes: 2, cpus_per_node: 16, memory_mb: 61440,
+        arch: "amd64", denied: [], uid: 1001, gid: 1001 } } }];
+  const errors = await open(page, api, "/clusters");
+  await page.getByRole("button", { name: "Connect cluster" }).click();
+  await page.getByLabel("Login node").fill("hpc.example.com");
+  await page.getByLabel("User", { exact: true }).fill("alice");
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(page.getByText("slurm 24.05 on login1")).toBeVisible();
+  await expect(page.getByText("This host also has Kubernetes.")).toBeVisible();
+  await page.getByRole("button", { name: "Use Kubernetes" }).click();
+  await expect(page.getByText(/give the kubeconfig file/)).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Connected, Kubernetes not read" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: /^Scheduler/ })).toHaveValue("kubernetes");
+  await page.getByLabel(/^Kubeconfig/).fill("~/.kube/sim.yaml");
+  await page.getByLabel("Name", { exact: true }).fill("lab-k8s");
+  await expect(page.getByRole("button", { name: "Add cluster", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Read again" }).click();
+  await expect(page.getByText("Kubernetes v1.37.4 on login1")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use Slurm" })).toBeVisible();
+  expect(api.calls.filter((c) => c.path === "/cluster-connect/probe").at(-1)!.body).toMatchObject({
+    scheduler: "kubernetes", kubernetes: { kubeconfig: "~/.kube/sim.yaml", context: null, namespace: null } });
+  await page.getByLabel(/^Job image/).fill("registry.example.com/solver:1");
+  await page.getByLabel(/^Its directory/).fill("/shared/k8s");
+  await page.getByRole("button", { name: "Add cluster", exact: true }).click();
+  await expect(page.getByLabel(/^Submission host/)).toHaveCount(0);
+  expect(api.calls.find((c) => c.path === "/clusters" && c.method === "POST")!.body).toEqual({ name: "lab-k8s", config: {
+    scheduler: "kubernetes", description: "", workdir_root: "/shared/k8s/jobs", solvers_root: "/shared/k8s/solvers",
+    kubernetes: { kubeconfig: "~/.kube/sim.yaml", context: "sim", namespace: "simkivo", image: "registry.example.com/solver:1",
+      image_pull_secret: null, pvc: "shared", mount_path: "/shared/k8s", run_as_user: 1001, run_as_group: 1001, cpus_per_rank: 1.9, node_selector: {} },
+    transport: { type: "ssh", host: "hpc.example.com", user: "alice", port: 22, key_file: "~/.ssh/id_ed25519", jump_host: null },
+    defaults: { queue: null, walltime: "04:00:00", account: null, options: [] },
+    modules: [], setup: [], env: { SIMKIVO_MPIRUN_FLAGS: "" },
+    max_tasks_per_node: 8, max_nodes: 1, array_max_parallel: null, price_per_core_hour: null } });
+  expect(errors).toEqual([]);
+});
+
+test("clusters: a changed host key cannot be trusted here; editing keeps settings the form does not show", async ({ page }) => {
+  const api = new MockApi();
+  api.role = "admin";
+  api.cloudClusters.push({ name: "lab-pbs", scheduler: "pbs", provider: "onprem", source: "db", description: "", host: "h",
+    defaults: {}, price_per_core_hour: null, max_tasks_per_node: 4, cloud_status: null });
+  api.clusterConfig = { scheduler: "pbs", provider: "onprem", description: "old", solvers: ["openfoam"], job_arrays: false,
+    transport: { type: "ssh", host: "h", user: "u", port: 22, key_file: null, jump_host: null, known_hosts: "~/.ssh/kh", strict_host_key: true },
+    workdir_root: "/w", solvers_root: "/s", defaults: { queue: "workq", walltime: "01:00:00", memory: "8gb", options: [] },
+    modules: [], setup: [], env: { SIMKIVO_MPIRUN_FLAGS: "--x", A: "b=c" }, max_tasks_per_node: 4, max_nodes: 1 };
+  api.probes = [{ status: "host_key", host_key: { host: "h", port: 22, type: "ssh-ed25519", fingerprint: "SHA256:new", changed: true } }];
+  const errors = await open(page, api, "/clusters");
+  await page.getByRole("button", { name: "Edit" }).click();
+  await expect(page.getByLabel("Login node")).toHaveValue("h");
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(page.getByText(/is not the one in known_hosts/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /trust this host/ })).toHaveCount(0);
+  await page.getByLabel("Description").fill("new");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByLabel("Login node")).toHaveCount(0);
+  const put = api.calls.find((c) => c.path === "/clusters/lab-pbs" && c.method === "PUT")!.body as { config: Record<string, unknown> };
+  expect(put.config).toMatchObject({ ...api.clusterConfig, description: "new" });
+  await page.getByRole("button", { name: "Test job" }).last().click();
+  await expect(page.getByText("Test job").first()).toBeVisible();
+  expect(api.calls.some((c) => c.path === "/clusters/lab-pbs/test-job")).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("clusters: Tab completes what is typed, and only that", async ({ page }) => {
+  const api = new MockApi();
+  api.role = "admin";
+  api.clusterConfig = { scheduler: "kubernetes", transport: { type: "ssh", host: "submit.example.com", user: "alice", port: 2222 }, workdir_root: "/shared/k8s/jobs",
+    solvers_root: "/shared/k8s/solvers", defaults: { walltime: "04:00:00" }, env: { API_TOKEN: "private" },
+    kubernetes: { kubeconfig: "~/.kube/other.yaml", image: "localhost/simkivo-solver:1", pvc: "shared", mount_path: "/shared/k8s" } };
+  const host = { host: "login1", arch: "x86_64", os: "Rocky Linux 9", modules: [], openfoam: [], accounts: [], schedulers: ["kubernetes"], warnings: [] };
+  api.probes = [{ status: "ok", discovery: { ...host, scheduler: "kubernetes", version: "Kubernetes v1.37.4", queues: [],
+    kubernetes: { context: "sim", namespace: "simkivo", contexts: ["sim"], claims: ["data-a", "data-b"], nodes: 2, cpus_per_node: 16, memory_mb: 61440,
+      arch: "amd64", denied: [], uid: 1001, gid: 1001 } } }];
+  const errors = await open(page, api, "/clusters");
+  await page.getByRole("button", { name: "Connect cluster" }).click();
+  const tab = async (label: string | RegExp, typed: string) => {
+    const box = page.getByLabel(label, { exact: typeof label === "string" });
+    await box.fill("");
+    await box.pressSequentially(typed);
+    await box.press("Tab");
+    return box;
+  };
+  await expect(page.getByLabel("Login node")).toHaveAttribute("data-complete", /submit/);  // the clusters' settings are in
+  // a value of a connected cluster; the cursor stays, and the next Tab moves on
+  const login = await tab("Login node", "sub");
+  await expect(login).toHaveValue("submit.example.com");
+  await expect(login).toBeFocused();
+  await login.press("Tab");
+  await expect(page.getByLabel("User", { exact: true })).toBeFocused();
+  // nothing typed: Tab passes by, also where a longer value is known
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("User", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("Port", { exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("Port", { exact: true })).toHaveValue("22");
+  await (await tab("User", "a")).press("Tab");
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(page.getByText("Kubernetes v1.37.4 on login1")).toBeVisible();
+
+  const dir = page.getByLabel(/^Its directory/);
+  await dir.pressSequentially("/");
+  await expect(page.locator(".tab-hint")).toHaveText("Tab /shared/k8s");
+  await dir.press("Tab");
+  await expect(dir).toHaveValue("/shared/k8s");
+  await expect(page.getByLabel(/^Job directory/)).toHaveValue("/shared/k8s/jobs");  // as if it had been typed
+  await expect(await tab(/^Job image/, "lo")).toHaveValue("localhost/simkivo-solver:1");
+  // several candidates: what they share, then Tab moves on
+  const claim = await tab(/^Shared volume claim/, "d");
+  await expect(claim).toHaveValue("data-");
+  await claim.press("Tab");
+  await expect(claim).not.toBeFocused();
+  await expect(await tab(/^Kubeconfig/, "~/.kube/s")).toHaveValue("~/.kube/simkivo.yaml");
+  // no candidate
+  await expect(await tab(/^OpenFOAM/, "/x")).toHaveValue("/x");
+  // a textarea completes its line; environment variables by name, never another cluster's value
+  await page.getByText("More settings").click();
+  await expect(await tab(/^Environment variables/, "A=1\nAPI")).toHaveValue("A=1\nAPI_TOKEN=");
+  expect(await page.content()).not.toContain("private");
+
+  // the other forms of the page
+  await page.getByRole("button", { name: "New Azure CycleCloud server" }).click();
+  await expect(await tab("Name", "l")).toHaveValue("lab");
+  await page.getByRole("button", { name: "Access" }).first().click();
+  await page.getByRole("radio", { name: "Only the members below" }).first().check();
+  const member = page.getByLabel("Member name").first();
+  const login1 = await page.locator(`datalist[id="${await member.getAttribute("list")}"] option`).first().getAttribute("value");
+  await member.pressSequentially(login1!.slice(0, -1));
+  await member.press("Tab");
+  await expect(member).toHaveValue(login1!);
+  expect(errors).toEqual([]);
+});
+
+test("clusters: states are shown in color and words: connection, check, test job", async ({ page }) => {
+  const api = new MockApi();
+  api.role = "admin";
+  const cluster = (name: string, more = {}) => ({ name, scheduler: "slurm", provider: "onprem", source: "db", description: "", host: "h",
+    defaults: {}, price_per_core_hour: null, max_tasks_per_node: 4, cloud_status: null, changed_at: "2026-12-01T09:00:00+00:00", ...more });
+  api.cloudClusters.push(cluster("c-good", { last_check: { at: NOW_ISO, fail: 0, warn: 1 } }), cluster("c-bad", { last_check: { at: NOW_ISO, fail: 2, warn: 0 } }),
+    cluster("c-edited", { changed_at: "2026-12-01T11:00:00+00:00" }));
+  const op = (target: string) => ({ id: target, action: "test_cluster", target, state: "succeeded", error: null, created_at: NOW_ISO,
+    steps: [{ step: "openfoam", state: "skipped", detail: "not found" }] });
+  api.operations.push(op("c-good"), op("c-edited"));
+  api.probes = [{ status: "error", error: "Permission denied", hint: "Add its public key" }];
+  const errors = await open(page, api, "/clusters");
+  const card = (name: string) => page.locator(".card", { has: page.getByRole("heading", { name, exact: true }) });
+  // a passed test job outweighs a warning of the login-node check
+  await expect(card("c-good")).toHaveAttribute("data-tone", "good");
+  await expect(card("c-good")).toContainText("Check: 1 warning");
+  await expect(card("c-good")).toContainText("Test job passed");
+  await expect(card("c-bad")).toHaveAttribute("data-tone", "critical");
+  await expect(card("c-bad")).toContainText("Check: 2 failed");
+  // the test job ran before the settings changed: it says nothing now
+  await expect(card("c-edited")).toHaveAttribute("data-tone", "neutral");
+  await expect(card("c-edited")).toContainText("Not checked");
+  await expect(card("c-edited")).not.toContainText("Test job passed");
+  api.checkItems = [{ name: "ssh", status: "ok", detail: "" }];
+  await card("c-bad").getByRole("button", { name: "Run check" }).click();
+  await expect(card("c-bad")).toHaveAttribute("data-tone", "good");
+  await expect(card("c-bad")).toContainText("Check passed");
+
+  await page.getByRole("button", { name: "Connect cluster" }).click();
+  const status = page.getByRole("status");
+  await expect(status).toHaveText("Not tested");
+  await page.getByLabel("Login node").fill("h");
+  await page.getByLabel("User", { exact: true }).fill("u");
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(status).toHaveText("Connection failed");
+  await expect(page.getByRole("button", { name: "Test connection" })).toHaveAttribute("data-tone", "critical");
+  if (process.env.SHOTS) for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.screenshot({ path: `${process.env.SHOTS}/${scheme}.png`, fullPage: true });
+  }
+  // another login: the old result no longer applies
+  await page.getByLabel("User", { exact: true }).fill("v");
+  await expect(status).toHaveText("Not tested");
   expect(errors).toEqual([]);
 });

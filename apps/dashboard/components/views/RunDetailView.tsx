@@ -96,7 +96,7 @@ export default function RunDetailView() {
           {shell && (
             <button title="Open a shell in this run's job directory on the scheduler node (new tab, recorded)"
                     onClick={() => openTerminal(run.cluster, run.id)}>Terminal</button>)}
-          {shell && run.state === "RUNNING" && (
+          {shell && run.state === "RUNNING" && !termCfg?.no_compute?.includes(run.cluster) && (
             <button title="Open a shell on the first compute node of the running job (new tab, recorded)"
                     onClick={() => openTerminal(run.cluster, run.id, "compute")}>Terminal on compute node</button>)}
           <Link className="btn" href={`/chat?run=${run.id}`}>Ask in chat</Link>

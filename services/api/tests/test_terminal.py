@@ -191,3 +191,21 @@ def test_logging_out_closes_the_terminal(term):
         statuses(conn, "connected")
         t.auth.set_password(USER, "a-new-password-123")  # bumps the session version
         assert statuses(conn, "closed")[-1]["detail"] == "the login ended"
+
+
+def test_kubernetes_runs_have_no_compute_node_terminal(term):
+    client, t = term(scope="all")
+    from simkivo_api.db import Run
+    client.app.state.clusters.add("k8s", {
+        "scheduler": "kubernetes", "transport": {"type": "ssh", "host": "login", "user": "u"},
+        "workdir_root": "/s/jobs", "solvers_root": "/s/solvers",
+        "kubernetes": {"image": "i", "pvc": "p", "mount_path": "/s"}})
+    with t.db.session() as s:
+        s.add(Run(id="r1", owner_id=USER, product="crashbox", cluster="k8s", params={}, options={},
+                  state="RUNNING", job_id="j", workdir="/s/jobs/j", label="Box", kpis={}))
+        s.commit()
+    cfg = client.get("/api/terminal/config").json()
+    assert cfg["clusters"] == ["lab", "k8s"] and cfg["no_compute"] == ["k8s"]
+    r = client.post("/api/terminal/tickets", json={"cluster": "k8s", "run_id": "r1", "node": "compute"})
+    assert r.status_code == 422 and "Kubernetes" in r.json()["detail"]
+    assert client.post("/api/terminal/tickets", json={"cluster": "k8s", "run_id": "r1"}).status_code == 201

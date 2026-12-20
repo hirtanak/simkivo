@@ -53,6 +53,8 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("DELETE", "/api/clusters/{name}"): "cluster.remove",
     ("PUT", "/api/clusters/{name}/access"): "cluster.access",
     ("POST", "/api/clusters/{name}/deploy-solvers"): "cluster.deploy_solvers",
+    ("POST", "/api/clusters/{name}/test-job"): "cluster.test_job",
+    ("POST", "/api/cluster-connect/trust"): "cluster.trust_host",
     ("POST", "/api/clusters/{name}/{action}"): "cluster.power",
     ("POST", "/api/cloud/servers"): "cloud.server_create",
     ("POST", "/api/cloud/servers/{name}/start"): "cloud.server_start",

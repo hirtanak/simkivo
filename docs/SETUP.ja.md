@@ -82,7 +82,7 @@ flowchart LR
 
 | 項目 | 要件 |
 |---|---|
-| スケジューラ | ログインノードに Slurm、または OpenPBS / PBS Pro（`sbatch`・`squeue`・`sacct`、または `qsub`・`qstat`・`qdel`） |
+| スケジューラ | ログインノードに Slurm、または OpenPBS / PBS Pro（`sbatch`・`squeue`・`sacct`、または `qsub`・`qstat`・`qdel`）。または Kubernetes 1.33 以上と、`kubectl` の使える投入用ホスト（後述の C） |
 | 共有ファイルシステム | ジョブ用ディレクトリ（`workdir_root`）とソルバーのラッパー（`solvers_root`）が、ログインノードと計算ノードの両方から見えること |
 | OpenFOAM | v2606（openfoam.com 版）。`/usr/lib/openfoam/openfoam2606` 以外にある場合は `OPENFOAM_ROOT` を設定 |
 | MPI | Open MPI 4.1.x。OpenCourant の MPI 版は 4.1.1（Rocky Linux 9）と 4.1.2（Ubuntu 22.04）で確認済み、4.1.6 では異常終了する |
@@ -200,7 +200,7 @@ ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
 | CSRF 対策 | 状態を変えるリクエストには `X-SIMKIVO-CSRF: 1` ヘッダが必須（Dashboard は付けるが、他サイトのページからは付けられない） | – |
 | データの分離 | 各ユーザーには自分のラン・会話・イベントだけが見える | – |
 | クラスタへの接続 | SSH の鍵認証。`clusters.yaml` の `key_file`、省略時は ssh-agent。踏み台（`jump_host`）も指定可 | 鍵ファイル。`clusters.yaml` にはパスだけを書き、鍵そのものは書かない |
-| クラスタのホスト鍵 | `strict_host_key: true`（既定）で `~/.ssh/known_hosts` と照合する。事前に一度 `ssh` で接続するか、`ssh-keyscan` で登録する。`false` はローカルの Docker クラスタ専用 | `~/.ssh/known_hosts` |
+| クラスタのホスト鍵 | `strict_host_key: true`（既定）で `~/.ssh/known_hosts` と照合する。Clusters 画面で接続するときにフィンガープリントを確認するか、事前に一度 `ssh` で接続する。`false` はローカルの Docker クラスタ専用 | `~/.ssh/known_hosts` |
 | AWS ParallelCluster | `pcluster` CLI と、AWS の通常の資格情報（`clusters.yaml` の `profile`、環境変数、SSO） | `~/.aws/` |
 | Azure（Dashboard から作成） | サーバーの `az login`。CycleCloud サーバーごとに新しい SSH 鍵と管理者パスワードを作り、再利用しない。サーバーの削除とともに消す | `var/cloud/<サーバー>/`（所有者のみ） |
 | Azure CycleCloud（既存） | 状態の取得は REST の Basic 認証で、`credentials_env` で指定した環境変数から読む（既定 `CYCLECLOUD_CREDENTIALS=user:password`）。起動・停止は `cyclecloud initialize` 済みの `cyclecloud` CLI | 環境変数または `local.env`（権限 600）、CycleCloud CLI の設定 |
@@ -249,7 +249,36 @@ docker compose -f infra/dev-cluster/compose.yaml up -d --build
 uv run simkivo --config examples/clusters.yaml check dev-slurm
 ```
 
-**B：既存のクラスタ（社内、Azure CycleCloud、AWS ParallelCluster）**
+**B：既存の Slurm / PBS クラスタを Dashboard から接続する（管理者）**
+
+1. Simkivo サーバーの公開鍵を、ログインノードの自分のユーザーの `~/.ssh/authorized_keys` に登録します。パスフレーズ付きの鍵は ssh-agent 経由でだけ使えます。
+2. Clusters 画面の **Connect cluster** で、ログインノード、ユーザー、鍵ファイルを入力し、**Test connection** を押します。初回は、表示されたフィンガープリントをクラスタ管理者から受け取った値と見比べてから信頼します。信頼した鍵は `~/.ssh/known_hosts` に追加されます。登録済みの鍵と異なる鍵は、この画面では受け入れられません。
+3. スケジューラ（Slurm、OpenPBS、PBS Professional。Torque は非対応）、キュー、ノードの大きさ、制限時間、MPI のモジュール、OpenFOAM の場所が検出され、フォームに入力されます。ジョブとソルバーのディレクトリは、計算ノードと共有しているファイルシステムを指定します。課金先、スケジューラのオプション（`--qos=long`、`-l place=scatter:excl`）、シェルの行、環境変数は **More settings** で設定します。
+4. クラスタのカードで **Deploy solvers**、続けて **Test job** を実行します。Test job は最長 5 分のジョブで、共有ディレクトリ、MPI（許可されていれば 2 ノード）、OpenFOAM、OpenCourant を計算ノードで確かめます。ログインノードに MPI や OpenFOAM がないと **Run check** は警告を出しますが、使えるかどうかは Test job の結果で判断します。
+5. 長い計算の前に、小さなランを 1 件流します。設定は、実行中や待機中のランがないときに **Edit** で変更できます。
+
+コマンドでは `simkivo discover USER@HOST --key-file FILE` と `simkivo test-job CLUSTER` を使います。
+
+**C：既存の Kubernetes クラスタを接続する（管理者）**
+
+Simkivo は、ログインノードと同じように「投入用ホスト」に SSH で入り、そこで `kubectl` を実行します。1 件のランが、Pod 1 個の Kubernetes の Job になります。クラスタの中に Simkivo のプログラムは常駐しません。計算ノードが 1 台も動いていないときも、以前のランの結果を読めます。
+
+1. 計算ノード以外のホストを投入用ホストに決めます。`kubectl` が必要で、共有ファイルシステムをマウントしている必要があります。そのファイルシステムを ReadWriteMany の PersistentVolumeClaim にします。ジョブは、投入用ホストと同じパスにマウントします。
+2. アカウントを作ります。`kubectl apply -f infra/k8s/simkivo.yaml` で、namespace `simkivo` とサービスアカウントができます。このアカウントにできるのは、その中での Job の作成・参照・削除、Pod の参照・削除、PVC の参照と、任意でノードの参照だけです。同じ namespace に PVC を作り、このアカウントのトークンを入れた kubeconfig を投入用ホストに置きます（モード 600）。クラスタ管理者の kubeconfig は使わないでください。
+3. `infra/k8s/solver-image` から、ノードの CPU に合わせてジョブのイメージ（Ubuntu 22.04、OpenFOAM v2606、Open MPI 4.1.2）を作り、ノードから取得できるレジストリに置きます。Simkivo はイメージを公開していません。
+4. Clusters 画面の **Connect cluster** で投入用ホストを入力し、**Test connection** を押します。ホストに Slurm や PBS もある場合は、そちらが先に読み込まれるので、**Use Kubernetes** を押します。そのホスト上の kubeconfig のパスを入力して **Read again** を押すと、コンテキスト、namespace、PVC、ノードの大きさ、足りない権限が読み込まれます。イメージと、共有ボリュームのディレクトリを入力します。
+5. **Deploy solvers**（ラッパーと OpenCourant を共有ボリュームに置く）、続けて **Test job** を実行します。
+
+補足：
+
+- 1 件のランが使うのは 1 ノードです。Kubernetes での複数ノードの MPI にはまだ対応していません。Slurm か PBS を使ってください。
+- **CPUs reserved per rank**：Kubernetes はハードウェアスレッドを数えます。x86-64 では 1.9 を入力欄に入れます。1 ランクがほぼ 1 コアを使え、8 コア 16 スレッドのノードに、ノード自身の Pod と 8 ランクが一緒に収まります。
+- Pod は、ジョブのディレクトリの所有者として動きます。root では動かず、特権も Kubernetes の API へのアクセスもありません。
+- 待機中のランには、スケジューラが示す理由（空きノードがない、イメージを取得できない）が表示されます。どのノードにも入らない大きさのランは取り消されます。
+- 制限時間は、ノードが Pod を受け取った時点から数えます。初回のイメージの取得時間も含みます。
+- `insecure-skip-tls-verify` を使う kubeconfig は拒否されます。
+
+**B2：既存のクラスタを `clusters.yaml` に書く（既存の Azure CycleCloud、AWS ParallelCluster もこちら）**
 
 1. `examples/clusters.yaml` のコメント内の例を、自分の登録ファイルにコピーし、`SIMKIVO_CLUSTERS` でそのファイルを指定します。設定する項目は次のとおりです。
    - ホスト、ユーザー、鍵
@@ -270,7 +299,7 @@ uv run simkivo --config examples/clusters.yaml check dev-slurm
    uv run simkivo check CLUSTER
    ```
 
-   すべての行が `[ok]` になれば準備完了です。同じ診断は Dashboard の Clusters ページからも実行できます。
+   `[FAIL]` の行がないことを確認します。同じ診断は Dashboard の Clusters ページからも実行できます。続けて `uv run simkivo test-job CLUSTER` で計算ノードを確かめます。
 5. 長い計算の前に、Dashboard から小さなランを 1 件流します（例：既定パラメータのクラッシュボックス）。
 
 **C：Dashboard から Azure CycleCloud のクラスタを作る**

@@ -179,6 +179,8 @@ class TerminalService:
         return {"enabled": ok,
                 "clusters": [n for n in self.config.clusters
                              if self.eligible(n) and self._may_use(user, n)] if ok else [],
+                # Kubernetes nodes are not for logins; their runs offer the submission host only
+                "no_compute": [n for n, c in self.config.clusters.items() if c.scheduler == "kubernetes"],
                 "record_days": self.settings.record_days,
                 "idle_minutes": self.settings.idle_s / 60, "max_hours": self.settings.max_s / 3600,
                 "open": sum(1 for u, _ in self._open.values() if u == user)}
@@ -216,6 +218,8 @@ class TerminalService:
             if node == "compute":
                 if run.state != JobState.RUNNING.value or not run.job_id:
                     raise TerminalError(409, "the run is not running: its compute nodes are gone")
+                if cfg.scheduler == "kubernetes":
+                    raise TerminalError(422, "compute nodes of a Kubernetes cluster have no login")
                 target, node = await self._compute_node(cluster, run.job_id)
                 title += f" · {node}"
         elif node != "scheduler":

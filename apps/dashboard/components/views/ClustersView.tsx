@@ -1,7 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import ClusterForm, { SCHEDULER } from "@/components/ClusterForm";
+import Status, { type Tone } from "@/components/Status";
 import SchemaForm from "@/components/SchemaForm";
+import TabComplete, { suggest } from "@/components/TabComplete";
 import {
   api, me, openTerminal, useTerminalConfig, type CloudCheck, type CloudPlan, type CloudProvisionerInfo,
   type CloudServer, type Cluster, type JsonSchema, type Operation, type TerminalSessionInfo,
@@ -12,13 +15,16 @@ import { ago, fmt } from "@/lib/format";
 interface CheckItem { name: string; status: "ok" | "warn" | "fail" | "skip"; detail: string }
 interface ProviderState { state: string; error?: string; [k: string]: unknown }
 
-// status colors are paired with a text label (never color alone)
-const CHECK: Record<CheckItem["status"], { label: string; color: string }> = {
-  ok: { label: "OK", color: "var(--status-good)" },
-  warn: { label: "Warning", color: "var(--status-warning)" },
-  fail: { label: "Failed", color: "var(--status-critical)" },
-  skip: { label: "Skipped", color: "var(--status-neutral)" },
+const CHECK: Record<CheckItem["status"], { label: string; tone: Tone }> = {
+  ok: { label: "OK", tone: "good" }, warn: { label: "Warning", tone: "warning" },
+  fail: { label: "Failed", tone: "critical" }, skip: { label: "Skipped", tone: "neutral" },
 };
+// operations, their steps, cloud servers, VMs and cloud clusters; what is stopped on purpose is not red
+const STATE_TONE: Record<string, Tone> = {
+  succeeded: "good", done: "good", ready: "good", READY: "good", running: "busy", creating: "busy", deleting: "busy", STARTING: "busy", STOPPING: "busy",
+  failed: "critical", interrupted: "warning", UNKNOWN: "warning", unknown: "warning",
+};
+const tone = (state: string): Tone => STATE_TONE[state] ?? "neutral";
 const PROVIDER: Record<string, string> = {
   onprem: "On-premises", cyclecloud: "Azure CycleCloud", parallelcluster: "AWS ParallelCluster",
 };
@@ -26,7 +32,7 @@ const ACTION: Record<string, string> = {
   create_server: "Create server", delete_server: "Delete server", create_cluster: "Create cluster",
   delete_cluster: "Delete cluster", start_cluster: "Start cluster", stop_cluster: "Stop cluster",
   start_server: "Start server", stop_server: "Stop server", deploy_solvers: "Deploy solvers",
-  build_image: "Build node image",
+  build_image: "Build node image", test_cluster: "Test job",
 };
 
 /** The CycleCloud VM's power state, read from the cloud (a few seconds). */
@@ -37,7 +43,7 @@ function ServerPower({ name, ready }: { name: string; ready: boolean }) {
   }, [name, ready]);
   if (!ready) return <span className="muted">–</span>;
   if (power === null) return <span className="muted">…</span>;
-  return <span className={power === "running" ? undefined : "error"}>{power === "deallocated" ? "stopped (deallocated)" : power}</span>;
+  return <Status tone={power === "running" ? "good" : tone(power)}>{power === "deallocated" ? "stopped (deallocated)" : power}</Status>;
 }
 
 function defaults(schema: JsonSchema): Record<string, unknown> {
@@ -52,7 +58,7 @@ export default function ClustersView() {
   const [ops, setOps] = useState<Operation[]>([]);
   const [error, setError] = useState("");
   const [panel, setPanel] = useState<{ kind: "server"; also?: Sched[] } | { kind: "cluster"; server?: CloudServer; scheduler?: Sched }
-    | { kind: "manual" } | null>(null);
+    | { kind: "connect"; edit?: string } | null>(null);
 
   const reload = useCallback(() => {
     api<Cluster[]>("/clusters").then(setClusters).catch((e) => setError(String(e)));
@@ -84,18 +90,19 @@ export default function ClustersView() {
   }
 
   return (
-    <div className="stack">
+    <TabComplete><div className="stack">
       <div className="page-head">
         <div>
           <h1>Clusters</h1>
           <p className="secondary" style={{ margin: 0 }}>
             From <code>clusters.yaml</code>, added here, or created in a cloud. The check runs on the login node in the
-            job environment. Cloud clusters get the solvers when they are created; use <b>Deploy solvers</b> on
+            job environment; <b>Test job</b> checks the compute nodes. Cloud clusters get the solvers when they are created; use <b>Deploy solvers</b> on
             other clusters before their first job (or after updating Simkivo).
+            {admin && <> In the text boxes, type the first letters and press <kbd>Tab</kbd> to complete.</>}
           </p>
         </div>
         {admin && <div className="row">
-          <button onClick={() => setPanel({ kind: "manual" })}>Add SSH cluster</button>
+          <button onClick={() => setPanel({ kind: "connect" })}>Connect cluster</button>
           {prov && (
             // everything created in the cloud through CycleCloud, apart from clusters reached over SSH
             <div className="cloud-actions" role="group" aria-label={`Create with ${prov.title}`}>
@@ -132,7 +139,10 @@ export default function ClustersView() {
                      onCreate={(name, spec, extra) => start(api<Operation>(`/cloud/servers/${extra.server}/clusters`, {
                        method: "POST", body: JSON.stringify({ name, spec }) }))} />
       )}
-      {panel?.kind === "manual" && <ManualCluster onCancel={() => setPanel(null)} onDone={() => { setPanel(null); reload(); }} />}
+      {panel?.kind === "connect" && (
+        <ClusterForm key={panel.edit ?? ""} edit={panel.edit} clusters={clusters?.map((c) => c.name)} onCancel={() => setPanel(null)}
+                     onDone={() => { setPanel(null); reload(); }} />
+      )}
 
       {(running.length > 0 || ops.length > 0) && <Operations ops={ops.slice(0, 5)} />}
 
@@ -145,7 +155,7 @@ export default function ClustersView() {
               {cloud.servers.map((s) => (
                 <tr key={s.name}>
                   <td>{s.name}</td>
-                  <td>{s.state}</td>
+                  <td><Status tone={tone(s.state)}>{s.state}</Status></td>
                   <td><ServerPower name={s.name} ready={s.state === "ready"} key={`${s.name}-${ops.length}`} /></td>
                   <td className="secondary">{s.record.subscription_name ?? "–"} / {s.record.resource_group ?? "–"}</td>
                   <td className="secondary">{s.record.region ?? "–"}</td>
@@ -179,10 +189,11 @@ export default function ClustersView() {
 
       {!clusters && !error && <p className="muted">Loading…</p>}
       {clusters?.map((c) => (
-        <ClusterCard key={c.name} c={c} onChanged={reload} terminal={!!term?.clusters.includes(c.name)}
+        <ClusterCard key={`${c.name} ${c.changed_at ?? ""}`} c={c} ops={ops} onChanged={reload} terminal={!!term?.clusters.includes(c.name)}
+                     onEdit={admin ? () => { setPanel({ kind: "connect", edit: c.name }); window.scrollTo({ top: 0 }); } : undefined}
                      onOperation={(o) => start(o)} />
       ))}
-    </div>
+    </div></TabComplete>
   );
 }
 
@@ -224,14 +235,14 @@ function Operations({ ops }: { ops: Operation[] }) {
         <details key={o.id} open={o.state === "running" || o.state === "failed"}>
           <summary>
             <b>{ACTION[o.action] ?? o.action}</b> {o.target} ·{" "}
-            <span className={o.state === "failed" ? "error" : o.state === "running" ? undefined : "secondary"}>{o.state}</span>
+            <Status tone={tone(o.state)}>{o.state}</Status>
             <span className="muted"> · {ago(o.created_at)}</span>
           </summary>
           <ol style={{ margin: "6px 0", paddingLeft: 22, fontSize: 13 }}>
             {o.steps.map((s) => (
               <li key={s.step}>
-                <span className={s.state === "failed" ? "error" : s.state === "running" ? undefined : "secondary"}>
-                  {s.step}: {s.state === "running" ? "in progress…" : s.state}</span>
+                {s.step}: <Status tone={o.action === "test_cluster" && s.state === "skipped" ? "warning" : tone(s.state)}>
+                  {s.state === "running" ? "in progress…" : o.action === "test_cluster" && s.state === "skipped" ? "warning" : s.state}</Status>
                 {s.detail && <span className="muted"> — {s.detail}</span>}
               </li>
             ))}
@@ -331,7 +342,8 @@ function CloudWizard({ what, prov, server, servers = [], scheduler, also, onCanc
           : `New ${prov.title} ${scheduler ? SCHED[scheduler] + " " : ""}cluster on ${host?.name}`}</h2>
         <button className="ghost" onClick={onCancel}>Close</button>
       </div>
-      <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} maxLength={21} /></label>
+      <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} maxLength={21}
+        {...suggest([what === "server" ? "lab" : `${host?.name ?? "c"}-${scheduler ?? "slurm"}`])} /></label>
       {what === "cluster" && !server && ready.length > 1 && (
         <label className="field">Server
           <select value={serverName} onChange={(e) => setServerName(e.target.value)} aria-label="Server">
@@ -369,7 +381,7 @@ function CloudWizard({ what, prov, server, servers = [], scheduler, also, onCanc
         <table className="data" style={{ width: "auto" }}>
           <tbody>
             {checks.map((c) => (
-              <tr key={c.name}><td>{c.ok ? "OK" : "Needs action"}</td><td>{c.name}</td>
+              <tr key={c.name}><td><Status tone={c.ok ? "good" : "critical"}>{c.ok ? "OK" : "Needs action"}</Status></td><td>{c.name}</td>
                 <td className="secondary" style={{ whiteSpace: "normal" }}>{c.detail}{c.fix && ` — ${c.fix}`}</td></tr>
             ))}
           </tbody>
@@ -421,48 +433,6 @@ function CloudWizard({ what, prov, server, servers = [], scheduler, also, onCanc
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function ManualCluster({ onCancel, onDone }: { onCancel: () => void; onDone: () => void }) {
-  const [f, setF] = useState({ name: "", scheduler: "slurm", host: "", user: "", port: "22", key_file: "~/.ssh/id_ed25519",
-                               jump_host: "", workdir_root: "~/simkivo-jobs", solvers_root: "/opt/solvers" });
-  const [error, setError] = useState("");
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
-  async function add() {
-    setError("");
-    try {
-      await api("/clusters", { method: "POST", body: JSON.stringify({ name: f.name, config: {
-        scheduler: f.scheduler, workdir_root: f.workdir_root, solvers_root: f.solvers_root,
-        transport: { type: "ssh", host: f.host, user: f.user, port: Number(f.port), key_file: f.key_file || null,
-                     jump_host: f.jump_host || null } } }) });
-      onDone();
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-  }
-  return (
-    <div className="card stack" style={{ gap: 10 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h2 style={{ margin: 0 }}>Add a cluster reached over SSH</h2>
-        <button className="ghost" onClick={onCancel}>Close</button>
-      </div>
-      <div className="row" style={{ gap: 12 }}>
-        <label className="field">Name<input value={f.name} onChange={set("name")} /></label>
-        <label className="field">Scheduler<select value={f.scheduler} onChange={set("scheduler")}>
-          <option value="slurm">Slurm</option><option value="pbs">PBS</option></select></label>
-        <label className="field">Login node<input value={f.host} onChange={set("host")} placeholder="hpc.example.com" /></label>
-        <label className="field">User<input value={f.user} onChange={set("user")} /></label>
-        <label className="field">Port<input value={f.port} onChange={set("port")} style={{ width: 70 }} /></label>
-      </div>
-      <div className="row" style={{ gap: 12 }}>
-        <label className="field">Key file (inside ~/.ssh)<input value={f.key_file} onChange={set("key_file")} /></label>
-        <label className="field">Jump host (optional)<input value={f.jump_host} onChange={set("jump_host")} placeholder="user@bastion:22" /></label>
-        <label className="field">Job directory<input value={f.workdir_root} onChange={set("workdir_root")} /></label>
-        <label className="field">Solvers directory<input value={f.solvers_root} onChange={set("solvers_root")} /></label>
-      </div>
-      <span className="muted" style={{ fontSize: 13 }}>The host key must already be in ~/.ssh/known_hosts (connect once with ssh).</span>
-      {error && <pre className="error">{error}</pre>}
-      <div className="row"><button className="primary" disabled={!f.name || !f.host || !f.user} onClick={add}>Add cluster</button></div>
     </div>
   );
 }
@@ -540,8 +510,8 @@ function AccessPanel({ cluster, onClose, onSaved }: { cluster: string; onClose: 
   );
 }
 
-function ClusterCard({ c, onChanged, onOperation, terminal }: {
-  c: Cluster; onChanged: () => void; onOperation: (o: Promise<Operation>) => void; terminal: boolean;
+function ClusterCard({ c, ops, onChanged, onOperation, onEdit, terminal }: {
+  c: Cluster; ops: Operation[]; onEdit?: () => void; onChanged: () => void; onOperation: (o: Promise<Operation>) => void; terminal: boolean;
 }) {
   const [state, setState] = useState<ProviderState | null>(null);
   const [disks, setDisks] = useState<ClusterDisk[] | null>(null);
@@ -556,15 +526,16 @@ function ClusterCard({ c, onChanged, onOperation, terminal }: {
   const cs = c.cloud_status;
   const manage = c.role === "manager" || c.role === "admin";
   const [access, setAccess] = useState(false);
+  const [broken, setBroken] = useState(false);  // the check itself could not run
 
   useEffect(() => {
     if (cloud) api<ProviderState>(`/clusters/${c.name}/state`).then(setState).catch(() => {});
   }, [c.name, cloud]);
 
   async function check() {
-    setBusy(true); setError(""); setItems(null);
+    setBusy(true); setError(""); setItems(null); setBroken(false);
     try { setItems(await api<CheckItem[]>(`/clusters/${c.name}/check`)); }
-    catch (e) { setError(String(e)); }
+    catch (e) { setError(String(e)); setBroken(true); }
     finally { setBusy(false); }
   }
   async function remove() {
@@ -580,15 +551,32 @@ function ClusterCard({ c, onChanged, onOperation, terminal }: {
     }
   }
 
-  const fails = items?.filter((i) => i.status === "fail").length ?? 0;
+  const count = (st: CheckItem["status"]) => items?.filter((i) => i.status === st).length ?? 0;
+  const fails = count("fail");
+  const last = items ? { at: null, fail: fails, warn: count("warn") } : c.last_check;
+  // your newest test job, unless the settings changed since
+  const test = ops.find((o) => o.action === "test_cluster" && o.target === c.name
+    && !(c.changed_at && Date.parse(o.created_at) < Date.parse(c.changed_at)));
+  const down = cloud && state !== null && state.state !== "READY";  // stopped: earlier results say nothing now
+  const checkTone: Tone = busy ? "busy" : broken ? "critical" : !last ? "neutral" : last.fail ? "critical" : last.warn ? "warning" : "good";
+  const checkText = busy ? "Checking…" : broken ? "Check failed" : !last ? "Not checked" : last.fail ? `Check: ${last.fail} failed`
+    : last.warn ? `Check: ${last.warn} warning${last.warn > 1 ? "s" : ""}` : "Check passed";
+  const testTone = test && tone(test.state);
+  const whole: Tone = down ? "neutral" : checkTone === "critical" || testTone === "critical" ? "critical"
+    : testTone === "good" ? "good" : checkTone === "busy" ? "neutral" : checkTone;  // the test job outweighs login-node warnings
   return (
-    <div className="card stack" style={{ gap: 10 }}>
+    <div className="card stack" data-tone={whole} style={{ gap: 10 }}>
       <div className="row" style={{ justifyContent: "space-between" }}>
         <div>
-          <h2 style={{ margin: 0 }}>{c.name}</h2>
+          <div className="row" style={{ gap: 14 }}>
+            <h2 style={{ margin: 0 }}>{c.name}</h2>
+            <Status tone={checkTone} title={last?.at ? `checked ${ago(last.at)}` : undefined}>{checkText}</Status>
+            {test && testTone && <Status tone={testTone} title={`${ago(test.created_at)}${test.error ? `: ${test.error}` : ""}`}>
+              {test.state === "succeeded" ? "Test job passed" : test.state === "running" ? "Test job running" : `Test job ${test.state}`}</Status>}
+          </div>
           <div className="row secondary" style={{ gap: 14, fontSize: 13 }}>
             <span>{PROVIDER[c.provider] ?? c.provider}</span>
-            <span>{c.scheduler === "pbs" ? "PBS" : "Slurm"}</span>
+            <span>{SCHEDULER[c.scheduler] ?? c.scheduler}</span>
             <span className="num">{c.host}</span>
             {c.defaults.queue && <span>queue {c.defaults.queue}</span>}
             <span className="num">walltime {c.defaults.walltime}</span>
@@ -612,13 +600,16 @@ function ClusterCard({ c, onChanged, onOperation, terminal }: {
           {manage && <button title="Copy the solver wrappers to the cluster and install OpenCourant there"
             onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/deploy-solvers`,
               { method: "POST", body: JSON.stringify({ opencourant: true }) }))}>Deploy solvers</button>}
+          {manage && <button title="Run a job of at most 5 minutes: MPI across nodes, OpenFOAM and OpenCourant on the compute nodes"
+            onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/test-job`, { method: "POST" }))}>Test job</button>}
+          {onEdit && c.source === "db" && !cloud && <button onClick={onEdit}>Edit</button>}
           {manage && <button aria-expanded={access} onClick={() => setAccess(!access)}>Access</button>}
           {c.source === "db" && c.role === "admin" && <button className="ghost" onClick={remove}>Delete</button>}
         </div>
       </div>
       {cloud && (
         <div className="secondary" style={{ fontSize: 13 }}>
-          Cloud state: {state ? <b>{state.state}</b> : cs ? <b>{cs.state}</b> : "…"}
+          Cloud state: {state || cs ? <Status tone={tone((state ?? cs)!.state)}><b>{(state ?? cs)!.state}</b></Status> : "…"}
           {state?.error && <span className="error"> — {state.error}</span>}
           {cs && (cs.busy ? <span> · runs in progress</span>
             : cs.idle_minutes != null && <span> · idle {cs.idle_minutes} min</span>)}
@@ -632,7 +623,7 @@ function ClusterCard({ c, onChanged, onOperation, terminal }: {
       {error && <pre className="error">{error}</pre>}
       {items && (
         <>
-          <p className="secondary" style={{ margin: 0 }}>
+          <p className="notice" data-tone={fails ? "critical" : "good"} style={{ margin: 0 }}>
             {fails ? `${fails} check${fails > 1 ? "s" : ""} failed: jobs will not run until fixed.` : "Ready for jobs."}
           </p>
           <div className="table-wrap">
@@ -642,9 +633,7 @@ function ClusterCard({ c, onChanged, onOperation, terminal }: {
                 {items.map((i) => (
                   <tr key={i.name}>
                     <td>{i.name}</td>
-                    <td><span className="status">
-                      <svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="4" fill={CHECK[i.status].color} /></svg>
-                      {CHECK[i.status].label}</span></td>
+                    <td><Status tone={CHECK[i.status].tone}>{CHECK[i.status].label}</Status></td>
                     <td style={{ whiteSpace: "normal" }}>{i.detail}</td>
                   </tr>
                 ))}

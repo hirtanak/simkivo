@@ -12,10 +12,10 @@
 
 ▶ **[v0.1.0 から v0.4.0 までの新機能（30 秒、MP4）](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**：設計スタディ、Azure CycleCloud、ベイズ最適化とジョブ配列、シングルサインオンと共有、LLM ベンチ（日本語の字幕付き）。
 
-**Simkivo** は HPC シミュレーションの統合プラットフォームです。バージョンは **0.7.1** です。次のことができます。
+**Simkivo** は HPC シミュレーションの統合プラットフォームです。バージョンは **0.7.3** です。次のことができます。
 
 - 製品のパラメータから、CAD・メッシュ・ソルバーのケースを作る（クラッシュは OpenCourant、CFD は OpenFOAM）
-- SSH 経由で Slurm / PBS クラスタに投入して計算する（社内、Azure CycleCloud、AWS ParallelCluster）
+- SSH 経由で Slurm / PBS / Kubernetes クラスタに投入して計算する（社内、Azure CycleCloud、AWS ParallelCluster）
 - KPI・グラフ・3D 結果を Web の Dashboard で見る
 
 設計スタディは、より良い設計を探す過程をひとまとめにします。ランのまとまりである試行（DOE、手で選んだ案、上位案の周りへの絞り込み、ベイズ最適化による提案、数千件の設計をミリ秒で予測するサロゲートモデルで選んだ案）をジョブ配列で投入し、パレート図と予算を持ち、同僚と共有できます。Dashboard の Chat では、ローカル（Ollama）、Claude API、OpenAI API の LLM アシスタントが設計変更を提案し、ランや試行を投入し（実行前にユーザーの承認を得ます）、結果を比較します。LLM ベンチでは、各モデルがそれをどこまでできるかを参照解に照らして測ります（[最初の結果](https://github.com/hirtanak/simkivo/wiki/Conversational-CAE-Benchmark)）。
@@ -25,7 +25,7 @@
 | 製品 | JSON Schema のフォームで扱うパラメトリックモデル：クラッシュボックス、Ahmed body、motorBike のウインドスクリーン、motorBike の非定常計算、水かけ。参照解付きの検証用製品（片持ち梁、平行平板の流れ、DFG の円柱） |
 | CAD・メッシュ | CadQuery、Gmsh、snappyHexMesh |
 | ソルバー | OpenCourant（OpenRadioss のコミュニティ継続版）、OpenFOAM v2606 |
-| クラスタ | SSH 経由の Slurm / PBS、接続診断、ソルバーの配置、クラウドの起動・停止、アイドル時の自動停止、コア時間と費用の表示 |
+| クラスタ | SSH 経由の Slurm / PBS / Kubernetes（1 ノードのラン）、接続診断、ソルバーの配置、クラウドの起動・停止、アイドル時の自動停止、コア時間と費用の表示 |
 | ターミナル | Azure CycleCloud のクラスタへのブラウザの SSH ターミナル（スケジューラノード、ランのジョブディレクトリや計算ノード）を別タブで開く。ログインごとに有効化し、すべてのセッションを記録 |
 | クラウド | Azure CycleCloud のサーバーと Slurm / OpenPBS クラスタを Dashboard から作成：読み取りだけの事前チェック、承認する料金付きのプラン、専用のリソースグループ、AMD 優先の VM サイズ、Spot の計算ノード、Slurm / OpenPBS クラスタを単独でもサーバーと一緒にも作成。停止してもスケジューラのディスクは次の起動まで残し、削除で消す |
 | Dashboard | 状態が即時に反映されるラン一覧、進捗のライブ表示・グラフ・3D アニメーション付きの詳細、比較、失敗したランの再投入と再開、Chat（会話を一覧から削除できる） |
@@ -54,7 +54,7 @@
 
 | ディレクトリ | 内容 |
 |---|---|
-| [`packages/simkivo-scheduler`](packages/simkivo-scheduler) | Slurm / PBS アダプタ、SSH 接続、クラウドプロバイダ、クラスタ診断、CLI `simkivo` |
+| [`packages/simkivo-scheduler`](packages/simkivo-scheduler) | Slurm / PBS / Kubernetes アダプタ、SSH 接続、クラウドプロバイダ、クラスタ診断、CLI `simkivo` |
 | [`packages/simkivo-cloud`](packages/simkivo-cloud) | クラウドのプロビジョナ（Azure CycleCloud）：サーバーとクラスタの作成・削除、料金付きのプラン |
 | [`packages/simkivo-llm`](packages/simkivo-llm) | LLM プロバイダ（Ollama、Claude API、OpenAI API）、ツール呼び出しのループ |
 | [`packages/simkivo-bench`](packages/simkivo-bench) | LLM ベンチ：ケースのスイート、ハーネス、判定、レポート、CLI `simkivo-bench` |
@@ -63,6 +63,7 @@
 | [`apps/dashboard`](apps/dashboard) | Next.js の Dashboard |
 | [`solvers`](solvers) | クラスタで動かすソルバーのラッパー、OpenCourant のインストーラ、サンプルの取得スクリプト |
 | [`infra/dev-cluster`](infra/dev-cluster) | 開発用の Slurm / PBS クラスタ（Docker） |
+| [`infra/k8s`](infra/k8s) | Kubernetes 用：ジョブのイメージ、アカウントと権限、kind の開発用クラスタ |
 | [`infra/web`](infra/web) | LAN 向けの HTTPS とログイン |
 | [`infra/macstudio-llm-lan`](infra/macstudio-llm-lan) | Mac で動く Ollama を、許可した LAN のクライアントにだけ公開する補助コマンド |
 | [`examples`](examples) | クラスタ設定の例とサンプルのスクリプト |
@@ -79,7 +80,7 @@ scripts/services.sh start                      # https://localhost:8443
 
 OpenCourant、TLS、実クラスタを含む完全な手順は [docs/SETUP.ja.md](docs/SETUP.ja.md) を参照してください。
 
-## 現状と既知の制限（v0.7.1）
+## 現状と既知の制限（v0.7.3）
 
 - **AutoSim の軌道プログラムは、検査はしますが隔離はしていません。** 取り込んだプログラムは、静的な検査と管理者によるコードのレビューを通ったあと、制限時間付きの別プロセスで動きます。そのプロセス自体は、ネットワークとファイルシステムに触れられます。プログラムは、採用基準に合格した設計の群でだけ有効になります。0.7.1 からは、設計の細区分（例：四面すべてのビード）も判定します。クラッシュボックスの 28 案の受入評価で承認し直すと、最初のプログラムが合格するのはビードなしの設計だけでした。四面のビードはピークが 11.8 % 外れ、残る 1 本の設計は少なすぎて判定できず、2 本の設計は不合格です（つぶれ量の最悪 43 % まで）。そのため、ビードのある設計はすべて適用範囲外と表示されます。予測には GP の値も並べて表示します（0.7.1 で入力を揃えるよう修正しました）。時刻歴を持つ製品は、今は `crashbox` だけです。
 
@@ -89,7 +90,7 @@ OpenCourant、TLS、実クラスタを含む完全な手順は [docs/SETUP.ja.md
 
 - **Azure CycleCloud は新しい機能です。** CycleCloud サーバーと Slurm・OpenPBS クラスタの作成、停止・起動・削除を Azure（japaneast）で確認しました。クラッシュボックスの 8 ランク・2 ノード計算を Slurm（Ubuntu 22.04、Open MPI 4.1.2）と OpenPBS（AlmaLinux 8、HPC-X）で、Ahmed body（OpenFOAM）を Slurm で、ノードイメージからのノード起動も確認済みです。InfiniBand のサイズはまだ確認していません。Dashboard から作れるのは Azure だけです。
 - **AWS ParallelCluster は実験的な機能です。** プロバイダ（既存クラスタの起動・停止・状態の取得）は模擬応答に対してだけテストしています。
-- **動作を確認した環境。** 同梱の Docker 開発用クラスタ（Slurm 21.08、OpenPBS 23.06、Ubuntu 22.04、OpenFOAM v2606、Open MPI 4.1.2）と、macOS（Apple シリコン）上のサーバーで、投入から結果表示まで確認しました。実際の社内クラスタではまだ試していません。
+- **動作を確認した環境。** 同梱の Docker 開発用クラスタ（Slurm 21.08、OpenPBS 23.06、Ubuntu 22.04、OpenFOAM v2606、Open MPI 4.1.2）と、macOS（Apple シリコン）上のサーバーで、投入から結果表示まで確認しました。0.7.2 では、物理サーバーの社内 Slurm クラスタ（Slurm 26.05、Rocky Linux 9、Open MPI 4.1.1、x86_64 の 2 ノード）にも新しい API で接続し、クラッシュボックス（2 ノード 16 並列）と短い Ahmed body の計算が通ることを確認しました。0.7.3 では、同じサーバーの Kubernetes 1.37（kubeadm、containerd、Calico、NFS のボリューム。x86_64 の 1 ノード）でも確認しました。8 ランクのクラッシュボックスは Slurm と同じ KPI になり、短い Ahmed body、4 設計のスタディ（1 つの Indexed Job）、中止、時間切れ、メモリ不足、大きすぎるジョブの扱いも確かめました。マネージドの Kubernetes（AKS、EKS）と、物理サーバーの PBS クラスタではまだ試していません。
 - **クラウドの LLM は online か hybrid のモードのみ。** Claude と OpenAI のプロバイダは LLM ベンチで実際の API に対して使いました。その場合、会話はサイトの外に出ます（[SECURITY.md](SECURITY.md)）。
 - **LLM ベンチはコマンドラインのみ。** ダッシュボードの画面はまだありません。スイートは 3 ケース（構造と流体）で、Docker の開発用クラスタで実施しました。クラスタの CPU より多いランクを指定したジョブは、失敗にならず待ち行列に残ります。
 - **再開には再実行できるジョブスクリプトが必要。** 止まったジョブを最後のチェックポイントから続けられるのは motorBike の非定常計算（DDES）だけです。他の製品は最初から再投入します。

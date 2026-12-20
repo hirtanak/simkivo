@@ -70,6 +70,9 @@ export interface Cluster {
   price_per_core_hour: number | null; max_tasks_per_node: number | null;
   /** solvers installed there; null = not declared (any product) */
   solvers?: string[] | null;
+  /** last "Run check" since the server started (by anyone), and when its settings last changed here */
+  last_check?: { at: string; fail: number; warn: number } | null;
+  changed_at?: string | null;
   /** browser terminals open on it right now */
   terminals?: number;
   /** yaml = clusters.yaml (read-only here); db = added on this page or by a cloud provisioner */
@@ -132,7 +135,7 @@ export function progressOf(run: Run): { fraction?: number; done?: number } | und
 
 /** Browser terminal (SIMKIVO_TERMINAL): who may open one and on which clusters. */
 export interface TerminalConfig {
-  enabled: boolean; clusters: string[]; record_days: number; idle_minutes: number; max_hours: number; open: number;
+  enabled: boolean; clusters: string[]; no_compute?: string[]; record_days: number; idle_minutes: number; max_hours: number; open: number;
 }
 export interface TerminalTicket { ticket: string; title: string; node: string; host: string; user: string }
 export interface TerminalSessionInfo {

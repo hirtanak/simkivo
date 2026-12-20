@@ -18,7 +18,7 @@ clusters:
 
   # --- real clusters (uncomment and edit) -------------------------------------------------
   # Onboarding: add the entry -> `simkivo deploy-solvers NAME [--opencourant]` -> `simkivo check NAME`
-  # (or the Clusters page) -> one small run. Credentials never go in this file: SSH keys come
+  # -> `simkivo test-job NAME` (or the Clusters page) -> one small run. Credentials never go in this file: SSH keys come
   # from key_file / ssh-agent, cloud credentials from the AWS CLI chain / an env variable.
   #
   # Job environment, applied before every job (see `simkivo render`):
@@ -36,7 +36,9 @@ clusters:
   #   solvers_root: /home/alice/simkivo-solvers
   #   modules: [openmpi/4.1.5]
   #   env: {OPENFOAM_ROOT: /apps/openfoam/v2606, SIMKIVO_MPIRUN_FLAGS: ""}
-  #   defaults: {queue: normal, walltime: "04:00:00"}
+  #   # account: project to charge; options: further directives, e.g. "--qos=long", or for PBS
+  #   # "-l place=scatter:excl"
+  #   defaults: {queue: normal, walltime: "04:00:00", account: proj1, options: ["--qos=long"]}
   #   max_tasks_per_node: 64
   #   # nodes one job can get: runs needing more than max_nodes x max_tasks_per_node cores are
   #   # refused before submission (otherwise the job would wait in the queue forever)
@@ -44,6 +46,26 @@ clusters:
   #   # a study's trial of several designs goes as one job array (Slurm --array, PBS -J);
   #   # array_max_parallel caps how many designs run at once, job_arrays: false turns it off
   #   array_max_parallel: 8
+  #
+  # lab-k8s:
+  #   description: Kubernetes, jobs of one node each (docs/SETUP.md, option C)
+  #   scheduler: kubernetes
+  #   # submission host: has kubectl and mounts the shared volume at the same path as the jobs
+  #   transport: {type: ssh, host: login.example.co.jp, user: alice, key_file: ~/.ssh/id_ed25519}
+  #   kubernetes:
+  #     kubeconfig: ~/.kube/simkivo.yaml   # on the submission host
+  #     namespace: simkivo
+  #     image: registry.example.com/simkivo-solver:0.7.3   # infra/k8s/solver-image
+  #     pvc: simkivo-shared                # an existing ReadWriteMany claim
+  #     mount_path: /shared/k8s
+  #     run_as_user: 1000                  # owner of the job directories (id -u on that host)
+  #     run_as_group: 1000
+  #     cpus_per_rank: 1.9                 # hardware threads: nearly a whole core with SMT
+  #   workdir_root: /shared/k8s/jobs
+  #   solvers_root: /shared/k8s/solvers
+  #   env: {SIMKIVO_MPIRUN_FLAGS: ""}
+  #   defaults: {walltime: "04:00:00"}
+  #   max_tasks_per_node: 8
   #
   # azure-cc:
   #   description: Azure CycleCloud Slurm (HBv4, 176 cores/node)

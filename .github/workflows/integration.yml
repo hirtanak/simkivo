@@ -14,6 +14,7 @@ permissions:
 
 jobs:
   dev-clusters:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -62,6 +63,7 @@ jobs:
 
   kubernetes:
     runs-on: ubuntu-24.04
+    strategy: {fail-fast: false, matrix: {n: [1, 2, 3, 4, 5, 6, 7, 8]}}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,47 +99,38 @@ jobs:
               max_nodes: 2
           YAML
           echo "SIMKIVO_CLUSTERS=$RUNNER_TEMP/clusters.yaml" >> "$GITHUB_ENV"
-      - name: TEMPORARY network probe
+      - name: TEMPORARY repeat the launch over two nodes
         run: |
           set +e
-          pod() {
-            kubectl apply -f - <<YAML
-          apiVersion: v1
-          kind: Pod
-          metadata: {name: $1, namespace: simkivo}
-          spec:
-            nodeName: $2
-            restartPolicy: Never
-            securityContext: {runAsNonRoot: true, runAsUser: 1001, runAsGroup: 1001, seccompProfile: {type: RuntimeDefault}}
-            containers:
-              - name: c
-                image: localhost/simkivo-solver:ci
-                imagePullPolicy: Never
-                command: [sleep, "900"]
-                securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
-          YAML
+          [ $(( ${{ matrix.n }} % 2 )) = 0 ] && uv run simkivo deploy-solvers kind --opencourant
+          look() {
+            sleep 25
+            for p in $(kubectl -n simkivo get pods --field-selector=status.phase=Running -o name | grep "$1"); do
+              echo "---- STILL RUNNING $p"
+              kubectl -n simkivo exec "$p" -- bash -c 'for d in /proc/[0-9]*; do echo "${d#/proc/} $(cut -d" " -f4 $d/stat) $(cat $d/wchan) $(tr "\0" " " < $d/cmdline | cut -c1-230)"; done; cat /proc/net/tcp; ls -la $PWD /shared/k8s/jobs/*/.simkivo-mpi/*'
+            done
+            for d in /shared/k8s/jobs/"$1"-*/.simkivo-mpi/*; do [ -d "$d" ] && (cd "$d"; ls -la --time-style=full-iso; cat hosts; tail -n 20 *.log *.rc; cat ../../job.out ../../mpi.err); done
           }
-          pod a kind-worker; pod b kind-worker2
-          kubectl -n simkivo wait pod/a pod/b --for=condition=Ready --timeout=60s; kubectl -n simkivo get pods -o wide
-          A=$(kubectl -n simkivo get pod a -o jsonpath='{.status.podIP}')
-          kubectl -n simkivo exec a -- bash -c 'command -v python3 perl; (python3 -m http.server 8080 >/dev/null 2>&1 &) ; sleep 1; ip -4 addr 2>/dev/null; cat /proc/net/route'
-          try() { kubectl -n simkivo exec "$1" -- timeout 8 bash -c "exec 3<>/dev/tcp/$A/8080 && echo $1 connected" || echo "$1 NOT connected"; }
-          echo "== with the policy"; try a; try b; sleep 20; try b
-          kubectl -n simkivo delete networkpolicy simkivo-jobs; sleep 5
-          echo "== without"; try b
-          kubectl apply -f infra/k8s/simkivo.yaml | tail -1; sleep 5
-          echo "== with it again"; try b
-          kubectl -n simkivo delete pod a b --now
+          for k in 1 2 3 4 5 6 7 8; do
+            look "j$k" > "look$k" 2>&1 & w=$!
+            uv run simkivo submit kind --name "j$k" --nodes 2 --ntasks 2 --walltime 00:00:45 --wait -- 'for n in 1 2 3 4 5; do mpirun --oversubscribe -np 4 hostname >/dev/null 2>>mpi.err; echo run $n; done' > out 2>&1; rc=$?
+            echo "RESULT cluster ${{ matrix.n }} job $k exit $rc"
+            if [ $rc != 0 ]; then wait $w; cat out "look$k"; kubectl -n kube-system logs -l app=kindnet --tail 60 --prefix; break; fi
+            kill $w
+          done
       - name: Solvers, check and test job
+        if: false
         run: |
           uv run simkivo deploy-solvers kind --opencourant
           uv run simkivo check kind
           uv run simkivo test-job kind
       - name: Crash box (OpenCourant), on one node and on two
+        if: false
         run: |
           uv run python examples/p2_crashbox.py --config "$SIMKIVO_CLUSTERS" --cluster kind --only plain --ntasks 2
           uv run python examples/p2_crashbox.py --config "$SIMKIVO_CLUSTERS" --cluster kind --only plain --ntasks 4
       - name: motorBike (OpenFOAM, 20 iterations) on two nodes
+        if: false
         run: |
           # shellcheck disable=SC2016
           uv run simkivo submit kind --name motorbike --nodes 2 --ntasks 2 --wait -- \

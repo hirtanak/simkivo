@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.4 — MPI over several nodes on Kubernetes
+
+**English**
+
+- **Runs over several nodes on Kubernetes**: a run with more ranks than fit on one node becomes one Job with a pod on each node, as on Slurm and PBS. No sshd, MPI operator or new image is needed: the first pod starts the ranks of the others through the shared volume.
+- Such runs are started one after the other, so that two of them never hold each other's nodes. A waiting run shows how many of its nodes are ready. Walltime, memory, a lost pod and nodes that never became free are reported with the pod and node.
+- In a study, designs that need several nodes each are submitted as separate jobs instead of one job array.
+- The connection form has **Nodes per job, at most** for Kubernetes too. Run check says when the account lacks the right this needs. **Clusters connected with 0.7.3 stay at one node** until `infra/k8s/simkivo.yaml` is applied again and the number is raised.
+- `infra/k8s/simkivo.yaml`: the account may patch jobs; a network policy admits only pods of the namespace.
+- No migration.
+
+**日本語**
+
+- **Kubernetes で複数ノードのランに対応**。1 ノードに入らないランク数のランは、Slurm や PBS と同じように、ノードごとに Pod を 1 つ持つ 1 つの Job になる。sshd、MPI Operator、新しいイメージは要らない。先頭の Pod が、共有ボリュームを通してほかの Pod のランクを起動する。
+- 複数ノードのランは 1 件ずつ開始されるので、2 件が互いのノードを確保したまま止まることはない。待機中のランには、そろったノードの数を表示する。制限時間切れ、メモリ不足、Pod の消失、ノードがそろわなかったことを、Pod とノードの名前とともに表示する。
+- スタディで 1 設計が複数ノードを使う場合は、1 つの配列ジョブではなく、設計ごとのジョブとして投入する。
+- 接続のフォームで、Kubernetes にも **Nodes per job, at most** を設定できる。必要な権限がアカウントにないときは、Run check がそのことを示す。**0.7.3 で接続したクラスタは 1 ノードのまま**で、`infra/k8s/simkivo.yaml` をもう一度適用して数を増やすと使えるようになる。
+- `infra/k8s/simkivo.yaml`：アカウントが Job を変更できるようになり、同じ namespace の Pod だけを通す NetworkPolicy が加わる。
+- マイグレーションはない。
+
 ## 0.7.3 — Kubernetes clusters
 
 **English**

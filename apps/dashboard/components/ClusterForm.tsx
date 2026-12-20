@@ -12,7 +12,7 @@ interface Queue {
 type Scheduler = "slurm" | "pbs" | "kubernetes";
 interface Kube {
   context: string; namespace: string; contexts: string[]; claims: string[]; nodes: number | null; cpus_per_node: number | null;
-  memory_mb: number | null; arch: string | null; denied: string[]; uid: number | null; gid: number | null;
+  memory_mb: number | null; arch: string | null; denied: string[]; multi_node: boolean; uid: number | null; gid: number | null;
 }
 interface Discovery {
   scheduler: Scheduler; schedulers: Scheduler[]; kubernetes: Kube | null; version: string; host: string; arch: string; os: string; queues: Queue[];
@@ -92,7 +92,7 @@ function toConfig(f: Form, base: Config): Config {
     defaults: { ...base.defaults, queue: (!kube && f.queue) || null, walltime: f.walltime, account: f.account.trim() || null, options: lines(f.options) },
     modules: f.modules.split(/[\s,]+/).filter(Boolean), setup: lines(f.setup),
     env: { ...extra, SIMKIVO_MPIRUN_FLAGS: f.mpirun, ...(f.openfoam.trim() ? { OPENFOAM_ROOT: f.openfoam.trim() } : {}) },
-    max_tasks_per_node: num(f.tasks), max_nodes: kube ? 1 : num(f.nodes), array_max_parallel: num(f.parallel), price_per_core_hour: num(f.price),
+    max_tasks_per_node: num(f.tasks), max_nodes: num(f.nodes) ?? (kube ? 1 : null), array_max_parallel: num(f.parallel), price_per_core_hour: num(f.price),
   };
 }
 
@@ -119,7 +119,7 @@ function withKube(f: Form, k: Kube, arch: string): Form {
   const amd = (k.arch ?? arch).match(/amd64|x86/);  // hardware threads: about two per core
   const per = f.cpus_per_rank || (amd ? "1.9" : "0.95");
   return { ...f, context: k.context, namespace: k.namespace, pvc: f.pvc || (k.claims.length === 1 ? k.claims[0] : ""),
-           uid: f.uid || str(k.uid), gid: f.gid || str(k.gid), cpus_per_rank: per,
+           nodes: f.nodes || (k.multi_node && k.nodes ? String(k.nodes) : "1"), uid: f.uid || str(k.uid), gid: f.gid || str(k.gid), cpus_per_rank: per,
            tasks: f.tasks || (k.cpus_per_node ? String(Math.max(1, Math.floor(k.cpus_per_node / Math.ceil(Number(per))))) : "") };
 }
 
@@ -287,8 +287,9 @@ export default function ClusterForm({ edit, clusters = [], onCancel, onDone }: {
               : input("queue", "Queue")}
             {input("tasks", "MPI ranks per node", { type: "number", min: 1 })}
             {kube ? input("cpus_per_rank", "CPUs reserved per rank", { type: "number", min: 0.1, step: "any",
-                title: "Kubernetes counts hardware threads: 1.9 reserves almost a whole core with SMT and leaves room for the node's own pods" })
-              : input("nodes", "Nodes per job, at most", { type: "number", min: 1 })}
+                title: "Kubernetes counts hardware threads: 1.9 reserves almost a whole core with SMT and leaves room for the node's own pods" }) : null}
+            {input("nodes", "Nodes per job, at most", { type: "number", min: 1,
+              title: kube ? "More than one needs an account that may patch jobs (infra/k8s/simkivo.yaml)" : undefined })}
             {input("walltime", "Walltime", { style: { width: 100 } })}
           </div>
           {kube && (

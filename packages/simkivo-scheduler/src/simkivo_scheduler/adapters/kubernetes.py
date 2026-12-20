@@ -1,12 +1,18 @@
-"""Kubernetes as a scheduler: every run is a batch/v1 Job with one pod.
+"""Kubernetes as a scheduler: every run is a batch/v1 Job with one pod per node.
 
 `kubectl` runs on the submission host (reached over SSH like a login node), which mounts the same
 shared volume as the pods, at the same path. So the job directory, its script and its output work
 as with Slurm and PBS, and nothing of Simkivo stays running on the compute nodes.
+
+A job over several nodes is an Indexed Job with one pod on each. Its first pod runs the commands; MPI
+reaches the others through the shared volume (templates/kubernetes.sh.j2), without sshd or an operator.
+Kubernetes places pods one by one, so two such jobs could each hold a node the other needs. They are
+therefore created suspended and started one after the other: the next when the one before has all its nodes.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import secrets
@@ -16,13 +22,16 @@ from typing import Any
 
 from ..config import KubeAccess, KubernetesConfig
 from ..models import JobSpec, JobState, JobStatus, SubmittedJob
-from .base import SchedulerAdapter, safe_name, shell_path
+from .base import SchedulerAdapter, _env, safe_name, shell_path
 
 JOB_LABEL = "batch.kubernetes.io/job-name"
 INDEX_ANNOTATION = "batch.kubernetes.io/job-completion-index"
 WORKDIR_ANNOTATION = "simkivo/workdir"
 KEEP_FINISHED_S = 7 * 86400  # finished Jobs stay readable (API down, restarts), then Kubernetes deletes them
 CANCEL_MARK = ".simkivo-cancelled"
+MULTI_LABEL = "simkivo/multi-node"
+GATHER_S = 3600  # the first pods of a job over several nodes wait this long for the last one
+_OVER = {"Complete", "Failed", "SuccessCriteriaMet", "FailureTarget"}
 
 # waiting reasons of a container that cannot start without someone changing something
 _START_TROUBLE = {"ImagePullBackOff", "ErrImagePull", "InvalidImageName", "ErrImageNeverPull",
@@ -79,7 +88,9 @@ class KubernetesAdapter(SchedulerAdapter):
         self.k: KubernetesConfig = cfg.kubernetes
         self._seen: dict[str, tuple[float, dict | None, list[dict]]] = {}
         self._cancelled: set[str] = set()
-        self._largest: tuple[float, float | None] = (float("-inf"), None)
+        self._sizes: tuple[float, list[float]] = (float("-inf"), [])
+        self._turns = asyncio.Lock()
+        self._turns_at = float("-inf")
 
     # --- submission ------------------------------------------------------------------------
 
@@ -89,13 +100,12 @@ class KubernetesAdapter(SchedulerAdapter):
 
     def manifest(self, spec: JobSpec, workdir: str, name: str) -> dict[str, Any]:
         k, res = self.k, spec.resources
-        if res.nodes > 1:
-            raise ValueError(f"cluster {self.cluster_name!r}: a Kubernetes job runs on one node; use at most "
-                             f"{res.ntasks_per_node} ranks")
+        if res.nodes > 1 and spec.array_size:
+            raise ValueError("a Kubernetes job array runs each element on one node: submit the elements one by one")
         milli = round(res.ntasks_per_node * res.cpus_per_task * k.cpus_per_rank * 1000)
         # requests = limits: the job gets whole CPUs and is never squeezed by its neighbours
         size = {"cpu": f"{milli}m", **({"memory": memory_quantity(res.memory)} if res.memory else {})}
-        labels = {"app.kubernetes.io/managed-by": "simkivo"}
+        labels = {"app.kubernetes.io/managed-by": "simkivo", **({MULTI_LABEL: "true"} if res.nodes > 1 else {})}
         pod: dict[str, Any] = {
             "restartPolicy": "Never",
             # on the pod, not on the Job: the Job's clock also counts waiting for a node
@@ -131,8 +141,23 @@ class KubernetesAdapter(SchedulerAdapter):
             job |= {"completionMode": "Indexed", "completions": spec.array_size, "backoffLimitPerIndex": 0,
                     "maxFailedIndexes": spec.array_size,
                     "parallelism": min(spec.array_max_parallel or spec.array_size, spec.array_size)}
+        if res.nodes > 1:
+            # one pod per node; the job ends with its first pod, or when any pod fails
+            job |= {"completionMode": "Indexed", "completions": res.nodes, "parallelism": res.nodes, "suspend": True,
+                    "successPolicy": {"rules": [{"succeededIndexes": "0"}]}}
+            # the script stops the commands at the walltime, counted from when all pods are there
+            pod["activeDeadlineSeconds"] += GATHER_S + 60
+            pod["affinity"] = {"podAntiAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": [
+                {"labelSelector": {"matchLabels": {JOB_LABEL: name}}, "topologyKey": "kubernetes.io/hostname"}]}}
+            pod["containers"][0]["env"].append(
+                {"name": "SIMKIVO_POD_IP", "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}}})
         return {"apiVersion": "batch/v1", "kind": "Job", "spec": job,
                 "metadata": {"name": name, "labels": labels, "annotations": {WORKDIR_ANNOTATION: workdir}}}
+
+    def render(self, spec: JobSpec, workdir: str) -> str:
+        return _env.get_template(self.template).render(
+            job=spec, res=spec.resources, workdir=workdir, gather_s=GATHER_S,
+            walltime_s=walltime_to_seconds(spec.resources.walltime))
 
     async def submit(self, spec: JobSpec, workdir: str | None = None) -> SubmittedJob:
         workdir = workdir or await self.prepare_workdir(spec)
@@ -142,8 +167,37 @@ class KubernetesAdapter(SchedulerAdapter):
         await self.transport.write_text(script_path, self.render(spec, workdir), mode=0o755)
         await self.transport.write_text(f"{workdir}/job.json", json.dumps(manifest, indent=1))
         out = await self.transport.run(f"cd {shlex.quote(workdir)} && {self.submit_command('job.json')}")
-        return SubmittedJob(job_id=self.parse_submit(out.stdout), cluster=self.cluster_name,
+        job_id = self.parse_submit(out.stdout)
+        if spec.resources.nodes > 1 and (why := await self._start_next(force=True)):
+            await self.cancel(job_id)
+            raise RuntimeError(f"cannot start jobs over several nodes: {why} (the account needs the right to patch "
+                               "jobs: apply the current infra/k8s/simkivo.yaml)")
+        return SubmittedJob(job_id=job_id, cluster=self.cluster_name,
                             workdir=workdir, script_path=script_path)
+
+    async def _start_next(self, force: bool = False) -> str | None:
+        """Start the oldest suspended job over several nodes, unless one still waits for its nodes.
+        Returns why that was refused. Asking the same of two Simkivo processes at once is harmless."""
+        async with self._turns:
+            if not force and time.monotonic() - self._turns_at < self.ARRAY_TTL_S:
+                return None
+            self._turns_at = time.monotonic()
+            out = await self.transport.run(f"{kubectl(self.k)} get jobs -l {MULTI_LABEL}=true -o json", check=False)
+            try:
+                jobs = [j for j in json.loads(out.stdout)["items"] if not j["metadata"].get("deletionTimestamp")
+                        and not _OVER & _conditions(j).keys()]
+            except (ValueError, KeyError):
+                return None  # the API did not answer: the next poll asks again
+            if any(not j["spec"].get("suspend") and j["status"].get("ready", 0) < j["spec"]["parallelism"] for j in jobs):
+                return None
+            waiting = sorted((j["metadata"]["creationTimestamp"], j["metadata"]["name"]) for j in jobs
+                             if j["spec"].get("suspend"))
+            if not waiting:
+                return None
+            out = await self.transport.run(f"{kubectl(self.k)} patch job {shlex.quote(waiting[0][1])} --type=merge "
+                                           """-p '{"spec":{"suspend":false}}'""", check=False)
+            return (out.stderr.strip().splitlines() or ["kubectl patch failed"])[-1][:300] \
+                if out.returncode and "orbidden" in out.stderr else None
 
     def submit_command(self, script: str) -> str:
         return f"{kubectl(self.k)} create -f {shlex.quote(script)} -o name"
@@ -186,6 +240,15 @@ class KubernetesAdapter(SchedulerAdapter):
         if job is None:
             # only a cancellation deletes a Job before its time is up
             return JobStatus(job_id=job_id, state=JobState.CANCELLED, raw_state="Deleted")
+        if not index and job["spec"].get("parallelism", 1) > 1:
+            if job["spec"].get("suspend"):
+                why = await self._start_next()
+                return JobStatus(job_id=job_id, state=JobState.PENDING, raw_state="Suspended",
+                                 detail=why or "a job over several nodes starts when the one before it has all its nodes")
+            st = nodes_status(job_id, job, pods)
+            if st.raw_state == "Unschedulable" and await self._too_large(job):
+                st.reason = "unsatisfiable"
+            return st
         if index:
             pods = [p for p in pods if p["metadata"].get("annotations", {}).get(INDEX_ANNOTATION) == index]
         pods.sort(key=lambda p: p["metadata"].get("creationTimestamp") or "")
@@ -195,9 +258,9 @@ class KubernetesAdapter(SchedulerAdapter):
         return st
 
     async def _too_large(self, job: dict) -> bool:
-        """No node could run this job even when empty. Unknown (no right to read nodes) = False."""
+        """Too few nodes could run this job even when empty. Unknown (no right to read nodes) = False."""
         now = time.monotonic()
-        if now - self._largest[0] > 300:
+        if now - self._sizes[0] > 300:
             sel = ",".join(f"{a}={b}" for a, b in self.k.node_selector.items())
             out = await self.transport.run(
                 f"{kubectl(self.k, namespaced=False)} get nodes -o json" + (f" -l {shlex.quote(sel)}" if sel else ""),
@@ -206,9 +269,11 @@ class KubernetesAdapter(SchedulerAdapter):
                 cpus = [cpu_count(n["status"]["allocatable"]["cpu"]) for n in json.loads(out.stdout)["items"]]
             except (ValueError, KeyError):
                 cpus = []
-            self._largest = (now, max(cpus, default=None))
+            self._sizes = (now, cpus)
         need = job["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"]
-        return self._largest[1] is not None and cpu_count(need) > self._largest[1]
+        return bool(self._sizes[1]) and \
+            sum(c >= cpu_count(need) for c in self._sizes[1]) < (job["spec"].get("parallelism", 1) if MULTI_LABEL in
+                                                                 job["metadata"].get("labels", {}) else 1)
 
     async def cancel(self, job_id: str) -> None:
         name, _, index = job_id.partition(":")
@@ -229,9 +294,48 @@ class KubernetesAdapter(SchedulerAdapter):
         self._cancelled.add(job_id)
 
 
+def _conditions(job: dict) -> dict[str, dict]:
+    return {c["type"]: c for c in job.get("status", {}).get("conditions", []) if c.get("status") == "True"}
+
+
+def nodes_status(job_id: str, job: dict, pods: list[dict]) -> JobStatus:
+    """A job over several nodes, from its pods: one per node, the first runs the commands."""
+    def index(p: dict) -> int:
+        return int(p["metadata"].get("annotations", {}).get(INDEX_ANNOTATION, 0))
+
+    pods = sorted(pods, key=index)
+    sts = [pod_status(job_id, p) for p in pods]
+    nodes = ",".join(dict.fromkeys(st.nodes for st in sts if st.nodes)) or None
+    over = _conditions(job)
+    if "Complete" in over or (pods and index(pods[0]) == 0 and sts[0].state == JobState.COMPLETED):
+        return JobStatus(job_id=job_id, state=JobState.COMPLETED, raw_state="Complete", exit_code=0, nodes=nodes)
+    # the failure that ended the job, not the pods that Kubernetes stopped because of it
+    failed = [(bool(p["metadata"].get("deletionTimestamp")), index(p), st) for p, st in zip(pods, sts, strict=True)
+              if st.state == JobState.FAILED]
+    if failed:
+        _, i, st = min(failed, key=lambda f: f[:2])
+        st.raw_state = f"{st.raw_state} (pod {i} on {st.nodes})"
+        st.nodes = nodes
+        return st
+    if "Failed" in over or "FailureTarget" in over:
+        return job_status(job_id, job, None)
+    want = job["spec"]["parallelism"]
+    up = sum(st.state == JobState.RUNNING for st in sts)
+    if up == want:
+        return JobStatus(job_id=job_id, state=JobState.RUNNING, raw_state="Running", nodes=nodes)
+    held = [st for st in sts if st.state != JobState.RUNNING]
+    first = next((st for st in held if st.state == JobState.PENDING), held[0] if held else None)
+    if first is None:
+        # no pod yet; or one is gone and the Job does not say so yet: the next poll knows
+        return JobStatus(job_id=job_id, state=JobState.UNKNOWN if up else JobState.PENDING, raw_state="Pending")
+    first.detail = f"{up} of {want} nodes ready" + (f"; {first.detail}" if first.detail else "")
+    first.nodes = nodes
+    return first
+
+
 def job_status(job_id: str, job: dict, index: int | None) -> JobStatus:
     """From the Job alone: no pod yet, or its pod is gone."""
-    conds = {c["type"]: c for c in job.get("status", {}).get("conditions", []) if c.get("status") == "True"}
+    conds = _conditions(job)
     if index is not None:
         s = job.get("status", {})
         for key, state in (("completedIndexes", JobState.COMPLETED), ("failedIndexes", JobState.FAILED)):
@@ -270,6 +374,9 @@ def pod_status(job_id: str, pod: dict) -> JobStatus:
         return out(JobState.COMPLETED, "Succeeded")
     if phase == "Failed":
         raw = s.get("reason") or ended.get("reason") or "Failed"
+        said = (ended.get("message") or "").strip()  # by the script of a job over several nodes
+        if said in ("walltime", "nodes"):
+            return out(JobState.FAILED, {"walltime": "DeadlineExceeded", "nodes": "NodesMissing"}[said], said)
         if raw == "DeadlineExceeded":
             return out(JobState.FAILED, raw, "walltime")
         if raw == "OOMKilled" or ended.get("reason") == "OOMKilled":

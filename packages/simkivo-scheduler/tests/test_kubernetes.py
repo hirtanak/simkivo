@@ -62,15 +62,84 @@ def test_job_array():
     assert 'cd /shared/jobs/j1/"d${JOB_COMPLETION_INDEX}" || exit 1' in t.files["/shared/jobs/j1/job.sh"]
 
 
-def test_one_node_only():
-    with pytest.raises(ValueError, match="one node"):
-        submit(JobSpec(name="x", commands=[], resources=Resources(nodes=2, ntasks_per_node=8)))
+TWO = Resources(nodes=2, ntasks_per_node=8, walltime="00:10:00")
+
+
+def queued(name, created, suspend=True, ready=0, **status) -> dict:
+    return {"metadata": {"name": name, "creationTimestamp": created, "labels": {"simkivo/multi-node": "true"}},
+            "spec": {"suspend": suspend, "parallelism": 2}, "status": {"ready": ready, **status}}
+
+
+def submit_two(jobs, patch=None):
+    t = FakeTransport([("pwd", ok("/shared/jobs/j1\n")), ("create -f", ok("job.batch/big-1\n")),
+                       ("get jobs", ok(json.dumps({"items": jobs}))), ("patch job", patch or ok("patched"))])
+    asyncio.run(cluster(t, max_nodes=2).submit(JobSpec(name="big", commands=["run-it"], resources=TWO)))
+    return t, [c for c in t.commands if "patch job" in c]
+
+
+def test_several_nodes_manifest_and_script():
+    t, _ = submit_two([])
+    m = json.loads(t.files["/shared/jobs/j1/job.json"])
+    job, pod = m["spec"], m["spec"]["template"]["spec"]
+    assert (job["completionMode"], job["completions"], job["parallelism"], job["backoffLimit"]) == ("Indexed", 2, 2, 0)
+    assert job["suspend"] is True and job["successPolicy"] == {"rules": [{"succeededIndexes": "0"}]}
+    term, = pod["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]
+    assert term == {"topologyKey": "kubernetes.io/hostname",
+                    "labelSelector": {"matchLabels": {"batch.kubernetes.io/job-name": m["metadata"]["name"]}}}
+    assert pod["activeDeadlineSeconds"] == 600 + 3660  # only a backstop: the script keeps the walltime
+    assert pod["containers"][0]["resources"]["requests"]["cpu"] == "15200m"  # per node
+    script = t.files["/shared/jobs/j1/job.sh"]
+    assert "export SIMKIVO_NPROCS=16" in script and "slots=8" in script and "timeout -k 10 600" in script
+    assert script.index("orte_default_hostfile") < script.index("run-it")
+    with pytest.raises(ValueError, match="one by one"):
+        submit(JobSpec(name="x", commands=[], resources=TWO, array_size=3))
+
+
+def test_several_nodes_one_after_the_other():
+    old, new = queued("big-0", "2026-01-01T00:00:00Z"), queued("big-1", "2026-01-01T00:01:00Z")
+    assert "patch job big-0 " in submit_two([new, old])[1][0]
+    # one that still waits for a node keeps the others back; one that has its nodes, or is over, does not
+    assert not submit_two([queued("a", "2025", suspend=False, ready=1), new])[1]
+    assert "patch job big-1 " in submit_two([queued("a", "2025", suspend=False, ready=2), new])[1][0]
+    over = queued("a", "2025", suspend=False, conditions=[{"type": "Failed", "status": "True"}])
+    assert "patch job big-1 " in submit_two([over, new])[1][0]
+
+
+def test_several_nodes_without_the_right():
+    with pytest.raises(RuntimeError, match="right to patch jobs"):
+        submit_two([queued("big-1", "2026")], CommandResult(1, "", "Error from server (Forbidden): jobs.batch is forbidden"))
+
+
+def test_several_nodes_states():
+    def two(pods, nodes=None, **kw):
+        j = job(**kw.pop("status", {}))
+        j["spec"] |= {"parallelism": 2, **kw}
+        j["metadata"]["labels"] = {"simkivo/multi-node": "true"}
+        return status(j, pods, nodes=nodes)
+    assert two([], suspend=True).detail.startswith("a job over several nodes starts")
+    closed = pod(index=1, conditions=[{"type": "PodScheduled", "status": "False", "reason": "Unschedulable", "message": "0/2 nodes are available."}])
+    st = two([pod("Running", 0), closed], nodes=["16", "16"])
+    assert (st.state, st.detail, st.reason) == (JobState.PENDING, "1 of 2 nodes ready; 0/2 nodes are available.", None)
+    assert two([pod("Running", 0), closed], nodes=["16", "2"]).reason == "unsatisfiable"
+    assert two([pod("Running", 1), pod("Running", 0)]).state == JobState.RUNNING
+    assert two([pod("Running", 0)]).state == JobState.UNKNOWN and two([]).state == JobState.PENDING
+    # over with its first pod, while Kubernetes still stops the other
+    assert two([pod("Succeeded", 0), pod("Running", 1)]).state == JobState.COMPLETED
+    # the pod that failed, not the one stopped because of it
+    stopped = pod("Failed", 0, **ended("Error", 143))
+    stopped["metadata"]["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+    st = two([stopped, pod("Failed", 1, **ended("OOMKilled", 137))])
+    assert (st.state, st.reason) == (JobState.FAILED, "memory") and "pod 1 on n1" in st.raw_state
+    for said, reason in (("walltime", "walltime"), ("nodes", "nodes")):
+        e = ended("Error", 1)
+        e["containerStatuses"][0]["state"]["terminated"]["message"] = said + "\n"
+        assert two([pod("Failed", 0, **e)]).reason == reason
 
 
 def test_config_rules():
     assert ClusterConfig.model_validate(CONFIG).max_nodes == 1
     for bad, why in [({"kubernetes": None}, "needs the kubernetes"), ({"workdir_root": "~/jobs"}, "workdir_root must be"),
-                     ({"solvers_root": "/shared2/s"}, "solvers_root must be"), ({"max_nodes": 2}, "one node")]:
+                     ({"solvers_root": "/shared2/s"}, "solvers_root must be")]:
         with pytest.raises(ValidationError, match=why):
             ClusterConfig.model_validate(CONFIG | bad)
     with pytest.raises(ValidationError):  # never root
@@ -227,6 +296,8 @@ def test_discover_problems():
 
 
 def test_diagnose():
+    no_patch = [("can-i patch", ok("no\n")), *kube_rules()]
+    assert any(i.name == "several nodes" and i.status == "fail" for i in asyncio.run(diagnose(cluster(FakeTransport(no_patch), max_nodes=2))))
     items = {i.name: i for i in asyncio.run(diagnose(cluster(FakeTransport(kube_rules()))))}
     assert {n: i.status for n, i in items.items()} == {
         "ssh": "ok", "scheduler": "ok", "nodes": "ok", "shared volume": "ok", "workdir": "ok",

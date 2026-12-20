@@ -209,3 +209,16 @@ def test_kubernetes_runs_have_no_compute_node_terminal(term):
     r = client.post("/api/terminal/tickets", json={"cluster": "k8s", "run_id": "r1", "node": "compute"})
     assert r.status_code == 422 and "Kubernetes" in r.json()["detail"]
     assert client.post("/api/terminal/tickets", json={"cluster": "k8s", "run_id": "r1"}).status_code == 201
+
+
+def test_kubernetes_arrays_only_for_designs_on_one_node(term):
+    client, _ = term(scope="all")
+    client.app.state.clusters.add("k8s", {
+        "scheduler": "kubernetes", "transport": {"type": "ssh", "host": "login", "user": "u"},
+        "workdir_root": "/s/jobs", "solvers_root": "/s/solvers", "max_tasks_per_node": 8, "max_nodes": 2,
+        "kubernetes": {"image": "i", "pvc": "p", "mount_path": "/s"}})
+    runner = client.app.state.runner
+    assert runner.uses_arrays("k8s", 4, 8) and not runner.uses_arrays("k8s", 4, 16)
+    runner.check_ranks("k8s", 16)
+    with pytest.raises(ValueError, match="at most 16"):
+        runner.check_ranks("k8s", 24)

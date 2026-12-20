@@ -35,7 +35,7 @@ def build(angle: float, root: Path, iterations: int, velocity: float) -> Path:
 
 
 async def run_case(cluster: Cluster, angle: float, case: Path, ntasks: int) -> dict:
-    spec = JobSpec(name=f"ahmed-{angle:g}", resources=Resources(ntasks_per_node=ntasks,
+    spec = JobSpec(name=f"ahmed-{angle:g}", resources=Resources.spread(ntasks, cluster.cfg.max_tasks_per_node,
                    walltime="04:00:00"), commands=["/opt/solvers/openfoam/run_external_aero.sh"])
     job = await cluster.submit(spec, inputs=case)
     st = await cluster.wait(job.job_id, poll=15)

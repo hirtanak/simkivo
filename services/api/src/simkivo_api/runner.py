@@ -32,6 +32,7 @@ FAILURE_TEXT = {
     "memory": "ran out of memory",
     "node_fail": "a compute node failed",
     "preempted": "was preempted by the scheduler",
+    "nodes": "did not get all of its nodes in time",
     # still queued, but the scheduler says it can never run: cancelled instead of waiting forever
     "unsatisfiable": "can never start: {ntasks} ranks need more cores or nodes than the cluster "
                      "has, so it was cancelled",
@@ -157,8 +158,10 @@ class Runner:
                              f"({cfg.max_nodes} nodes x {per} cores = {cfg.max_nodes * per}): "
                              f"use at most {cfg.max_nodes * per} ranks")
 
-    def uses_arrays(self, cluster: str, n: int) -> bool:
+    def uses_arrays(self, cluster: str, n: int, ntasks: int) -> bool:
         cfg = self.config.clusters[cluster]
+        if cfg.scheduler == "kubernetes" and Resources.spread(ntasks, cfg.max_tasks_per_node).nodes > 1:
+            return False  # an element of an Indexed Job is one pod, on one node
         return n >= 2 and cfg.job_arrays and cfg.scheduler in ("slurm", "pbs", "kubernetes")
 
     def start_array(self, run_ids: list[str]) -> None:

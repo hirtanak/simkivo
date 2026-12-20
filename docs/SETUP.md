@@ -255,17 +255,21 @@ The same from the command line: `simkivo discover USER@HOST --key-file FILE`, `s
 
 **Option C: an existing Kubernetes cluster (administrators)**
 
-Simkivo logs in to a *submission host* over SSH, as it does to a login node, and runs `kubectl` there. Each run is one Kubernetes Job with one pod. Nothing of Simkivo stays running in the cluster, and results of earlier runs can be read while no compute node is up.
+Simkivo logs in to a *submission host* over SSH, as it does to a login node, and runs `kubectl` there. Each run is one Kubernetes Job with one pod per node. Nothing of Simkivo stays running in the cluster, and results of earlier runs can be read while no compute node is up.
 
 1. Choose a submission host outside the compute nodes: it needs `kubectl` and must mount the shared file system. Make that file system available to jobs as a ReadWriteMany PersistentVolumeClaim; jobs mount it at the same path as the submission host.
-2. Create the account: `kubectl apply -f infra/k8s/simkivo.yaml` makes the namespace `simkivo` and a service account that may only create, read and delete jobs, read and delete pods and read volume claims there (and, optionally, read the nodes). Create the claim in the same namespace, and put a kubeconfig with that account's token on the submission host (mode 600). Do not use the cluster administrator's kubeconfig.
+2. Create the account: `kubectl apply -f infra/k8s/simkivo.yaml` makes the namespace `simkivo` and a service account that may only create, start, read and delete jobs, read and delete pods and read volume claims there (and, optionally, read the nodes). Create the claim in the same namespace, and put a kubeconfig with that account's token on the submission host (mode 600). Do not use the cluster administrator's kubeconfig.
 3. Build the job image from `infra/k8s/solver-image` (Ubuntu 22.04, OpenFOAM v2606, Open MPI 4.1.2) for the CPU of the nodes and push it to a registry they can pull from. No image is published with Simkivo.
 4. On the Clusters page choose **Connect cluster**, enter the submission host and press **Test connection**. If the host also has Slurm or PBS, that one is read first: press **Use Kubernetes**. Enter the kubeconfig's path on that host and press **Read again**: context, namespace, claims, node sizes and missing rights are read from the cluster. Fill in the image and the directory of the shared volume.
 5. **Deploy solvers** (wrappers and OpenCourant go to the shared volume), then **Test job**.
 
 Notes:
 
-- A run uses one node. MPI over several nodes is not supported on Kubernetes yet; use Slurm or PBS for it.
+- **MPI over several nodes** (since 0.7.4): a run with more ranks than **MPI ranks per node** takes several nodes, up to **Nodes per job, at most**. One pod runs on each node, and the first one starts the others' ranks through files in the job directory, so neither sshd in the image nor an MPI operator is needed. The image needs Open MPI 4.1.
+  - Clusters connected with 0.7.3: apply `infra/k8s/simkivo.yaml` again (the account gets the right to patch jobs, and a network policy lets only pods of the namespace connect to the jobs), then raise **Nodes per job, at most** with **Edit** and run **Test job**.
+  - Kubernetes places pods one by one, so two such runs could each hold a node that the other needs. Simkivo therefore starts them one after the other: the next one when the one before has all its nodes. While Simkivo is stopped, none is started. Jobs over several nodes that other programs create in the namespace are not part of this.
+  - The walltime counts from the moment all nodes are there. A run that does not get them within an hour of its first pod ends with that reason.
+  - Small cases get slower over several nodes. On two 8-core nodes with 2.5 Gbit/s Ethernet, the crash box took 10 s on one node and 81 s on two. 40 iterations of a motorBike case with 2.4 million cells took 79 s on one node and 43 s on two.
 - **CPUs reserved per rank**: Kubernetes counts hardware threads. The form suggests 1.9 on x86-64, so that each rank has nearly a whole core and 8 ranks still fit on an 8-core, 16-thread node next to the node's own pods.
 - Pods run as the owner of the job directories, never as root, without capabilities and without access to the Kubernetes API.
 - A run that waits shows the scheduler's reason (no free node, image cannot be pulled). A run larger than every node is cancelled.

@@ -166,6 +166,7 @@ chmod 600 local.env
 | `SIMKIVO_LLM_MODE` | `offline` | `offline`、`online`、`hybrid`（2 章の LLM ホストを参照） |
 | `SIMKIVO_CLAUDE_MODEL` / `SIMKIVO_CLAUDE_EFFORT` | `claude-opus-5-5` / `medium` | オンラインの会話で使う Claude のモデルと effort（`low`〜`max`） |
 | `SIMKIVO_OPENAI_MODEL` / `SIMKIVO_OPENAI_EFFORT` | `gpt-6.2-sol` / `medium` | オンラインの会話で使う OpenAI のモデルと推論の effort |
+| `SIMKIVO_OPENAI_COMPAT_URL` / `SIMKIVO_OPENAI_COMPAT_MAX_TOKENS` | `http://localhost:8000/v1` / `8192` | OpenAI 互換の Chat Completions API を持つローカルのサーバー（プロバイダ `openai_compat`。mlx-lm、vLLM、llama-server）と、1 回の回答の最大トークン数。入力と回答の合計がサーバーの文脈長に収まるようにする。`SIMKIVO_OPENAI_COMPAT_KEY` を設定すると bearer トークンとして送る |
 | `SIMKIVO_STUDY_BUDGET_USD` / `SIMKIVO_STUDY_MAX_RUNS` | `100` / `1000` | スタディの予算の既定値（スタディごとに変更できる） |
 | `SIMKIVO_SURROGATE_HOST` | – | ニューラルネットのサロゲートを SSH で学習させるホスト（`user@host`、鍵認証、`BatchMode`）。未設定なら API と同じマシンで学習し、`torch` が必要 |
 | `SIMKIVO_SURROGATE_PYTHON` | `python3` | そのホストで Python を動かすコマンド。numpy と PyTorch が必要（例：`~/venv/bin/python`。Pascal 世代の GPU には CUDA 12.6 版）。サイト独自のラッパーを前に置ける（例：学習の間ほかのサービスから GPU を空けるもの。`~/bin/gpu-wrapper ~/venv/bin/python`） |

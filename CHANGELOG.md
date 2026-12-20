@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**English**
+
+- **Local LLM servers with an OpenAI-compatible API**: the new provider `openai_compat` talks to a server's Chat Completions API with tool calling (mlx-lm, vLLM, llama-server). It is local, so it is allowed offline and costs nothing. Settings: `SIMKIVO_OPENAI_COMPAT_URL`, `SIMKIVO_OPENAI_COMPAT_MAX_TOKENS` (8192), `SIMKIVO_OPENAI_COMPAT_KEY`.
+- LLM bench: `openai_compat:<model>` runs in the local lane with the Ollama models. A local server whose generation stopped (`generation thread died`) pauses the lane instead of failing the trials, and a server error (HTTP 5xx) is retried. The report counts these models as local.
+- No migration.
+
+**日本語**
+
+- **OpenAI 互換の API を持つローカルの LLM サーバーに対応**。新しいプロバイダ `openai_compat` は、サーバーの Chat Completions API とツール呼び出しで会話する（mlx-lm、vLLM、llama-server）。ローカルなので offline でも使え、費用はかからない。設定は `SIMKIVO_OPENAI_COMPAT_URL`、`SIMKIVO_OPENAI_COMPAT_MAX_TOKENS`（8192）、`SIMKIVO_OPENAI_COMPAT_KEY`。
+- LLM ベンチ：`openai_compat:<モデル>` は Ollama のモデルと同じローカルの列で動く。生成が止まったローカルのサーバー（`generation thread died`）は試行を不合格にせず列を一時停止し、サーバーの誤り（HTTP 5xx）は再試行する。レポートではこれらのモデルをローカルとして数える。
+- マイグレーションはない。
+
 ## 0.7.4 — MPI over several nodes on Kubernetes
 
 **English**

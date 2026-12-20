@@ -50,7 +50,7 @@ SYSTEM_SUFFIX = """
   then answer the user.
 """
 
-KINDS = ("ollama", "anthropic", "openai")
+KINDS = ("ollama", "anthropic", "openai", "openai_compat")
 
 # errors of the environment, not of the model: the trial does not count and is run again later.
 # "pause" stops the model's lane until a person acts (credit, key); "retry" waits and tries again
@@ -58,6 +58,9 @@ INFRA = [
     ("pause", "no credits"), ("pause", "authentication failed"), ("pause", "may not use the model"),
     ("retry", "rate limited"), ("retry", "cannot reach"), ("retry", "server error"),
     ("retry", "unreachable"), ("retry", "overloaded"),
+    # a local server whose generation stopped (mlx-lm after a GPU out-of-memory) answers every request
+    # with this until it is restarted
+    ("pause", "generation thread died"),
 ]
 
 
@@ -91,6 +94,9 @@ class ModelSpec:
             return {"effort": os.environ.get("SIMKIVO_CLAUDE_EFFORT", "medium")}
         if self.kind == "openai":
             return {"effort": os.environ.get("SIMKIVO_OPENAI_EFFORT", "medium")}
+        if self.kind == "openai_compat":
+            return {"max_tokens": int(os.environ.get("SIMKIVO_OPENAI_COMPAT_MAX_TOKENS", "8192")),
+                    "reasoning": "server default", "temperature": "server default"}
         return {"num_ctx": int(os.environ.get("SIMKIVO_LLM_CTX", "32768")),
                 "max_tokens": int(os.environ.get("SIMKIVO_LLM_MAX_TOKENS", "16000")), "think": "model default",
                 "temperature": "model default"}

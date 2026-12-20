@@ -89,6 +89,10 @@ def default_provider(kind: str | None = None, model: str | None = None) -> LLMPr
     if kind == "openai":
         return _create_provider({"type": kind, "model": model,
                                  "effort": os.environ.get("SIMKIVO_OPENAI_EFFORT", "medium") or None})
+    if kind == "openai_compat":
+        return _create_provider({"type": kind, "model": model,
+                                 "base_url": os.environ.get("SIMKIVO_OPENAI_COMPAT_URL"),
+                                 "max_tokens": int(os.environ.get("SIMKIVO_OPENAI_COMPAT_MAX_TOKENS", "8192"))})
     return _create_provider({
         "type": kind, "model": model,
         "base_url": os.environ.get("SIMKIVO_OLLAMA_URL"),

@@ -94,6 +94,7 @@ jobs:
               workdir_root: /shared/k8s/jobs
               solvers_root: /shared/k8s/solvers
               max_tasks_per_node: 2
+              max_nodes: 2
           YAML
           echo "SIMKIVO_CLUSTERS=$RUNNER_TEMP/clusters.yaml" >> "$GITHUB_ENV"
       - name: Solvers, check and test job
@@ -101,13 +102,24 @@ jobs:
           uv run simkivo deploy-solvers kind --opencourant
           uv run simkivo check kind
           uv run simkivo test-job kind
-      - name: Crash box (OpenCourant)
-        run: uv run python examples/p2_crashbox.py --config "$SIMKIVO_CLUSTERS" --cluster kind --only plain --ntasks 2
-      - name: motorBike (OpenFOAM, 20 iterations)
+      - name: Crash box (OpenCourant), on one node and on two
+        run: |
+          uv run python examples/p2_crashbox.py --config "$SIMKIVO_CLUSTERS" --cluster kind --only plain --ntasks 2
+          uv run python examples/p2_crashbox.py --config "$SIMKIVO_CLUSTERS" --cluster kind --only plain --ntasks 4
+      - name: motorBike (OpenFOAM, 20 iterations) on two nodes
         run: |
           # shellcheck disable=SC2016
-          uv run simkivo submit kind --name motorbike --ntasks 2 --wait -- \
+          uv run simkivo submit kind --name motorbike --nodes 2 --ntasks 2 --wait -- \
             '$SIMKIVO_SOLVERS/openfoam/run_motorbike.sh "$SIMKIVO_NPROCS" 20'
+          # every step must have had ranks on both nodes: an mpirun that misses the hosts still succeeds
+          for step in snappyHexMesh simpleFoam; do
+            grep -A4 '^Hosts' /shared/k8s/jobs/motorbike-*/log.$step | tee hosts
+            [ "$(grep -cE -- '-[01] 2\)' hosts)" = 2 ]
+          done
       - name: Cluster state on failure
         if: failure()
-        run: kubectl -n simkivo get jobs,pods,events -o wide
+        run: |
+          kubectl -n simkivo get jobs,pods,events -o wide
+          # what the pods of a job over several nodes asked of each other
+          find /shared/k8s/jobs -path '*/.simkivo-mpi/*' \( -name 'node.*' -o -name hosts -o -name '*.log' -o -name '*.rc' \) -exec tail -n 20 {} + || true
+          kubectl -n kube-system logs -l app=kindnet --tail 30 --prefix

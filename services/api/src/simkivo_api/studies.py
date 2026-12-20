@@ -666,7 +666,7 @@ class Studies:
             s.refresh(trial)
         runs = []
         # several designs on a scheduler with job arrays: one job, each design an element
-        as_array = array and self.runner.uses_arrays(cluster, n + bool(include_baseline))
+        as_array = array and self.runner.uses_arrays(cluster, n + bool(include_baseline), ntasks)
         links = {"study_id": study_id, "trial_id": trial.id, "start": not as_array}
         if include_baseline:
             params, opts = resolve_design(self.db, owner, st.product, None, options, base,

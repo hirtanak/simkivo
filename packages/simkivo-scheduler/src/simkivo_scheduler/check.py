@@ -85,6 +85,9 @@ async def _diagnose_kubernetes(cluster: Cluster) -> list[CheckItem]:
     items = [CheckItem("scheduler", "fail" if info.denied else "ok",
                        f"{version}, namespace {info.namespace}"
                        + (f": the account may not {', '.join(info.denied)}" if info.denied else ""))]
+    if (cluster.cfg.max_nodes or 1) > 1 and not info.multi_node:
+        items.append(CheckItem("several nodes", "fail", "the account may not patch jobs, which starting a job over "
+                               "several nodes takes: apply the current infra/k8s/simkivo.yaml, or set one node per job"))
     if info.nodes is None:
         items.append(CheckItem("nodes", "skip", "the account may not list nodes"))
     elif not info.nodes:

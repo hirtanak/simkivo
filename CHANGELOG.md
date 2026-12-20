@@ -1,14 +1,27 @@
 # Changelog
 
-## Unreleased
+## 0.7.4 — MPI over several nodes on Kubernetes
 
 **English**
 
+- **Runs over several nodes on Kubernetes**: a run with more ranks than fit on one node becomes one Job with a pod on each node, as on Slurm and PBS. No sshd, MPI operator or new image is needed: the first pod starts the ranks of the others through the shared volume.
+- Such runs are started one after the other, so that two of them never hold each other's nodes. A waiting run shows how many of its nodes are ready. Walltime, memory, a lost pod and nodes that never became free are reported with the pod and node.
+- In a study, designs that need several nodes each are submitted as separate jobs instead of one job array.
+- The connection form has **Nodes per job, at most** for Kubernetes too. Run check says when the account lacks the right this needs. **Clusters connected with 0.7.3 stay at one node** until `infra/k8s/simkivo.yaml` is applied again and the number is raised.
+- `infra/k8s/simkivo.yaml`: the account may patch jobs; a network policy admits only pods of the namespace.
 - **Trajectory programs combined by design group** ([docs/AUTOSIM.md](docs/AUTOSIM.md), Programs 6): several programs of a study can be enabled for different groups; one group or subgroup is served by one program at most, and overlapping enables are refused. `enable` takes `subgroups` (a passing subgroup on its own) and `groups: []`; the new `POST /api/studies/{id}/programs/{pid}/disable` (audited as `program.disable`) takes groups or subgroups off a program. `POST /api/studies/{id}/predict` predicts each design with the program serving its group; designs no program serves get the GP baseline only. No migration.
+- No migration.
 
 **日本語**
 
+- **Kubernetes で複数ノードのランに対応**。1 ノードに入らないランク数のランは、Slurm や PBS と同じように、ノードごとに Pod を 1 つ持つ 1 つの Job になる。sshd、MPI Operator、新しいイメージは要らない。先頭の Pod が、共有ボリュームを通してほかの Pod のランクを起動する。
+- 複数ノードのランは 1 件ずつ開始されるので、2 件が互いのノードを確保したまま止まることはない。待機中のランには、そろったノードの数を表示する。制限時間切れ、メモリ不足、Pod の消失、ノードがそろわなかったことを、Pod とノードの名前とともに表示する。
+- スタディで 1 設計が複数ノードを使う場合は、1 つの配列ジョブではなく、設計ごとのジョブとして投入する。
+- 接続のフォームで、Kubernetes にも **Nodes per job, at most** を設定できる。必要な権限がアカウントにないときは、Run check がそのことを示す。**0.7.3 で接続したクラスタは 1 ノードのまま**で、`infra/k8s/simkivo.yaml` をもう一度適用して数を増やすと使えるようになる。
+- `infra/k8s/simkivo.yaml`：アカウントが Job を変更できるようになり、同じ namespace の Pod だけを通す NetworkPolicy が加わる。
 - **軌道プログラムを群ごとに組み合わせる**（[docs/AUTOSIM.ja.md](docs/AUTOSIM.ja.md) のプログラム 6）：1 つの study で、群ごとに別のプログラムを有効にできる。1 つの群・細区分を受け持つプログラムは 1 つだけで、重なる有効化は断る。`enable` に `subgroups`（合格した細区分だけ）と `groups: []` を足した。新しい `POST /api/studies/{id}/programs/{pid}/disable`（監査では `program.disable`）で群・細区分を外せる。`POST /api/studies/{id}/predict` は、設計ごとにその群を受け持つプログラムで予測する。どのプログラムも受け持たない設計には GP のベースラインだけを返す。マイグレーションはない。
+- マイグレーションはない。
+
 ## 0.7.3 — Kubernetes clusters
 
 **English**

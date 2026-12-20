@@ -582,7 +582,7 @@ test("clusters: connect Kubernetes through a host that has Slurm too", async ({ 
     { status: "error", error: "kubectl has no current context on this host: give the kubeconfig file", hint: "", schedulers: ["slurm", "kubernetes"] },
     { status: "ok", discovery: { ...host, scheduler: "kubernetes", version: "Kubernetes v1.37.4", modules: [], openfoam: [], queues: [],
       kubernetes: { context: "sim", namespace: "simkivo", contexts: ["sim"], claims: ["shared"], nodes: 2, cpus_per_node: 16, memory_mb: 61440,
-        arch: "amd64", denied: [], uid: 1001, gid: 1001 } } }];
+        arch: "amd64", denied: [], multi_node: true, uid: 1001, gid: 1001 } } }];
   const errors = await open(page, api, "/clusters");
   await page.getByRole("button", { name: "Connect cluster" }).click();
   await page.getByLabel("Login node").fill("hpc.example.com");
@@ -613,7 +613,7 @@ test("clusters: connect Kubernetes through a host that has Slurm too", async ({ 
     transport: { type: "ssh", host: "hpc.example.com", user: "alice", port: 22, key_file: "~/.ssh/id_ed25519", jump_host: null },
     defaults: { queue: null, walltime: "04:00:00", account: null, options: [] },
     modules: [], setup: [], env: { SIMKIVO_MPIRUN_FLAGS: "" },
-    max_tasks_per_node: 8, max_nodes: 1, array_max_parallel: null, price_per_core_hour: null } });
+    max_tasks_per_node: 8, max_nodes: 2, array_max_parallel: null, price_per_core_hour: null } });
   expect(errors).toEqual([]);
 });
 
@@ -653,7 +653,7 @@ test("clusters: Tab completes what is typed, and only that", async ({ page }) =>
   const host = { host: "login1", arch: "x86_64", os: "Rocky Linux 9", modules: [], openfoam: [], accounts: [], schedulers: ["kubernetes"], warnings: [] };
   api.probes = [{ status: "ok", discovery: { ...host, scheduler: "kubernetes", version: "Kubernetes v1.37.4", queues: [],
     kubernetes: { context: "sim", namespace: "simkivo", contexts: ["sim"], claims: ["data-a", "data-b"], nodes: 2, cpus_per_node: 16, memory_mb: 61440,
-      arch: "amd64", denied: [], uid: 1001, gid: 1001 } } }];
+      arch: "amd64", denied: [], multi_node: true, uid: 1001, gid: 1001 } } }];
   const errors = await open(page, api, "/clusters");
   await page.getByRole("button", { name: "Connect cluster" }).click();
   const tab = async (label: string | RegExp, typed: string) => {

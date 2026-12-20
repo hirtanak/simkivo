@@ -63,6 +63,7 @@ class KubeInfo:
     memory_mb: int | None = None
     arch: str | None = None
     denied: list[str] = field(default_factory=list)  # rights that jobs need and the account lacks
+    multi_node: bool = False  # may patch jobs, which starting a job over several nodes takes
     uid: int | None = None  # of the login user: owns the job directories
     gid: int | None = None
 
@@ -243,12 +244,13 @@ async def discover_kubernetes(t: Transport, access: KubeAccess) -> tuple[str, Ku
     version, pvcs, nodes, ids, *rights = await asyncio.gather(
         ask(f"{k} version -o json"), ask(f"{k} get pvc -o json"),
         ask(f"{kubectl(access, namespaced=False)} get nodes -o json"), ask("id -u; id -g"),
-        *(ask(f"{k} auth can-i {r}") for r in KUBE_RIGHTS))
+        *(ask(f"{k} auth can-i {r}") for r in (*KUBE_RIGHTS, "patch jobs.batch")))
     server = (json.loads(version.stdout or "{}")).get("serverVersion")
     if version.returncode or not server:
         raise DiscoverError((version.stderr.strip() or "the Kubernetes API did not answer").splitlines()[-1][:300])
     info = KubeInfo(context=context, namespace=access.namespace, contexts=sorted(contexts))
-    info.denied = [r for r, out in zip(KUBE_RIGHTS, rights, strict=True) if out.stdout.strip() != "yes"]
+    *may, info.multi_node = (out.stdout.strip() == "yes" for out in rights)
+    info.denied = [r for r, yes in zip(KUBE_RIGHTS, may, strict=True) if not yes]
     warnings = [f"the account may not {', '.join(info.denied)} in namespace {info.namespace}"] if info.denied else []
     if pvcs.returncode == 0:
         info.claims = sorted(p["metadata"]["name"] for p in json.loads(pvcs.stdout)["items"]

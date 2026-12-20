@@ -1,4 +1,4 @@
-# The machine's /shared/k8s as the shared volume of a one-node kind cluster.
+# The machine's /shared/k8s as the shared volume of a kind cluster.
 apiVersion: v1
 kind: PersistentVolume
 metadata: {name: simkivo-shared}

@@ -118,9 +118,7 @@ class ClusterConfig(BaseModel):
         for name in ("workdir_root", "solvers_root"):
             if not f"{getattr(self, name)}/".startswith(f"{root}/"):
                 raise ValueError(f"{name} must be on the shared volume, under {root}")
-        if (self.max_nodes or 1) > 1:
-            raise ValueError("a Kubernetes job runs on one node: max_nodes must be 1")
-        self.max_nodes = 1
+        self.max_nodes = self.max_nodes or 1  # several nodes need the right to patch jobs, so not by default
         return self
 
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**English**
+
+- **Trajectory programs combined by design group** ([docs/AUTOSIM.md](docs/AUTOSIM.md), Programs 6): several programs of a study can be enabled for different groups; one group or subgroup is served by one program at most, and overlapping enables are refused. `enable` takes `subgroups` (a passing subgroup on its own) and `groups: []`; the new `POST /api/studies/{id}/programs/{pid}/disable` (audited as `program.disable`) takes groups or subgroups off a program. `POST /api/studies/{id}/predict` predicts each design with the program serving its group; designs no program serves get the GP baseline only. No migration.
+
+**日本語**
+
+- **軌道プログラムを群ごとに組み合わせる**（[docs/AUTOSIM.ja.md](docs/AUTOSIM.ja.md) のプログラム 6）：1 つの study で、群ごとに別のプログラムを有効にできる。1 つの群・細区分を受け持つプログラムは 1 つだけで、重なる有効化は断る。`enable` に `subgroups`（合格した細区分だけ）と `groups: []` を足した。新しい `POST /api/studies/{id}/programs/{pid}/disable`（監査では `program.disable`）で群・細区分を外せる。`POST /api/studies/{id}/predict` は、設計ごとにその群を受け持つプログラムで予測する。どのプログラムも受け持たない設計には GP のベースラインだけを返す。マイグレーションはない。
 ## 0.7.3 — Kubernetes clusters
 
 **English**

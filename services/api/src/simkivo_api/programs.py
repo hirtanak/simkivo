@@ -20,11 +20,17 @@ The life of a program:
    Designs outside the enabled groups or the training ranges get a prediction marked out of scope.
    The GP / POD+GP baseline on the same training rows is returned next to it; models are never
    switched automatically (15.2).
+5. combine (memo 20)       several programs of one study can be enabled for different groups (or, on
+   its own, a subgroup that passed): one group or subgroup is served by one program at most, and
+   enabling a program for a group another one serves is refused. Administrators can take groups off a
+   program again (disable). The study's prediction sends each design to the program serving its group;
+   the assignment is the administrators', fixed at enabling, and never chosen from the errors.
 """
 
 from __future__ import annotations
 
 import ast
+import copy
 import hashlib
 import json
 import logging
@@ -381,7 +387,10 @@ class Programs:
 
     # 3. enable ------------------------------------------------------------------------------
 
-    def enable(self, admin: str, study_id: str, pid: str, groups: list[str] | None = None) -> TrajectoryProgram:
+    def enable(self, admin: str, study_id: str, pid: str, groups: list[str] | None = None,
+               subgroups: list[str] | None = None) -> TrajectoryProgram:
+        """Enable the passing groups (all of them by default; [] for none) and, on their own, passing
+        subgroups of groups this program is not enabled for (a program made for one bead face)."""
         p = self.get(admin, study_id, pid)
         if p.status != "evaluated":
             raise ProgramError(f"the program is {p.status}; enable needs an evaluated program")
@@ -410,21 +419,81 @@ class Programs:
                                ("accepted" if ok else "passed, not enabled by the administrator")}
         if groups and (bad := [g for g in groups if scope_groups.get(g, {}).get("verdict") != "pass"]):
             raise ProgramError(f"only groups that passed the acceptance can be enabled, not {', '.join(bad)}")
-        if not any(x["enabled"] for x in scope_groups.values()):
+        own = list(dict.fromkeys(subgroups or []))
+        for k in own:
+            if k not in subs:
+                raise ProgramError(f"no subgroup {k!r} in the acceptance (it has {', '.join(sorted(subs)) or 'none'})")
+            if subs[k]["verdict"] != "pass":
+                raise ProgramError(f"only subgroups that passed the acceptance can be enabled, not {k}")
+            if scope_groups[parent[k]]["enabled"]:
+                raise ProgramError(f"subgroup {k!r} is already served with its group {parent[k]!r}")
+        if not any(x["enabled"] for x in scope_groups.values()) and not own:
             raise ProgramError("no design group passed the acceptance: nothing to enable")
         scope_subs = {}
         for k, x in subs.items():
             g = parent[k]
-            on = scope_groups[g]["enabled"] and k not in failed
+            on = scope_groups[g]["enabled"] and k not in failed or k in own
             scope_subs[k] = {"group": g, "enabled": on, "n": x["n"], "verdict": x["verdict"],
-                             "reason": _reason(x) if k in failed else
+                             "explicit": k in own,
+                             "reason": "accepted on its own" if k in own else _reason(x) if k in failed else
                              f"too few designs to judge: follows group {g!r}" if x["verdict"] == "insufficient" else
                              "accepted" if on else f"group {g!r} is not enabled"}
         b = autosim.load(self.dir / pid / "train")
         scope = {"groups": scope_groups, "subgroups": scope_subs, "ranges": _ranges(b, p.input_spec["scalars"])}
+        self._check_combination(study_id, p, scope)
         p = self._update(pid, scope=scope)
         return self._update(pid, status="enabled", enabled_by=admin, enabled_at=_now(),
                             approval_sha256=approval_hash(p))
+
+    def _enabled(self, study_id: str, but: str | None = None) -> list[TrajectoryProgram]:
+        with self.db.session() as s:
+            return [p for p in s.scalars(select(TrajectoryProgram).where(
+                TrajectoryProgram.study_id == study_id, TrajectoryProgram.status == "enabled")
+                .order_by(TrajectoryProgram.created_at)) if p.id != but]
+
+    def _check_combination(self, study_id: str, p: TrajectoryProgram, scope: dict) -> None:
+        """Refuse a scope that serves a group or subgroup another enabled program of the study serves,
+        or a program whose trajectories are not those of the programs already enabled."""
+        for q in self._enabled(study_id, but=p.id):
+            for key in ("product", "fields", "dt", "window", "frames"):
+                if q.input_spec.get(key) != p.input_spec.get(key):
+                    raise ProgramError(f"program {q.id} ({q.name}) is enabled with another {key} "
+                                       f"({q.input_spec.get(key)} here {p.input_spec.get(key)}): "
+                                       "programs combined in one study predict the same trajectories")
+            both = sorted(u for u in _units(scope) | _units(q.scope)
+                          if _serves(scope, *u) and _serves(q.scope, *u))
+            if both:
+                names = sorted({sub if sub != OTHER else g for g, sub in both})
+                raise ProgramError(f"program {q.id} ({q.name}) already serves {', '.join(names)} in this study: "
+                                   "take it off that program first (disable), or enable other groups")
+
+    def disable(self, admin: str, study_id: str, pid: str, groups: list[str] | None = None,
+                subgroups: list[str] | None = None) -> TrajectoryProgram:
+        """Take groups (all by default) or subgroups off an enabled program; with nothing left it is
+        evaluated again and can be enabled anew."""
+        p = self.get(admin, study_id, pid)
+        if p.status != "enabled":
+            raise ProgramError(f"the program is {p.status}, not enabled")
+        scope = copy.deepcopy(p.scope)
+        gs, ss = scope["groups"], scope.get("subgroups", {})
+        if groups is None and subgroups is None:
+            groups = [g for g, x in gs.items() if x["enabled"]]
+        for g in groups or []:
+            if g not in gs:
+                raise ValueError(f"no group {g!r} in the program's scope")
+            gs[g] |= {"enabled": False, "reason": "disabled by the administrator"}
+            for x in ss.values():
+                if x["group"] == g and not x.get("explicit"):
+                    x |= {"enabled": False, "reason": f"group {g!r} is not enabled"}
+        for k in subgroups or []:
+            if k not in ss:
+                raise ValueError(f"no subgroup {k!r} in the program's scope")
+            ss[k] |= {"enabled": False, "disabled": True, "reason": "disabled by the administrator"}
+        if not any(_serves(scope, *u) for u in _units(scope)):
+            return self._update(pid, status="evaluated", scope={}, approval_sha256="",
+                                enabled_by=None, enabled_at=None)
+        p = self._update(pid, scope=scope)
+        return self._update(pid, approval_sha256=approval_hash(p))
 
     # 4. predict -----------------------------------------------------------------------------
 
@@ -459,14 +528,17 @@ class Programs:
             g, sub = tr.groups(params)
             reasons = []
             gs = groups.get(g) if groups is not None else None
+            ss = ((p.scope or {}).get("subgroups") or {}).get(sub)
             if groups is None:
                 reasons.append("the program is not enabled for any group yet")
+            elif _serves(p.scope, g, sub):
+                pass
+            elif ss is not None and (ss.get("explicit") or ss.get("disabled") or ss["verdict"] == "fail"):
+                reasons.append(f"subgroup {sub!r}: {ss['reason']}")
             elif gs is None:
                 reasons.append(f"group {g!r} was not in the acceptance evaluation")
-            elif not gs["enabled"]:
+            else:
                 reasons.append(f"group {g!r}: {gs['reason']}")
-            if (ss := ((p.scope or {}).get("subgroups") or {}).get(sub)) is not None and ss["verdict"] == "fail":
-                reasons.append(f"subgroup {sub!r}: {ss['reason']}")
             for n, v in zip(spec["scalars"], x, strict=True):
                 lo, hi = ranges[n]
                 if not lo - 1e-9 <= v <= hi + 1e-9:
@@ -511,6 +583,44 @@ class Programs:
         return {"program_id": p.id, "time": t, "time_unit": b.manifest["grid"]["unit"],
                 "fields": spec["fields"], "units": {k: v for k, v in tr.fields.items()},
                 "initial_unknown": list(tr.initial_unknown), "designs": out}
+
+    def predict_study(self, user: str, study_id: str, designs: list[dict]) -> dict:
+        """Each design from the enabled program serving its group or subgroup (memo 20). Designs no
+        program serves get the GP baseline only, on the training rows of the earliest enabled program."""
+        self.studies.get(user, study_id)
+        progs = self._enabled(study_id)
+        if not progs:
+            raise ProgramError("no program is enabled in this study")
+        if not 0 < len(designs) <= MAX_PREDICT:
+            raise ValueError(f"1 to {MAX_PREDICT} designs")
+        prod = PRODUCTS[progs[0].input_spec["product"]]
+        route, where = [], []
+        for d in designs:
+            g, sub = prod.trajectory.groups(prod.params.model_validate(d).model_dump())
+            route.append(next((q.id for q in progs if _serves(q.scope, g, sub)), None))
+            where.append((g, sub))
+        out: list[dict | None] = [None] * len(designs)
+        meta: dict = {}
+        for pid in dict.fromkeys(route):
+            idx = [i for i, r in enumerate(route) if r == pid]
+            res = self.predict(user, study_id, pid or progs[0].id, [designs[i] for i in idx])
+            meta = {k: v for k, v in res.items() if k not in ("designs", "program_id")}
+            for i, r in zip(idx, res["designs"], strict=True):
+                if pid is None:
+                    g, sub = where[i]
+                    r = {**r, "program": None, "out_of_scope": True,
+                         "reasons": [f"no program of this study serves group {g!r}"
+                                     + (f" (subgroup {sub!r})" if sub != g else "")]}
+                out[i] = {**r, "program_id": pid, "gp_from": pid or progs[0].id}
+        served = {q.id: {"name": q.name,
+                         "groups": sorted(g for g, x in q.scope["groups"].items() if x["enabled"]),
+                         "subgroups": sorted(k for k, x in q.scope.get("subgroups", {}).items()
+                                             if x.get("explicit") and x["enabled"]),
+                         "excluded_subgroups": sorted(k for k, x in q.scope.get("subgroups", {}).items()
+                                                      if not x.get("explicit") and not x["enabled"]
+                                                      and q.scope["groups"].get(x["group"], {}).get("enabled"))}
+                  for q in progs}
+        return {**meta, "programs": served, "designs": out}
 
     # 5. propose (memo 15.7) -----------------------------------------------------------------
 
@@ -620,6 +730,29 @@ def indicators(kp: np.ndarray, gp: np.ndarray, gp_sd: np.ndarray, X: np.ndarray,
     novelty, _ = trust((X[:, keep] - lo) / span, (X_train[:, keep] - lo) / span)
     return [{"disagreement": round(float(a), 4), "gp_sd": round(float(c), 4), "novelty": round(float(v), 3)}
             for a, c, v in zip(dis, rel_sd, novelty, strict=True)]
+
+
+OTHER = "\x00other"  # a subgroup the scope does not list: it follows its group
+
+
+def _serves(scope: dict | None, g: str, sub: str) -> bool:
+    """Whether a program with this scope predicts designs of group g, subgroup sub."""
+    scope = scope or {}
+    ss = (scope.get("subgroups") or {}).get(sub)
+    if ss is not None and (ss.get("explicit") or ss.get("disabled")):
+        return bool(ss["enabled"])
+    gs = (scope.get("groups") or {}).get(g)
+    if not gs or not gs["enabled"]:
+        return False
+    return not (ss is not None and ss["verdict"] == "fail")
+
+
+def _units(scope: dict | None) -> set[tuple[str, str]]:
+    """(group, subgroup) pairs to compare two scopes on: the listed subgroups and, per group, the rest."""
+    scope = scope or {}
+    out = {(g, OTHER) for g in scope.get("groups") or {}}
+    out |= {(x["group"], k) for k, x in (scope.get("subgroups") or {}).items()}
+    return out
 
 
 def _ranges(b: autosim.Bundle, names: list[str]) -> dict[str, list[float]]:

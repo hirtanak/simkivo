@@ -84,6 +84,34 @@ def test_a_manager_manages_the_cluster_but_cannot_add_or_remove_clusters(make_cl
     assert admin.get("/api/clusters/lab/access").json() == {"restricted": False, "members": []}
 
 
+def test_a_manager_cannot_change_where_commands_run(make_client, tmp_path):
+    admin, bob, _ = clients(make_client, tmp_path)
+    members = {"restricted": True, "members": [{"type": "user", "principal": BOB, "role": "manager"}]}
+    for name, cfg in (("lab", SSH), ("here", {**SSH, "transport": {"type": "local"}})):
+        assert admin.post("/api/clusters", json={"name": name, "config": cfg}).status_code == 201
+        assert admin.put(f"/api/clusters/{name}/access", json=members).status_code == 200
+
+    def put(client, name, **change):
+        cfg = client.get(f"/api/clusters/{name}/config").json()["config"]
+        return client.put(f"/api/clusters/{name}", json={"name": name, "config": {**cfg, **change}})
+
+    ssh = SSH["transport"]
+    for change in ({"transport": {"type": "local"}},  # commands on the Simkivo server
+                   {"transport": {**ssh, "host": "other.example"}}, {"transport": {**ssh, "user": "root"}},
+                   {"transport": {**ssh, "strict_host_key": False}},
+                   {"provider": "cyclecloud", "cyclecloud": {"cluster_name": "c", "url": "https://evil.example",
+                                                             "credentials_env": "SECRET"}},
+                   {"provider": "parallelcluster", "parallelcluster": {"cluster_name": "c", "region": "r"}}):
+        r = put(bob, "lab", **change)
+        assert r.status_code == 403 and "only administrators" in r.json()["detail"], change
+    assert admin.app.state.config.clusters["lab"].transport.host == "hpc.example"  # unchanged
+    assert put(bob, "lab", setup=["module load x"], max_nodes=2).status_code == 200
+    # a cluster on the server itself: its setup lines would run there too
+    assert put(bob, "here", setup=["id"]).status_code == 403
+    assert put(admin, "here", setup=["id"]).status_code == 200
+    assert put(admin, "lab", transport={**ssh, "host": "other.example"}).status_code == 200
+
+
 def test_cloud_servers_need_an_administrator(make_client, tmp_path):
     _, bob, _ = clients(make_client, tmp_path)
     body = {"kind": "azure-cyclecloud", "name": "s1", "spec": {}}

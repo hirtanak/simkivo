@@ -7,7 +7,8 @@ import { api, ApiError } from "@/lib/api";
 type AuthConfig = { password: boolean; oidc: { name: string } | null };
 
 /** only same-site paths: never bounce to another origin after login */
-const safeNext = (next: string | null) => (next && next.startsWith("/") && !next.startsWith("//") ? next : "/");
+// browsers read "\" as "/" and drop tabs and line breaks: "/\host" would leave this site too
+const safeNext = (next: string | null) => (next && /^\/(?!\/)[^\\\x00-\x1f\x7f]*$/.test(next) ? next : "/");
 
 export default function LoginView() {
   const params = useSearchParams();

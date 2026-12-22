@@ -4,7 +4,8 @@ A cluster is open (every signed-in user may use it, the default) or restricted (
 and administrators see it). Members are users or groups with a role:
 
 - user: sees the cluster, runs on it and opens its terminal.
-- manager: also starts and stops it, deploys solvers, changes its settings and its members.
+- manager: also starts and stops it, deploys solvers, changes its settings and its members, but not
+  its connection (host, login, provider): that decides where the server runs commands.
 
 Administrators may do everything on every cluster; only they add clusters and run cloud servers.
 A restricted cluster a user may not use looks like no cluster at all (not listed, "unknown

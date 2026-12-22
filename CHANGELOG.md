@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+**English**
+
+- **Security: a cluster's manager can no longer change its connection** (host, login, key, cloud provider). A manager who is not an administrator could switch a cluster to the transport `local` through the API and so run commands on the Simkivo server as its account. Clusters that run on the server itself are now changed by administrators only. If you gave someone the manager role, check the clusters' settings once.
+- **Security: the page after single sign-on** put the address to return to into a script unescaped, so a prepared link could run a script in the dashboard after sign-in, or lead to another site (`/\host`). Only with single sign-on configured; the redirect after a password login had the second problem too.
+
+**日本語**
+
+- **セキュリティ：クラスタの manager は接続先を変えられなくなった**（ホスト、ログイン、鍵、クラウドのプロバイダ）。これまでは、管理者でない manager が API でクラスタの transport を `local` に変え、Simkivo のサーバーのアカウントでコマンドを実行できた。サーバー自身で動くクラスタの設定は、管理者だけが変えられる。manager の役割を誰かに付けていた場合は、クラスタの設定を一度確認してください。
+- **セキュリティ：シングルサインオンの後のページ**が、戻り先のアドレスをエスケープせずにスクリプトへ入れていた。細工したリンクから、サインイン後のダッシュボードでスクリプトを実行したり、別のサイトへ移動させたり（`/\host`）できた。シングルサインオンを設定している場合だけの問題。別のサイトへの移動は、パスワードでのログイン後にも起きた。
+
 ## 0.8.0 — Personal terminal accounts and Microsoft Entra ID
 
 **English**

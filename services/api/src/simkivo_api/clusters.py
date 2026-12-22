@@ -24,6 +24,8 @@ from .db import Base, Database
 
 log = logging.getLogger(__name__)
 NAME = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
+# where commands run and which logins the server uses for it: only administrators change these
+CONNECTION = ("transport", "provider", "cyclecloud", "parallelcluster")
 
 
 def _now() -> datetime:
@@ -115,11 +117,23 @@ class ClusterRegistry:
         self.config.clusters[name] = c
         return c
 
-    def update(self, name: str, cfg: dict, cloud: dict | None = None) -> ClusterConfig:
+    def _check_manager_change(self, name: str, new: ClusterConfig) -> None:
+        """What a cluster's manager, who is not an administrator, may not change."""
+        old = self.config.clusters[name]
+        if old.transport.type == "local":  # its setup lines and jobs run on this server
+            raise PermissionError("this cluster runs on the Simkivo server itself; only administrators "
+                                  "change its settings")
+        changed = [f for f in CONNECTION if getattr(old, f) != getattr(new, f)]
+        if changed:
+            raise PermissionError(f"only administrators change a cluster's connection ({', '.join(changed)})")
+
+    def update(self, name: str, cfg: dict, cloud: dict | None = None, *, admin: bool = True) -> ClusterConfig:
         if self.source(name) == "yaml":
             raise ValueError(f"cluster {name!r} comes from clusters.yaml; edit that file instead")
         self.ensure_idle(name)
         c = self._validate(cfg)
+        if not admin:
+            self._check_manager_change(name, c)
         with self.db.session() as s:
             rec = s.get(ClusterRecord, name)
             rec.config = c.model_dump(mode="json")

@@ -1,5 +1,8 @@
 """LLM-bench products: cases are written self-contained and their outputs parse into KPIs."""
 
+import os
+import subprocess
+
 import pytest
 from pydantic import ValidationError
 from simkivo_model.products import bench_beam, bench_channel, bench_cylinder
@@ -14,6 +17,7 @@ def test_beam_case_and_kpis(tmp_path):
     assert "traction uniform (0 -3750000 0)" in d  # 750 N over 10 mm x 20 mm
     allrun = (tmp_path / "Allrun").read_text()
     assert "runApplication solidDisplacementFoam" in allrun and "CONVERGED" in allrun
+    assert "runParallel solidDisplacementFoam" in allrun and "max_ranks=8\n" in allrun
     tip = "# Time areaAverage(D)\n500 (1e-9 -1e-3 0)\n60000 (1e-10 -5.7959e-03 0)\n"
     k = bench_beam.kpis(tip, p, "yes\n")
     assert k == {"tip_deflection_m": 5.7959e-3, "iterations": 60000, "reaction_force_n": 750.0,
@@ -21,6 +25,29 @@ def test_beam_case_and_kpis(tmp_path):
     assert bench_beam.series(tip, p)["tip_deflection_m"] == [1e-3, 5.7959e-3]
     # the width direction bends about the stiff side
     assert bench_beam.geometry(p.model_copy(update={"load_direction": "width"})) == (0.02, 0.01)
+
+
+@pytest.mark.parametrize(("flags", "np", "cells", "ranks"), [
+    (None, "4", 20, 1),  # dev container: ranks share cores
+    ("", "4", 20, 4), ("", "1", 20, 1),
+    ("", "16", 20, 8), ("", "4", 4, 1),  # at least 1000 cells per rank
+])
+def test_beam_ranks(tmp_path, flags, np, cells, ranks):
+    p = bench_beam.BeamParams(length_m=0.2, width_m=0.02, thickness_m=0.01, load_direction="thickness")
+    bench_beam.write_case(tmp_path, p, bench_beam.BeamOptions(cells_through_depth=cells))
+    env = {"PATH": os.environ["PATH"], "NP": np} | ({} if flags is None else {"SIMKIVO_MPIRUN_FLAGS": flags})
+    stubs = """
+set -eo pipefail
+runApplication() { echo "serial $*"; }
+runParallel() { echo "parallel $NP $*"; }
+foamDictionary() { :; }
+touch log.solidDisplacementFoam
+. ./Allrun
+"""
+    out = subprocess.run(["bash", "-c", stubs], cwd=tmp_path, env=env, check=True,
+                         capture_output=True, text=True).stdout.splitlines()
+    solver = "solidDisplacementFoam"
+    assert (f"parallel {ranks} {solver}" if ranks > 1 else f"serial {solver}") in out
 
 
 def test_channel_case_and_kpis(tmp_path):

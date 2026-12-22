@@ -16,7 +16,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from ..foam_dict import allrun, vec, write
+from ..foam_dict import allrun, solve, vec, write
 
 
 class LoadDirection(str, Enum):
@@ -43,6 +43,10 @@ class BeamOptions(BaseModel):
     max_iterations: int = Field(400000, ge=100, le=2000000, title="Iteration limit")
     # the segregated solver converges slowly in bending: it stops when the D residual is this small
     residual: float = Field(1e-8, gt=0, le=1e-4, title="Convergence residual")
+
+
+# more ranks than this many cells each gain little: the iterations are tiny
+CELLS_PER_RANK = 1000
 
 
 def geometry(p: BeamParams) -> tuple[float, float]:
@@ -142,11 +146,16 @@ snGradSchemes { default none; }
 solvers { "(D|T)" { solver GAMG; tolerance 1e-10; relTol 0.9; smoother GaussSeidel; nCellsInCoarsestLevel 20; } }
 stressAnalysis { compactNormalStress yes; nCorrectors 1; D 1e-10; }
 """)
-    allrun(out, """
+    write(out, "system/decomposeParDict", "numberOfSubdomains 1;\nmethod simple;\ncoeffs { n (1 1 1); }\n")
+    allrun(out, f"""
 runApplication blockMesh
-# always serial: the case is small, and this segregated solver's tens of thousands of tiny
-# iterations are dominated by MPI latency when ranks share cores
-runApplication solidDisplacementFoam
+# tens of thousands of tiny iterations: MPI latency dominates when ranks share cores, so the dev
+# containers (SIMKIVO_MPIRUN_FLAGS unset) stay serial
+[ -n "${{SIMKIVO_MPIRUN_FLAGS+set}}" ] || NP=1
+max_ranks={max(1, nx * ny // CELLS_PER_RANK)}
+[ "${{NP:-1}}" -le "$max_ranks" ] || NP=$max_ranks
+foamDictionary -entry coeffs/n -set "(${{NP:-1}} 1 1)" system/decomposeParDict >/dev/null 2>&1
+""" + solve("solidDisplacementFoam") + """
 # stopped by the residual (converged) or by the iteration limit
 if grep -q "condition satisfied" log.solidDisplacementFoam; then echo yes > CONVERGED; else echo no > CONVERGED; fi
 """)

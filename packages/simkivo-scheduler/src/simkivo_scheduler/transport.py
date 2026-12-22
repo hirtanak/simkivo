@@ -21,6 +21,9 @@ class TransportError(RuntimeError):
     pass
 
 
+# what an unreachable cluster or a lost connection raises, in any transport
+CONNECTION_ERRORS = (TransportError, OSError, asyncssh.Error)
+
 # Channels (commands, file copies) open at once on one SSH connection: OpenSSH refuses more than
 # MaxSessions (10 by default), which a study of tens of runs monitored together reaches.
 MAX_CHANNELS = 8

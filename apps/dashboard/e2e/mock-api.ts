@@ -211,6 +211,11 @@ export class MockApi {
       this.runs.unshift(r);
       return ok(r, 201);
     }
+    if ((g = m(/^\/runs\/(\w+)\/refetch$/))) {
+      const r = this.runs.find((x) => x.id === g![1])!;
+      Object.assign(r, { state: "fetching", error: null, failure: null });
+      return ok(r);
+    }
     if (m(/^\/runs\/\w+\/(log|series|views)/)) return ok(path.endsWith("views") ? [] : path.includes("log") ? { text: "" } : {});
     if (path === "/studies" && method === "GET") return ok(this.studies.map((s) => this.studyView(s, false)));
     if (path === "/studies" && method === "POST") {

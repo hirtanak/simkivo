@@ -91,7 +91,9 @@ class JobStatus(BaseModel):
     nodes: str | None = None
     # why a FAILED job ended, when the scheduler says: walltime | memory | node_fail | preempted |
     # nodes (Kubernetes: only some of its nodes became free);
-    # for a queued job, unsatisfiable = the scheduler says it can never start (too many cores)
+    # for a queued job, unsatisfiable = the scheduler says it can never start (too many cores);
+    # UNKNOWN: gone = the scheduler answers and does not know the job (forgotten after it ended),
+    # no_answer = the scheduler could not be asked
     reason: str | None = None
     # what a queued job is waiting for, in the scheduler's words (Kubernetes: no node fits, image)
     detail: str | None = None

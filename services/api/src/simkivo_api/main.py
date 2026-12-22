@@ -43,7 +43,7 @@ from simkivo_scheduler.check import diagnose
 from simkivo_scheduler.config import Config, KubeAccess, TransportConfig
 from simkivo_scheduler.discover import probe, trust_host
 from simkivo_scheduler.providers import ProviderError
-from simkivo_scheduler.transport import TransportError
+from simkivo_scheduler.transport import CONNECTION_ERRORS, TransportError
 from sqlalchemy import func, select
 
 from . import autosim, health, logs, mcp
@@ -1098,7 +1098,21 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     @app.post("/api/runs/{run_id}/cancel")
     async def cancel_run(request: Request, run: RunDep, user: UserDep) -> dict:
         run_for_change(request, run, user)
-        return _public(await request.app.state.runner.cancel(run.id))
+        try:
+            return _public(await request.app.state.runner.cancel(run.id))
+        except CONNECTION_ERRORS as e:
+            logging.getLogger(__name__).warning("run %s: not cancelled: %s", run.id, e)
+            raise HTTPException(502, f"the cluster did not take the cancellation, try again: {e}") from e
+
+    @app.post("/api/runs/{run_id}/refetch")
+    async def refetch_run(request: Request, run: RunDep, user: UserDep) -> dict:
+        """Copy and evaluate the results of a FAILED or ERROR run again, e.g. after the connection
+        to the cluster was lost. No new job."""
+        run_for_change(request, run, user)
+        try:
+            return _public(request.app.state.runner.refetch(run.id))
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
 
     @app.post("/api/runs/{run_id}/restart", status_code=201)
     async def restart_run(body: RunRestart, request: Request, run: RunDep, user: UserDep) -> dict:

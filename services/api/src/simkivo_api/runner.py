@@ -10,7 +10,9 @@ import shlex
 import shutil
 import sys
 import tarfile
+import time
 import traceback
+import zlib
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +20,7 @@ from pathlib import Path
 import numpy as np
 from simkivo_scheduler import Cluster, JobSpec, JobState, Resources
 from simkivo_scheduler.config import Config
+from simkivo_scheduler.transport import CONNECTION_ERRORS, TransportError
 from sqlalchemy import select
 
 from .db import Database, Run
@@ -26,6 +29,7 @@ from .products import PRODUCTS
 
 log = logging.getLogger(__name__)
 RESULT_ARCHIVE = "_simkivo_results.tgz"
+NO_DIR, NO_RESULTS = 64, 65  # exit codes of the command that packs them
 WALLTIME = re.compile(r"^(\d+-)?\d{1,4}:[0-5]\d:[0-5]\d$")  # [D-]HH:MM:SS
 FAILURE_TEXT = {
     "walltime": "stopped at the wall-clock limit ({walltime})",
@@ -37,6 +41,14 @@ FAILURE_TEXT = {
     "unsatisfiable": "can never start: {ntasks} ranks need more cores or nodes than the cluster "
                      "has, so it was cancelled",
 }
+
+
+class LostCluster(RuntimeError):
+    """The cluster has not answered for so long that the run is no longer followed."""
+
+
+class FetchError(RuntimeError):
+    """The job ended, but its results could not be copied here."""
 
 
 def _pack(archive: Path, cases: list[Path]) -> None:
@@ -63,6 +75,10 @@ class Runner:
         self.db, self.config, self.data_dir, self.broker = db, config, data_dir, broker
         self.poll_seconds = poll_seconds
         self.refetch_delay = min(15.0, poll_seconds * 3)  # tests poll fast, so they wait little
+        # a cluster that does not answer: how long a job is still followed, and the pauses between
+        # attempts to copy its results. After that the run ends as ERROR and refetch() takes it up again
+        self.lost_after = 24 * 3600.0
+        self.fetch_delays = (5.0, 15.0, 45.0, 135.0, 300.0, 600.0)
         # cloud clusters: async (cluster name) -> problems of nodes that do not come up (set by
         # the app); checked while a run waits longer than node_watch_after seconds
         self.node_check: Callable[[str], Awaitable[list[str]]] | None = None
@@ -227,8 +243,12 @@ class Runner:
         for run in self.db.active():
             if run.job_id:
                 self._tasks[run.id] = asyncio.create_task(self._monitor_and_fetch(run.id))
-            else:
+            elif run.state == "building":
                 self._set(run.id, state="ERROR", error="interrupted before submission")
+            else:
+                names = " or ".join(f"{run.product}-{i}" for i in (run.id, run.trial_id) if i)
+                self._set(run.id, state="ERROR", error="interrupted during submission: if a job named "
+                          f"{names} is on the cluster, cancel it there")
 
     async def _lifecycle(self, run_id: str, prebuilt: tuple[Path, dict] | None = None) -> None:
         try:
@@ -247,6 +267,8 @@ class Runner:
                     info = await self._build(product.build_args(inputs, run.params, run.options))
                 run = self._set(run_id, state="submitting", build_info=info)
                 workdir = None
+            if self._cancelled(run_id):  # during the steps above; a cancelled build stops by itself
+                return
 
             spec = JobSpec(name=f"{run.product}-{run_id}", workdir=workdir,
                            resources=Resources.spread(
@@ -257,14 +279,38 @@ class Runner:
                 # submit() starts a stopped cloud cluster first, which can take minutes
                 self._set(run_id, state="CONFIGURING")
             job = await cluster.submit(spec, inputs=inputs)
-            self._set(run_id, state="PENDING", job_id=job.job_id, workdir=job.workdir)
-            await self._monitor_and_fetch(run_id)
+            if await self._submitted(run_id, cluster, job.job_id, job.workdir):
+                await self._monitor_and_fetch(run_id)
         except asyncio.CancelledError:
             raise
         except Exception as e:
             log.exception("run %s failed", run_id)
+            if self._cancelled(run_id):
+                return
             self._set(run_id, state="ERROR", error=f"{type(e).__name__}: {e}\n"
                       + "".join(traceback.format_exc(limit=3)))
+
+    def _cancelled(self, run_id: str) -> bool:
+        """Cancelled (and maybe deleted since) while its task was still at work."""
+        run = self.db.get(run_id)
+        return run is None or run.state == "CANCELLED"
+
+    async def _submitted(self, run_id: str, cluster: Cluster, job_id: str, workdir: str) -> bool:
+        """Record a run's new job. False if the run was cancelled during the submission: the
+        job is then cancelled on the cluster."""
+        if not self._cancelled(run_id):
+            self._set(run_id, state="PENDING", job_id=job_id, workdir=workdir)
+            return True
+        if self.db.get(run_id) is not None:
+            self._set(run_id, job_id=job_id, workdir=workdir)
+        try:
+            await cluster.cancel(job_id)
+        except Exception as e:
+            log.exception("run %s: job %s was not cancelled", run_id, job_id)
+            if self.db.get(run_id) is not None:
+                self._set(run_id, error=f"job {job_id} was submitted and could not be cancelled ({e}): "
+                          "cancel it on the cluster")
+        return False
 
     async def _array_lifecycle(self, run_ids: list[str]) -> None:
         pending = list(run_ids)
@@ -282,13 +328,17 @@ class Runner:
                     self._set(rid, state="ERROR", error=f"{type(e).__name__}: {e}")
                     pending.remove(rid)
                     return None
-                if self.db.get(rid).state == "CANCELLED":  # cancelled while it was built
+                if self._cancelled(rid):  # cancelled while it was built
                     pending.remove(rid)
                     return None
                 self._set(rid, state="submitting", build_info=info)
                 return rid, inputs, info
 
             built = [b for b in await asyncio.gather(*(build(r) for r in run_ids)) if b]
+            for rid, _, _ in built:
+                if self._cancelled(rid):  # after its own case was built, while others still were
+                    pending.remove(rid)
+            built = [b for b in built if b[0] in pending]
             if not built:
                 return
             if len(built) == 1:  # the others failed or were cancelled: an ordinary job
@@ -318,12 +368,8 @@ class Runner:
             archive.unlink(missing_ok=True)
             for i, (rid, _, _) in enumerate(built):
                 element = cluster.adapter.array_element(job.job_id, i)
-                cancelled = self.db.get(rid).state == "CANCELLED"  # during the submission
-                self._set(rid, job_id=element, workdir=f"{job.workdir}/d{i}",
-                          **({} if cancelled else {"state": "PENDING"}))
                 pending.remove(rid)
-                if cancelled:
-                    await cluster.cancel(element)
+                if not await self._submitted(rid, cluster, element, f"{job.workdir}/d{i}"):
                     continue
                 self._tasks[rid] = asyncio.create_task(self._monitor_and_fetch(rid), name=f"run-{rid}")
             log.info("job array %s: %d runs on %s", job.job_id, len(built), first.cluster)
@@ -332,6 +378,8 @@ class Runner:
         except Exception as e:
             log.exception("job array of %s failed", run_ids)
             for rid in pending:
+                if self._cancelled(rid):
+                    continue
                 self._set(rid, state="ERROR", error=f"{type(e).__name__}: {e}\n"
                           + "".join(traceback.format_exc(limit=3)))
         finally:
@@ -356,14 +404,36 @@ class Runner:
                                f"{err.decode(errors='replace').strip()[-2000:]}")
         return json.loads(out)
 
-    async def _monitor_and_fetch(self, run_id: str) -> None:
+    async def _monitor_and_fetch(self, run_id: str, **wait) -> None:
         run = self.db.get(run_id)
-        cluster = self.cluster(run.cluster)
+        try:
+            cluster = self.cluster(run.cluster)
+        except KeyError as e:  # removed from clusters.yaml while the server was down
+            self._set(run_id, state="ERROR", error=str(e.args[0]))
+            return
+        lost_since: float | None = None
+        noted = False  # the notice shown is from here, not from _watch_nodes
 
         def on_change(st) -> None:
+            nonlocal lost_since, noted
+            lost_since = None
             if not st.state.is_terminal:
-                notice = {"notice": None} if st.state == JobState.RUNNING else {"notice": st.detail} if st.detail else {}
+                notice = {"notice": st.detail} if st.detail else \
+                    {"notice": None} if noted or st.state == JobState.RUNNING else {}
+                noted = bool(st.detail)
                 self._set(run_id, state=st.state.value, **notice)
+
+        def on_error(e: Exception) -> None:
+            nonlocal lost_since, noted
+            now = time.monotonic()
+            if lost_since is None:
+                lost_since = now
+                log.warning("run %s: %s does not answer: %s", run_id, run.cluster, e)
+                noted = True
+                self._set(run_id, notice=f"The cluster does not answer; the job may go on there. Trying again. ({e})"[:500])
+            elif now - lost_since > self.lost_after:
+                raise LostCluster(f"{run.cluster} has not answered for {self.lost_after / 3600:.0f} hours ({e}). "
+                                  f"Job {run.job_id} may still be there: fetch the results when it answers again.") from e
 
         product = PRODUCTS[run.product]
         poller = (asyncio.create_task(self._poll_progress(run_id))
@@ -373,7 +443,8 @@ class Runner:
                    else None)
         try:
             try:
-                st = await cluster.wait(run.job_id, poll=self.poll_seconds, on_change=on_change)
+                st = await cluster.wait(run.job_id, poll=self.poll_seconds, on_change=on_change,
+                                        on_error=on_error, **wait)
             finally:
                 for t in (poller, watcher):
                     if t:
@@ -389,7 +460,7 @@ class Runner:
                           + FAILURE_TEXT["unsatisfiable"].format(ntasks=run.ntasks)
                           + ". Submit it again with fewer ranks (ntasks).")
                 return
-            self._set(run_id, state="fetching")
+            self._set(run_id, state="fetching", notice=None)
             res_dir = await self._fetch(run, cluster)
             product = PRODUCTS[run.product]
             kpis = product.kpis(res_dir, run.options, run.params)
@@ -414,17 +485,21 @@ class Runner:
             except Exception:
                 log.warning("run %s: 3D view not available", run_id, exc_info=True)
                 kpis["_warnings"] = [*kpis.get("_warnings", []), "3D view could not be built"]
-            if product.field and st.state == JobState.COMPLETED:
+            if product.field and (st.state == JobState.COMPLETED or st.reason == "gone"):
                 try:
                     await asyncio.to_thread(write_field, product, res_dir, run.options)
                 except Exception:
                     log.warning("run %s: surface field not saved", run_id, exc_info=True)
             final = st.state.value
+            if st.reason == "gone":  # nobody says how it ended: the job script's last line does
+                final = "COMPLETED" if job_finished(res_dir, run.job_id) \
+                    and kpis.get("normal_termination") is not False else "FAILED"
             if st.state == JobState.COMPLETED and kpis.get("normal_termination") is False:
                 final = "FAILED"
             error = None
             if final != "COMPLETED":
-                error = f"scheduler state {st.raw_state}"
+                error = f"scheduler state {st.raw_state}" if st.reason != "gone" else \
+                    f"the scheduler does not know job {run.job_id} any more, and its log does not show a normal end"
                 if st.reason in FAILURE_TEXT:
                     walltime = run.walltime or product.walltime
                     error += ": the job " + FAILURE_TEXT[st.reason].format(walltime=walltime)
@@ -435,27 +510,51 @@ class Runner:
                       failure=st.reason if final != "COMPLETED" else None)
         except Exception as e:
             log.exception("monitor %s failed", run_id)
-            self._set(run_id, state="ERROR", error=f"{type(e).__name__}: {e}")
+            known = {LostCluster: "lost", FetchError: "fetch"}.get(type(e))
+            self._set(run_id, state="ERROR", notice=None, failure=known,
+                      error=str(e) if known else f"{type(e).__name__}: {e}")
 
     async def _fetch(self, run: Run, cluster: Cluster) -> Path:
+        """The product's result files in results/ (empty if the job wrote none). A copy that fails
+        is tried again; FetchError when it keeps failing, with the earlier results left in place."""
+        for wait in (*self.fetch_delays, None):
+            try:
+                return await self._transfer(run, cluster)
+            except (*CONNECTION_ERRORS, tarfile.TarError, EOFError, zlib.error) as e:
+                log.warning("run %s: results not copied: %s", run.id, e)
+                if wait is None:
+                    raise FetchError(f"the job has ended, but its results could not be copied from {run.cluster} "
+                                     f"({e}). They are in {run.workdir} there: fetch them again.") from e
+                self._set(run.id, notice=f"The results could not be copied yet; trying again. ({e})"[:500])
+            await asyncio.sleep(wait)
+        raise AssertionError("unreachable")
+
+    async def _transfer(self, run: Run, cluster: Cluster) -> Path:
         """Pack the product's result files remotely and copy one archive back."""
         patterns = " ".join(PRODUCTS[run.product].results)
-        wd = shlex.quote(run.workdir)
-        await cluster.transport.run(
-            f"cd {wd} && files=$(ls -d {patterns} 2>/dev/null); "
-            f"tar czf {RESULT_ARCHIVE} $files", check=False)
+        cmd = (f"cd {shlex.quote(run.workdir)} || exit {NO_DIR}; files=$(ls -d {patterns} 2>/dev/null); "
+               f'[ -n "$files" ] || exit {NO_RESULTS}; tar czf {RESULT_ARCHIVE} $files')
+        out = await cluster.transport.run(cmd, check=False)
+        if out.returncode == NO_DIR:
+            raise TransportError(f"the job directory {run.workdir} is not there")
+        if out.returncode not in (0, 1, NO_RESULTS):  # tar's 1: a file changed while it was read
+            raise TransportError(f"packing them failed ({out.returncode}): {out.stderr.strip()[-300:]}")
         res_dir = self.run_dir(run.id) / "results"
-        shutil.rmtree(res_dir, ignore_errors=True)
-        res_dir.mkdir(parents=True)
-        archive = res_dir / RESULT_ARCHIVE
+        new, archive = res_dir.with_name("results.new"), res_dir.with_name(RESULT_ARCHIVE)
+        shutil.rmtree(new, ignore_errors=True)
+        new.mkdir(parents=True)
         try:
-            await cluster.transport.get(f"{run.workdir}/{RESULT_ARCHIVE}", archive)
-        except Exception:  # noqa: BLE001 - nothing to fetch (job died before writing output)
-            log.warning("run %s: no result archive", run.id)
-            return res_dir
-        with tarfile.open(archive) as tar:
-            tar.extractall(res_dir, filter="data")
-        archive.unlink()
+            if out.returncode == NO_RESULTS:  # the job died before it wrote anything
+                log.warning("run %s: no result files", run.id)
+            else:
+                await cluster.transport.get(f"{run.workdir}/{RESULT_ARCHIVE}", archive)
+                with tarfile.open(archive) as tar:
+                    tar.extractall(new, filter="data")
+            shutil.rmtree(res_dir, ignore_errors=True)
+            new.rename(res_dir)
+        finally:
+            archive.unlink(missing_ok=True)
+            shutil.rmtree(new, ignore_errors=True)
         return res_dir
 
     def _write_meshes(self, run: Run, res_dir: Path) -> None:
@@ -516,13 +615,35 @@ class Runner:
                 prog["series_points"] = len(next(iter(series.values()), []))
             self._set(run_id, kpis={**(run.kpis or {}), "_progress": prog})
 
+    def refetch(self, run_id: str) -> Run:
+        """Take up the job of a run that ended as FAILED or ERROR again: follow it if it still
+        runs, then copy its results and evaluate them. Nothing is submitted."""
+        run = self.db.get(run_id)
+        if run is None:
+            raise KeyError(run_id)
+        if run.state not in ("FAILED", "ERROR"):
+            raise ValueError("only a run that ended as FAILED or ERROR can fetch its results again")
+        if not (run.job_id and run.workdir):
+            raise ValueError("the run never reached the cluster; retry it instead")
+        if run.cluster not in self.config.clusters:
+            raise ValueError(f"cluster {run.cluster!r} is no longer connected")
+        with self.db.session() as s:
+            if s.scalars(select(Run).where(Run.restart_of == run.id, Run.restart_mode == "resume")).first():
+                raise ValueError("this run was continued in the same job directory; its results are in the newer run")
+        run = self._set(run_id, state="fetching", error=None, failure=None, notice=None, finished_at=None)
+        self._tasks[run_id] = asyncio.create_task(self._monitor_and_fetch(run_id, gone_after=0.0),
+                                                  name=f"run-{run_id}")
+        return run
+
     async def cancel(self, run_id: str) -> Run:
         run = self.db.get(run_id)
         if run.job_id and not run.is_terminal:
             await self.cluster(run.cluster).cancel(run.job_id)
-        elif not run.job_id and run.id in self._tasks:
+        elif not run.job_id and not run.is_terminal and run.id in self._tasks:
             task = self._tasks[run.id]
-            if task not in self._arrays:  # a job array's task builds the others too: it skips this one
+            # a job array's task builds the others too: it skips this one. During a submission the
+            # job may exist already: the task goes on until it has the job's id, then cancels the job
+            if task not in self._arrays and run.state == "building":
                 task.cancel()
             return self._set(run_id, state="CANCELLED")
         return run
@@ -562,18 +683,29 @@ def _public(run: Run) -> dict:
 _STAMP = re.compile(r"^\[simkivo\] (start|end) (\S+)", re.MULTILINE)
 
 
-def job_usage(res_dir: Path, ntasks: int, price_per_core_hour: float | None,
-              job_id: str | None = None) -> dict | None:
-    """Wall time and core-hours of the job from the start/end stamps of the job script, and the
-    cost estimate when the cluster has a price. Covers the job only: cloud head nodes and node
-    boot time are not included. A resumed run's directory also holds the earlier jobs' logs:
-    only this job's log counts (Slurm: job-<id>.out; PBS: job.out, earlier ones renamed)."""
-    stamps: dict[str, datetime] = {}
+def _job_logs(res_dir: Path, job_id: str | None) -> list[Path]:
+    """The logs of this job. A resumed run's directory also holds the earlier jobs' logs
+    (Slurm: job-<id>.out; PBS: job.out, earlier ones renamed)."""
     logs = sorted(res_dir.glob("job*.out"))
     if job_id and len(logs) > 1:
         jid = job_id.split(".")[0]
         logs = [f for f in logs if f.name == f"job-{jid}.out"] or [f for f in logs if f.name == "job.out"] or logs
-    for out in logs:
+    return logs
+
+
+def job_finished(res_dir: Path, job_id: str | None) -> bool:
+    """The job script reached its last line: it stops at the first command that fails."""
+    return any(kind == "end" for f in _job_logs(res_dir, job_id)
+               for kind, _ in _STAMP.findall(f.read_text(errors="replace")))
+
+
+def job_usage(res_dir: Path, ntasks: int, price_per_core_hour: float | None,
+              job_id: str | None = None) -> dict | None:
+    """Wall time and core-hours of the job from the start/end stamps of the job script, and the
+    cost estimate when the cluster has a price. Covers the job only: cloud head nodes and node
+    boot time are not included."""
+    stamps: dict[str, datetime] = {}
+    for out in _job_logs(res_dir, job_id):
         for kind, ts in _STAMP.findall(out.read_text(errors="replace")):
             try:
                 stamps[kind] = datetime.fromisoformat(ts)

@@ -233,7 +233,8 @@ class KubernetesAdapter(SchedulerAdapter):
         name, _, index = job_id.partition(":")
         data = await self._read(name, self.ARRAY_TTL_S if index else 0.0)
         if data is None:
-            return JobStatus(job_id=job_id, state=JobState.UNKNOWN, raw_state="the Kubernetes API did not answer")
+            return JobStatus(job_id=job_id, state=JobState.UNKNOWN, raw_state="the Kubernetes API did not answer",
+                             reason="no_answer", detail="the Kubernetes API does not answer")
         job, pods = data
         if job_id in self._cancelled:
             return JobStatus(job_id=job_id, state=JobState.CANCELLED, raw_state="Deleted")

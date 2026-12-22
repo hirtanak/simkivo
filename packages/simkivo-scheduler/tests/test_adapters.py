@@ -6,7 +6,7 @@ from simkivo_scheduler import Cluster, ClusterConfig, JobSpec, JobState, Resourc
 from simkivo_scheduler.adapters.base import safe_name, shell_path
 from simkivo_scheduler.adapters.pbs import parse_qstat_json
 from simkivo_scheduler.adapters.slurm import failure_reason, map_state, parse_exit_code
-from simkivo_scheduler.transport import CommandResult, Transport
+from simkivo_scheduler.transport import CommandResult, Transport, TransportError
 
 
 class FakeTransport(Transport):
@@ -269,3 +269,75 @@ async def test_jobs_in_queue_of_anyone_but_not_those_held():
     with pytest.raises(Exception, match="slurmctld"):  # no answer is not "no jobs"
         await make_cluster("slurm", FakeTransport([("squeue", CommandResult(1, "", "slurmctld down"))])
                            ).adapter.jobs_in_queue()
+
+
+# --- jobs the scheduler forgot, clusters that do not answer -------------------------------------
+
+def err(text: str, code: int = 1) -> CommandResult:
+    return CommandResult(code, "", text)
+
+
+@pytest.mark.parametrize("kind,rules,reason", [
+    ("slurm", [("scontrol", err("slurm_load_jobs error: Invalid job id specified")),
+               ("sacct", err("Slurm accounting storage is disabled"))], "gone"),
+    ("slurm", [("scontrol", CommandResult(1, "Job 9 not found\n", ""))], "gone"),
+    ("slurm", [("scontrol", err("slurm_load_jobs error: Unable to contact slurm controller (connect failure)")),
+               ("sacct", err("sacct: error: slurmdbd: Connection refused"))], "no_answer"),
+    ("slurm", [("scontrol", err("bash: scontrol: command not found", 127))], "no_answer"),
+    ("pbs", [("qstat", err("qstat: Unknown Job Id 9.srv", 153))], "gone"),
+    ("pbs", [("qstat", err("qstat: cannot connect to server srv (errno=111)", 111))], "no_answer"),
+])
+async def test_a_forgotten_job_differs_from_a_scheduler_that_does_not_answer(kind, rules, reason):
+    st = await make_cluster(kind, FakeTransport(rules)).status("9.srv" if kind == "pbs" else "9")
+    assert (st.state, st.reason) == (JobState.UNKNOWN, reason)
+
+
+@pytest.mark.parametrize("kind,said", [
+    ("slurm", "scancel: error: Kill job error on job id 9: Invalid job id specified"),
+    ("pbs", "qdel: Unknown Job Id 9"), ("pbs", "qdel: Job has finished 9")])
+async def test_cancelling_a_job_that_is_over_is_no_error(kind, said):
+    await make_cluster(kind, FakeTransport([("", err(said))])).cancel("9")
+    with pytest.raises(TransportError, match="Unauthorized"):
+        await make_cluster(kind, FakeTransport([("", err("Unauthorized Request"))])).cancel("9")
+
+
+class Script(FakeTransport):
+    """Answers each scontrol call with the next entry (an exception is raised); the last one stays."""
+
+    def __init__(self, *answers) -> None:
+        super().__init__()
+        self.answers = list(answers)
+
+    async def run(self, cmd, check=True):
+        if "scontrol" not in cmd:
+            return CommandResult(0, "", "")
+        a = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+
+GONE = err("slurm_load_jobs error: Invalid job id specified")
+
+
+async def test_wait_goes_on_over_lost_connections():
+    down = err("slurm_load_jobs error: Unable to contact slurm controller")
+    answers = [ok("JobId=9 JobState=RUNNING"), TransportError("ssh failed"), OSError("reset"), down,
+               ok("JobId=9 JobState=RUNNING"), ok("JobId=9 JobState=COMPLETED ExitCode=0:0")]
+    errors, seen = [], []
+    st = await make_cluster("slurm", Script(*answers)).wait(
+        "9", poll=0, on_change=lambda s: seen.append(s.state), on_error=errors.append)
+    assert st.state == JobState.COMPLETED and len(errors) == 3
+    assert "Unable to contact" in str(errors[-1])
+    # told again once it answers, so the caller can drop its warning
+    assert seen == [JobState.RUNNING, JobState.RUNNING, JobState.COMPLETED]
+    with pytest.raises(TransportError):  # without on_error (command line) the failure is raised
+        await make_cluster("slurm", Script(*answers)).wait("9", poll=0)
+
+
+async def test_wait_ends_for_a_forgotten_job_after_a_grace_period():
+    st = await make_cluster("slurm", Script(GONE)).wait("9", poll=0.01, gone_after=0.05)
+    assert (st.state, st.reason) == (JobState.UNKNOWN, "gone")
+    # a scheduler that knows it again in time (it was restarting) goes on as before
+    back = Script(GONE, GONE, ok("JobId=9 JobState=RUNNING"), ok("JobId=9 JobState=COMPLETED ExitCode=0:0"))
+    assert (await make_cluster("slurm", back).wait("9", poll=0, gone_after=30)).state == JobState.COMPLETED

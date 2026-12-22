@@ -222,7 +222,7 @@ def test_a_waiting_cloud_run_says_which_nodes_fail(make_client, monkeypatch):
             runner.node_watch_after, runner.node_watch_every = 0.0, 0.05
             seen, notices = [], []
 
-            async def slow_wait(job_id, poll=5.0, timeout=None, on_change=None):
+            async def slow_wait(job_id, poll=5.0, timeout=None, on_change=None, **_):
                 on_change(JobStatus(job_id=job_id, state=JobState.PENDING))
                 for _ in range(100):  # stays pending until the notice shows
                     await __import__("asyncio").sleep(0.05)

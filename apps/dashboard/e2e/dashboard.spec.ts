@@ -103,6 +103,20 @@ test("run detail: a walltime failure offers a retry with twice the limit", async
   expect(errors).toEqual([]);
 });
 
+test("run detail: results that could not be copied are fetched again, without a new job", async ({ page }) => {
+  const api = new MockApi();
+  api.runs.push(run("r1", "Box", { state: "ERROR", failure: "fetch", job_id: "42", error: "the job has ended, but its results could not be copied", kpis: {} }),
+    run("r2", "Never submitted", { state: "ERROR", job_id: null, error: "case build failed", kpis: {} }));
+  const errors = await open(page, api, "/runs/r2");
+  await expect(page.getByRole("button", { name: "Retry…" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Fetch results again" })).toHaveCount(0);
+  await page.goto("/runs/r1");
+  await page.getByRole("button", { name: "Fetch results again" }).click();
+  await expect.poll(() => api.calls.some((c) => c.path === "/runs/r1/refetch" && c.method === "POST")).toBe(true);
+  expect(api.calls.some((c) => c.path.endsWith("/restart"))).toBe(false);
+  expect(errors).toEqual([]);
+});
+
 test("chat: offline mode lists local models and locks a Claude chat", async ({ page }) => {
   const api = new MockApi();
   api.chats.push({ id: "c1", title: "Old Claude chat", model: "claude-opus-5-5", provider: "anthropic",

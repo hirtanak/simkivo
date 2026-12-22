@@ -9,7 +9,7 @@ from typing import Any
 
 import jinja2
 
-from ..models import JobSpec, JobStatus, SubmittedJob
+from ..models import JobSpec, JobState, JobStatus, SubmittedJob
 from ..transport import Transport
 
 _env = jinja2.Environment(
@@ -90,6 +90,12 @@ class SchedulerAdapter(ABC):
     @abstractmethod
     async def cancel(self, job_id: str) -> None: ...
 
+    async def _cancel(self, cmd: str, over: re.Pattern[str]) -> None:
+        """Run a cancel command; `over` = its message for a job that has ended or is forgotten."""
+        out = await self.transport.run(cmd, check=False)
+        if out.returncode and not over.search(out.stderr + out.stdout):
+            out.check(cmd)
+
     async def jobs_in_queue(self) -> int:
         """Jobs of anyone that are running or waiting for nodes (not those held for good)."""
         raise NotImplementedError(f"{self.kind} cannot list its queue here")
@@ -105,6 +111,15 @@ class SchedulerAdapter(ABC):
 
     async def first_host(self, nodes: str) -> str | None:
         return nodes.split(",")[0].strip() or None
+
+
+def unknown_job(job_id: str, gone: bool, said: str = "") -> JobStatus:
+    """A job without a state: forgotten by the scheduler, or the scheduler could not be asked."""
+    said = (said.strip().splitlines() or [""])[-1][:300]
+    return JobStatus(
+        job_id=job_id, state=JobState.UNKNOWN, raw_state=said or None, reason="gone" if gone else "no_answer",
+        detail="the scheduler does not know this job any more" if gone
+        else "the scheduler does not answer" + (f": {said}" if said else ""))
 
 
 def safe_name(name: str, max_len: int = 64) -> str:

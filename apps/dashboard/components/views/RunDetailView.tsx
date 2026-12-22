@@ -29,6 +29,7 @@ export default function RunDetailView() {
   const products = useJson<Product[]>("/products");
   const { runs: allRuns } = useRuns();
   const [log, setLog] = useState("");
+  const [fetchError, setFetchError] = useState("");
   const [restarting, setRestarting] = useState<"retry" | "resume" | null>(null);
   const termCfg = useTerminalConfig();
 
@@ -53,6 +54,10 @@ export default function RunDetailView() {
   const charts = chartsFor(run.product, [{ id: run.id, name: run.label, color: "var(--series-1)", data: series.data }], true);
 
   async function cancel() { await api(`/runs/${id}/cancel`, { method: "POST" }); }
+  async function refetch() {
+    try { await api(`/runs/${id}/refetch`, { method: "POST" }); setFetchError(""); }
+    catch (e) { setFetchError(e instanceof Error ? e.message : String(e)); }
+  }
   const previous = run.restart_of ? allRuns?.find((r) => r.id === run.restart_of) : undefined;
   const followUps = (allRuns ?? []).filter((r) => r.restart_of === run.id);
   // a resume needs a product that can continue, a job directory, and no continuation yet
@@ -95,6 +100,9 @@ export default function RunDetailView() {
           {terminal && (
             <button className={run.state !== "COMPLETED" && !canResume ? "primary" : undefined}
                     onClick={() => setRestarting("retry")} title="Build a fresh case and run it again">Retry…</button>)}
+          {(run.state === "ERROR" || run.state === "FAILED") && run.job_id && !followUps.some((r) => r.restart_mode === "resume") && (
+            <button className={run.failure === "fetch" || run.failure === "lost" ? "primary" : undefined} onClick={refetch}
+                    title="Copy this job's results from the cluster and evaluate them again; no new job">Fetch results again</button>)}
           {terminal && <button onClick={remove}>Delete</button>}
           {shell && (
             <button disabled={noAccount}
@@ -109,6 +117,7 @@ export default function RunDetailView() {
         </div>
       </div>
 
+      {fetchError && <p className="error" role="alert">{fetchError}</p>}
       {(previous || followUps.length > 0) && (
         <div className="row secondary" style={{ fontSize: 13, gap: 14 }}>
           {previous && <span>{run.restart_mode === "resume" ? "Continues" : "Retry of"}{" "}

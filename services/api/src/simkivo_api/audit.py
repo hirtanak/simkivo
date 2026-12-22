@@ -27,6 +27,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/runs"): "run.create",
     ("POST", "/api/runs/{run_id}/cancel"): "run.cancel",
     ("POST", "/api/runs/{run_id}/restart"): "run.restart",
+    ("POST", "/api/runs/{run_id}/refetch"): "run.refetch",
     ("DELETE", "/api/runs/{run_id}"): "run.delete",
     ("POST", "/api/studies"): "study.create",
     ("PATCH", "/api/studies/{study_id}"): "study.update",

@@ -146,7 +146,8 @@ def closed_command(user: str) -> str:
 
 def cancel_jobs_command(user: str) -> str:
     """Run on the scheduler node as its admin, once the account is closed: cancel the jobs the
-    person submitted, and wait until they are gone. Runs belong to the shared account: untouched."""
+    person submitted, and wait until they are gone. PBS kills a job some 10 s after asking it to
+    end, and asking again starts that wait anew: so ask only every 35 s. Runs belong to the shared account: untouched."""
     _user(user)
     return ("if command -v scancel >/dev/null; then "
             f'list() {{ squeue -a -h -u {user} -o %i; }}; cancel() {{ sudo "$(command -v scancel)" -u {user}; }}; '
@@ -155,7 +156,7 @@ def cancel_jobs_command(user: str) -> str:
             'cancel() { list | xargs -r sudo "$(command -v qdel)"; }; '
             "else exit 0; fi; i=0; while jobs=$(list) || { echo 'the scheduler does not answer' >&2; exit 8; }; "
             '[ -n "$jobs" ]; do i=$((i+1)); [ $i -le 24 ] || { echo "jobs still there: $jobs" >&2; exit 8; }; '
-            "cancel >/dev/null 2>&1; sleep 5; done")
+            "[ $((i % 7)) -ne 1 ] || cancel >/dev/null 2>&1; sleep 5; done")
 
 
 def end_processes_command(user: str) -> str:

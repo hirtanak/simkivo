@@ -25,11 +25,11 @@ SUBMIT, HELD, LIST = {
 HELD = HELD.replace("sbatch", "sbatch --hold").replace("qsub", "qsub -h")
 
 
-def run(command: str, user: str = "root") -> str:
+def run(command: str, user: str = "root", check: bool = True) -> str:
     """In a login shell, as Simkivo's SSH transport does."""
     r = subprocess.run(["docker", "exec", "-u", user, "-w", "/tmp", container, "bash", "-lc", command],
                        text=True, capture_output=True, check=False)
-    if r.returncode:
+    if r.returncode and check:
         sys.exit(f"FAIL  exit {r.returncode}: {r.stdout}{r.stderr}\n{command}")
     return r.stdout
 
@@ -58,6 +58,6 @@ try:
         run(command)
     ok(True, "repeating it is harmless")
 finally:
-    run("usermod -s /bin/bash alice")
-    run(cancel_jobs_command("hpcuser"))
+    run("usermod -s /bin/bash alice", check=False)  # must not hide why a check failed
+    run(cancel_jobs_command("hpcuser"), check=False)
 print("all checks passed")

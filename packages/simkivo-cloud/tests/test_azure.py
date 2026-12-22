@@ -89,7 +89,7 @@ class FakeSSH:
         out = ""
         if "Cloud.Locker" in cmd:
             out = json.dumps([{"State": "Created"}])
-        elif "IsTemplate!=true" in cmd:
+        elif "SELECT ClusterName, IsTemplate" in cmd:
             out = json.dumps(self.existing)
         elif "IsTemplate" in cmd:
             out = json.dumps([{"ClusterName": "slurm_template_3.0.12"},
@@ -224,7 +224,7 @@ async def test_create_cluster_registers_ssh_through_the_cyclecloud_vm(prov, tmp_
     assert params["MaxHPCExecuteNodeCount"] == 0 and "HPCUseLowPrio" not in params
     assert params["SchedulerMachineType"] == "Standard_D4as_v7"
     # OpenFOAM comes with the simkivo cluster-init project, uploaded to the locker first
-    init = params["HTCClusterInitSpecs"]["simkivo:default:1.0.4"]
+    init = params["HTCClusterInitSpecs"]["simkivo:default:1.0.5"]
     assert init["Project"] == "simkivo" and init["Locker"] == "azure-storage"
     assert params["SchedulerClusterInitSpecs"] == params["HTCClusterInitSpecs"]
     upload = next(i for i, c in enumerate(cc.commands) if "project upload azure-storage" in c)
@@ -483,11 +483,11 @@ def test_openfoam_cluster_init_is_optional(prov):
     off = p._cluster_params(srv, ClusterSpec(install_openfoam=False, scheduler_vm_size="A",
                                              compute_vm_size="B"), 4)
     # without OpenFOAM the nodes still need pip for Python 3.11, or Slurm's own setup fails
-    assert set(off["SchedulerClusterInitSpecs"]) == set(off["HTCClusterInitSpecs"]) == {"simkivo:base:1.0.4"}
-    assert set(azmod.PROJECT_SPECS["base"]) == {"05-python.sh", "06-acl.sh"}
+    assert set(off["SchedulerClusterInitSpecs"]) == set(off["HTCClusterInitSpecs"]) == {"simkivo:base:1.0.5"}
+    assert set(azmod.PROJECT_SPECS["base"]) == {"05-python.sh", "06-acl.sh", "07-openmpi.sh"}
     pbs = p._cluster_params(srv, ClusterSpec(scheduler="pbs", scheduler_vm_size="A",
                                              compute_vm_size="B"), 4)
-    assert set(pbs["ExecuteClusterInitSpecs"]) == {"simkivo:default:1.0.4"}
+    assert set(pbs["ExecuteClusterInitSpecs"]) == {"simkivo:default:1.0.5"}
     assert pbs["serverClusterInitSpecs"] == pbs["ExecuteClusterInitSpecs"]
 
 
@@ -548,7 +548,7 @@ async def test_node_image_is_built_in_a_gallery_and_used_by_new_clusters(prov, t
         "vm create", "vm deallocate", "vm generalize", "sig image-version create", "vm delete")]
     assert order == sorted(order)  # built, captured, then the build VM goes
     node = next(s for s in FakeSSH.sessions if s.kw.get("host") == "10.40.1.9")
-    assert node.inputs[:3] == [azmod.PYTHON_INIT, azmod.ACL_INIT, azmod.OPENFOAM_INIT]
+    assert node.inputs[:4] == [azmod.PYTHON_INIT, azmod.ACL_INIT, azmod.MPI_INIT, azmod.OPENFOAM_INIT]
     assert any("waagent -deprovision+user" in c for c in node.commands)
 
     from simkivo_cloud.azure import ClusterSpec, cluster_image
@@ -616,3 +616,39 @@ async def test_delete_after_stop_does_not_hang_on_a_stale_node(prov, monkeypatch
     assert any("delete_cluster lab --force" in c for c in cmds)
     assert any("waiting for lab-htc-2" in d for d in details)
     assert any(c[:2] == ("vm", "list") for c in az.calls)  # removed only once Azure had no VM left
+
+
+async def test_plain_ubuntu_without_openfoam_has_mpi_and_no_modules(prov, tmp_path):
+    p, _ = prov
+    (tmp_path / "lab").mkdir(exist_ok=True)
+    (tmp_path / "lab" / "known_hosts").write_text("")
+    out = await p.create_cluster(SERVER, "lab-slurm", {"install_openfoam": False}, lambda *a: collect([], *a))
+    assert "modules" not in out["config"]  # plain Ubuntu has no `module` command: every job would fail
+    assert out["config"]["solvers"] == ["opencourant"] and "openmpi-bin" in azmod.MPI_INIT
+
+
+async def test_ending_an_account_goes_node_by_node_in_order(prov, tmp_path):
+    p, _ = prov
+    (tmp_path / "lab").mkdir(exist_ok=True)
+    done = []
+
+    class Nodes(FakeSSH):
+        async def run(self, cmd, check=True, input=None):
+            if "SELECT SharedAccess" in cmd:
+                return CommandResult(0, '[{"SharedAccess": {"User": {"alice": null}}}]', "")
+            if "show_nodes" in cmd:
+                return CommandResult(0, json.dumps([
+                    {"Name": n, "State": s, "Instance": {"PrivateIp": ip}} for n, s, ip in (
+                        ("scheduler", "Started", "10.40.1.5"), ("htc-1", "Started", "10.40.1.6"),
+                        ("htc-2", "Terminating", "10.40.1.7"))]), "")
+            for what in ("nologin", "scancel", "pkill"):
+                if what in cmd:
+                    done.append((what, self.kw["host"]))
+                    if what == "pkill" and self.kw["host"].endswith(".6"):
+                        return CommandResult(7, "", "processes are still running")
+            return await super().run(cmd, check, input)
+    p._connect = Nodes
+    with pytest.raises(CloudError, match="alice may still have .* htc-1: processes are still running"):
+        await p.end_account(SERVER, {"cluster_name": "lab"}, "alice")
+    assert [w for w, _ in done] == ["nologin", "nologin", "scancel", "pkill", "pkill"]
+    assert ("scancel", "10.40.1.5") in done and not any(h == "10.40.1.7" for _, h in done)

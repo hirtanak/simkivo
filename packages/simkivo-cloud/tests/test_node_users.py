@@ -77,17 +77,25 @@ async def test_names_that_could_change_a_query_are_refused(name):
             await call
 
 
-def test_sessions_end_only_after_the_node_closed_the_account(tmp_path):
+def test_nothing_is_ended_before_the_node_closed_the_account(tmp_path):
     def run(shell):
         (tmp_path / "getent").write_text(f"#!/bin/sh\necho alice:x:20004:20004::/shared/home/alice:{shell}\n")
-        (tmp_path / "sudo").write_text(f'#!/bin/sh\necho "$@" > {tmp_path}/ended\n')
         (tmp_path / "sleep").write_text("#!/bin/sh\n")
-        for f in ("getent", "sudo", "sleep"):
+        for f in ("getent", "sleep"):
             (tmp_path / f).chmod(0o755)
-        (tmp_path / "ended").unlink(missing_ok=True)
-        return subprocess.run(["bash", "-c", node_users.end_sessions_command("alice")], capture_output=True,
+        return subprocess.run(["bash", "-c", node_users.closed_command("alice")], capture_output=True,
                               text=True, env={"PATH": f"{tmp_path}:/usr/bin:/bin"}, check=False)
     assert run("/sbin/nologin").returncode == 0
-    assert (tmp_path / "ended").read_text() == "loginctl terminate-user alice\n"
     r = run("/bin/bash")
-    assert r.returncode == 9 and "did not close" in r.stderr and not (tmp_path / "ended").exists()
+    assert r.returncode == 9 and "did not close" in r.stderr
+
+
+# cancelling jobs and ending processes: infra/dev-cluster/check_end_accounts.py, on real schedulers
+
+
+@pytest.mark.parametrize("command", [node_users.closed_command, node_users.cancel_jobs_command,
+                                     node_users.end_processes_command])
+def test_node_commands_are_valid_shell(command):
+    assert subprocess.run(["bash", "-n", "-c", command("alice")], check=False).returncode == 0
+    with pytest.raises(CloudError):
+        command("alice; reboot")

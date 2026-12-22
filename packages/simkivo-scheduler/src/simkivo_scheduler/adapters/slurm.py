@@ -5,7 +5,7 @@ import shlex
 import time
 
 from ..models import JobState, JobStatus
-from .base import SchedulerAdapter
+from .base import SchedulerAdapter, unknown_job
 
 # https://slurm.schedmd.com/squeue.html#SECTION_JOB-STATE-CODES
 _STATE_MAP = {
@@ -42,6 +42,11 @@ _NEVER_RUNS = {"PartitionConfig", "BadConstraints"}
 _WAITS_FOR_SOMEBODY = _NEVER_RUNS | {
     "JobHeldUser", "JobHeldAdmin", "DependencyNeverSatisfied", "PartitionNodeLimit",
     "PartitionTimeLimit", "launch failed requeued held"}
+
+
+# scontrol for a job slurmctld has forgotten (MinJobAge after its end); sbatch gave it, so it ended
+_GONE = re.compile(r"Invalid job id|^Job \S+ not found", re.MULTILINE)
+_OVER = re.compile(r"Invalid job id|already completing or completed")
 
 
 def failure_reason(raw: str | None) -> str | None:
@@ -140,6 +145,8 @@ class SlurmAdapter(SchedulerAdapter):
         out = await self.transport.run(f"scontrol show job -o {jid}", check=False)
         if out.returncode == 0 and "JobState=" in out.stdout:
             return self._from_fields(job_id, parse_scontrol(out.stdout))
+        said = out.stderr + out.stdout
+        gone = out.returncode != 0 and bool(_GONE.search(said))
         # Fallback to accounting for jobs purged from slurmctld memory.
         out = await self.transport.run(
             f"sacct -n -X -P -j {jid} -o State,ExitCode,NodeList", check=False
@@ -155,7 +162,7 @@ class SlurmAdapter(SchedulerAdapter):
                 nodes=nodes or None,
                 reason=failure_reason(raw),
             )
-        return JobStatus(job_id=job_id, state=JobState.UNKNOWN)
+        return unknown_job(job_id, gone, said)
 
     async def jobs_in_queue(self) -> int:
         out = await self.transport.run("squeue -a -h -o '%T|%r'")
@@ -172,4 +179,4 @@ class SlurmAdapter(SchedulerAdapter):
         return next((ln.strip() for ln in out.stdout.splitlines() if ln.strip()), None)
 
     async def cancel(self, job_id: str) -> None:
-        await self.transport.run(f"scancel {shlex.quote(job_id)}")
+        await self._cancel(f"scancel {shlex.quote(job_id)}", _OVER)

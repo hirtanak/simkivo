@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from simkivo_api.auth import Auth, load_secret
 from simkivo_api.db import Database
 from simkivo_api.main import create_app
-from simkivo_api.runner import Runner
+from simkivo_api.runner import NO_RESULTS, RESULT_ARCHIVE, Runner
 from simkivo_scheduler import JobState, JobStatus, SubmittedJob
 from simkivo_scheduler.providers import OnPremProvider
 from simkivo_scheduler.transport import CommandResult
@@ -23,6 +23,8 @@ class FakeTransport:
 
     async def run(self, cmd: str, check: bool = True) -> CommandResult:
         self.commands.append(cmd)
+        if self.result_dir is None and RESULT_ARCHIVE in cmd:
+            return CommandResult(NO_RESULTS, "", "")
         return CommandResult(0, "tail text\n", "")
 
     async def get(self, remote: str, local: Path) -> None:
@@ -68,7 +70,7 @@ class FakeCluster:
         self.submitted.append((spec, sorted(p.name for p in inputs.iterdir())))
         return SubmittedJob(job_id="42", cluster="dev", workdir="/w/job", script_path="/w/job.sh")
 
-    async def wait(self, job_id, poll=5.0, timeout=None, on_change=None) -> JobStatus:
+    async def wait(self, job_id, poll=5.0, timeout=None, on_change=None, **_) -> JobStatus:
         for s in (JobState.PENDING, JobState.RUNNING):
             on_change(JobStatus(job_id=job_id, state=s))
             await asyncio.sleep(0)

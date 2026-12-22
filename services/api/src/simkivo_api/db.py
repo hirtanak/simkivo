@@ -63,7 +63,8 @@ class Run(Base):
     trial_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     # scheduler wall-clock limit for this run (None = the product default)
     walltime: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    # why it failed, when known: walltime | memory | node_fail | preempted
+    # why it failed, when known: walltime | memory | node_fail | preempted | nodes | unsatisfiable;
+    # ERROR: lost (the cluster stopped answering) | fetch (the results could not be copied)
     failure: Mapped[str | None] = mapped_column(String(30), nullable=True)
     # a retry (fresh case) or resume (same job directory, from the last checkpoint) of this run
     restart_of: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)

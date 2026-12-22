@@ -6,7 +6,7 @@ import shlex
 import time
 
 from ..models import JobSpec, JobState, JobStatus
-from .base import SchedulerAdapter, safe_name
+from .base import SchedulerAdapter, safe_name, unknown_job
 
 # OpenPBS job_state letters (qstat -f)
 _STATE_MAP = {
@@ -36,6 +36,10 @@ def map_finished(exit_status: int | None) -> JobState:
     if exit_status in _EXIT_DELETED:
         return JobState.CANCELLED
     return JobState.FAILED
+
+
+_GONE = re.compile(r"Unknown Job Id", re.IGNORECASE)
+_OVER = re.compile(r"Unknown Job Id|Job has finished", re.IGNORECASE)
 
 
 class PBSAdapter(SchedulerAdapter):
@@ -81,7 +85,7 @@ class PBSAdapter(SchedulerAdapter):
                 return parse_qstat_json(job_id, hit[1])
         out = await self.transport.run(f"qstat -fx -F json {shlex.quote(job_id)}", check=False)
         if out.returncode != 0 or not out.stdout.strip():
-            return JobStatus(job_id=job_id, state=JobState.UNKNOWN, raw_state=out.stderr.strip() or None)
+            return unknown_job(job_id, bool(_GONE.search(out.stderr)), out.stderr)
         return parse_qstat_json(job_id, out.stdout)
 
     async def jobs_in_queue(self) -> int:
@@ -90,7 +94,7 @@ class PBSAdapter(SchedulerAdapter):
         return sum(1 for ln in out.stdout.splitlines() if ln.strip())
 
     async def cancel(self, job_id: str) -> None:
-        await self.transport.run(f"qdel {shlex.quote(job_id)}")
+        await self._cancel(f"qdel {shlex.quote(job_id)}", _OVER)
 
 
 def first_exec_host(exec_host: str) -> str | None:
@@ -105,7 +109,7 @@ def parse_qstat_json(job_id: str, text: str) -> JobStatus:
         (v for k, v in jobs.items() if k.split(".")[0] == job_id.split(".")[0]), None
     )
     if info is None:
-        return JobStatus(job_id=job_id, state=JobState.UNKNOWN)
+        return unknown_job(job_id, gone=True)  # the server answered, without this job
     raw = info.get("job_state", "")
     exit_status = info.get("Exit_status")
     exit_code = int(exit_status) if exit_status is not None else None

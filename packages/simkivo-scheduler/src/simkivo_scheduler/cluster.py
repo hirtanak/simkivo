@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import shlex
+from collections.abc import Callable
 from pathlib import Path
 
 from .adapters import ADAPTERS, SchedulerAdapter
@@ -11,7 +12,10 @@ from .adapters.base import shell_path
 from .config import ClusterConfig, Config, SSHTransportConfig
 from .models import JobSpec, JobStatus, SubmittedJob
 from .providers import PROVIDERS, ClusterProvider
-from .transport import LocalTransport, SSHTransport, Transport
+from .transport import CONNECTION_ERRORS, LocalTransport, SSHTransport, Transport, TransportError
+
+GONE_AFTER_S = 120.0  # a scheduler that just restarted may not know its jobs for a moment
+MAX_BACKOFF_S = 60.0
 
 
 def make_transport(cfg: ClusterConfig) -> Transport:
@@ -84,18 +88,46 @@ class Cluster:
         await self.adapter.cancel(job_id)
 
     async def wait(self, job_id: str, poll: float = 5.0, timeout: float | None = None,
-                   on_change=None) -> JobStatus:
+                   on_change=None, on_error: Callable[[Exception], None] | None = None,
+                   gone_after: float = GONE_AFTER_S) -> JobStatus:
+        """Follow a job until it ends, can never start (`unsatisfiable`), or the scheduler has not
+        known it for `gone_after` seconds (`gone`: it ended, how is not known here).
+
+        A cluster that does not answer says nothing about the job: with `on_error` the wait goes on,
+        asking less often; `on_error` gets each failure and may raise to give up. Without it the
+        failure is raised."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout if timeout else None
-        last = None
+        last = gone_since = None
+        failures = 0
         while True:
-            st = await self.status(job_id)
+            try:
+                st = await self.status(job_id)
+                if st.reason == "no_answer" and on_error:
+                    raise TransportError(st.detail or "the scheduler does not answer")
+            except (*CONNECTION_ERRORS, ValueError) as e:  # ValueError: a cut-off answer
+                if on_error is None:
+                    raise
+                on_error(e)
+                failures += 1
+                last = gone_since = None  # tell on_change when it answers again
+                if deadline and loop.time() > deadline:
+                    raise TimeoutError(f"job {job_id}: the cluster did not answer within {timeout}s") from e
+                await asyncio.sleep(max(poll, min(poll * 2 ** min(failures, 10), MAX_BACKOFF_S)))
+                continue
+            failures = 0
             if on_change and (st.state, st.detail) != last:
                 on_change(st)
                 last = (st.state, st.detail)
             # a queued job the scheduler can never start: the caller decides (cancel, report)
             if st.state.is_terminal or st.reason == "unsatisfiable":
                 return st
+            if st.reason == "gone":
+                gone_since = loop.time() if gone_since is None else gone_since
+                if loop.time() - gone_since >= gone_after:
+                    return st
+            else:
+                gone_since = None
             if deadline and loop.time() > deadline:
                 raise TimeoutError(f"job {job_id} still {st.state} after {timeout}s"
                                    + (f" ({st.detail})" if st.detail else ""))

@@ -6,11 +6,21 @@
 
 - **Security: a cluster's manager can no longer change its connection** (host, login, key, cloud provider). A manager who is not an administrator could switch a cluster to the transport `local` through the API and so run commands on the Simkivo server as its account. Clusters that run on the server itself are now changed by administrators only. If you gave someone the manager role, check the clusters' settings once.
 - **Security: the page after single sign-on** put the address to return to into a script unescaped, so a prepared link could run a script in the dashboard after sign-in, or lead to another site (`/\host`). Only with single sign-on configured; the redirect after a password login had the second problem too.
+- **Fix: a lost connection to the cluster ended runs as ERROR** while their jobs went on. A run is now followed for up to 24 hours without an answer, says so on its page, and goes on when the cluster answers again.
+- **Fix: a job the scheduler has forgotten was waited for forever** (Slurm without accounting, PBS without job history, after the API was down for a while). That also blocked changing the cluster and its idle stop. After 2 minutes the run now takes in the results and is judged by them and the job's log. Cancelling such a job is no error any more.
+- **Fix: cancelling a run while it was submitted left its job on the cluster.** The job is now cancelled as soon as its ID is known.
+- **Fix: a failed copy of the results looked like a job without results.** The copy is tried again for about 20 minutes, then the run ends as ERROR and says where the results are.
+- **Fetch results again** on the page of a FAILED or ERROR run (`POST /api/runs/{id}/refetch`): follows and evaluates the same job again, without a new one. This also works for runs from before this version, as long as the job directory is still on the cluster.
 
 **日本語**
 
 - **セキュリティ：クラスタの manager は接続先を変えられなくなった**（ホスト、ログイン、鍵、クラウドのプロバイダ）。これまでは、管理者でない manager が API でクラスタの transport を `local` に変え、Simkivo のサーバーのアカウントでコマンドを実行できた。サーバー自身で動くクラスタの設定は、管理者だけが変えられる。manager の役割を誰かに付けていた場合は、クラスタの設定を一度確認してください。
 - **セキュリティ：シングルサインオンの後のページ**が、戻り先のアドレスをエスケープせずにスクリプトへ入れていた。細工したリンクから、サインイン後のダッシュボードでスクリプトを実行したり、別のサイトへ移動させたり（`/\host`）できた。シングルサインオンを設定している場合だけの問題。別のサイトへの移動は、パスワードでのログイン後にも起きた。
+- **修正：クラスタとの接続が切れると、ジョブは動いているのにランが ERROR で終わっていた。** 応答がなくても 24 時間まではジョブを追い続け、ランの画面にその旨を出し、応答が戻れば続きから進む。
+- **修正：スケジューラが忘れたジョブを、いつまでも待っていた**（アカウンティングのない Slurm や、ジョブ履歴のない PBS で、API がしばらく止まっていた後など）。クラスタの設定変更やアイドル停止もできなくなっていた。2 分たったら結果を取り込み、結果とジョブのログから成否を決める。そのようなジョブのキャンセルもエラーにならない。
+- **修正：投入中のランをキャンセルすると、ジョブがクラスタに残っていた。** ジョブの ID が分かりしだい、クラスタ側でもキャンセルする。
+- **修正：結果の転送に失敗すると、結果のないジョブとして扱っていた。** 約 20 分のあいだ転送をやり直し、それでもだめなら ERROR にして、結果の場所を示す。
+- FAILED か ERROR のランの画面に **Fetch results again** を追加（`POST /api/runs/{id}/refetch`）。新しいジョブは投入せず、同じジョブを追い直して評価する。クラスタにジョブのディレクトリが残っていれば、このバージョンより前のランにも使える。
 
 ## 0.8.0 — Personal terminal accounts and Microsoft Entra ID
 

@@ -84,6 +84,7 @@ claude mcp add --transport http simkivo https://<server>:8443/api/mcp \
 | `train_surrogate` | write | スタディの KPI または表面の場のサロゲートを学習する（クラスタの時間は使わない。ニューラルなものは、設定があれば GPU ホストで） |
 | `wait_for_runs` | read | ランの終了を待つ。1 回の呼び出しで最大 120 秒（続きはもう一度呼ぶ） |
 | `create_study` | write | 空のスタディを作る（クラスタの時間は使わない） |
+| `set_study_constraints` | write | スタディの結果 KPI の制約（応力 ≤ 200 MPa など）を置き換える（クラスタの時間は使わない） |
 | `submit_run`、`submit_study`、`create_trial`、`restart_run`、`cancel_run` | write | 操作を**提案する**。`status: pending_approval`、`approval_id`、承認する画面へのリンク、ダッシュボードと同じプレビューを返す |
 | `get_approval` | write | 提案の状態：`pending_approval`、`approved`（結果付き。ランの ID など）、`rejected`（却下の理由付き）、`failed`、`not_found` |
 

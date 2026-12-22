@@ -48,3 +48,30 @@ def test_two_objectives_spread_along_the_front_and_respect_validity():
     again = np.array([s.x for s in suggest(x, objs(x), 4, seed=7, valid=lambda p: p[0] < 0.9)])
     assert np.allclose(pts, again)
     assert min_runs(2) == 5 and min_runs(4) == 8
+
+
+def test_constraints_steer_suggestions_to_the_feasible_side():
+    # the bowl's minimum (0.7, 0.25) breaks x0 <= 0.5; the constrained optimum is (0.5, 0.25)
+    def margin(p):
+        return (p[:, 0] - 0.5)[:, None]
+    rng = np.random.default_rng(5)
+    x = rng.random((8, 2))
+    y = quad(x)[:, None]
+    for r in range(5):
+        out = suggest(x, y, 2, seed=r, g=margin(x))
+        assert all(s.feasible_p is not None and 0 <= s.feasible_p <= 1 for s in out)
+        new = np.array([s.x for s in out])
+        x, y = np.vstack([x, new]), np.vstack([y, quad(new)[:, None]])
+    ok = margin(x)[:, 0] <= 0
+    best = x[ok][np.argmin(y[ok, 0])]
+    assert abs(best[0] - 0.5) < 0.1 and abs(best[1] - 0.25) < 0.1
+    # suggestions without constraints carry no probability
+    assert suggest(x, y, 1, seed=1)[0].feasible_p is None
+
+
+def test_without_a_feasible_run_it_looks_for_feasibility():
+    rng = np.random.default_rng(2)
+    x = 0.6 + 0.4 * rng.random((8, 2))  # every observation has x0 > 0.6, all break x0 <= 0.3
+    g = (x[:, 0] - 0.3)[:, None]
+    out = suggest(x, quad(x)[:, None], 2, seed=3, g=g)
+    assert all(s.x[0] < x[:, 0].min() for s in out)  # towards the feasible side

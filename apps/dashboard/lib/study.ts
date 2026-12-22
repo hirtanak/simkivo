@@ -1,6 +1,6 @@
 // Ranking and Pareto fronts over run KPIs, honouring each KPI's direction.
 // Same definitions as the API's simkivo_api/analysis.py.
-import type { Better, Product } from "@/lib/api";
+import type { Better, Constraint, Product } from "@/lib/api";
 
 type Kpis = Record<string, unknown>;
 
@@ -34,6 +34,25 @@ export function pareto<T extends { kpis: Kpis }>(items: T[], objectives: [string
       && v(o).every((x, i) => x <= v(r)[i]) && v(o).some((x, i) => x < v(r)[i])))
     .sort((a, b) => v(a)[0] - v(b)[0]);
 }
+
+export interface Violation extends Constraint { actual: number; by: number }
+
+/** The constraints a run breaks ([] = feasible), or null when a constrained KPI is missing. */
+export function violations(k: Kpis, constraints: Constraint[]): Violation[] | null {
+  const out: Violation[] = [];
+  for (const c of constraints) {
+    const v = num(k[c.kpi]);
+    if (v === null) return null;
+    const by = c.op === "<=" ? v - c.value : c.value - v;
+    if (by > 0) out.push({ ...c, actual: v, by });
+  }
+  return out;
+}
+
+/** Every constraint holds (a missing constrained KPI counts as not feasible). */
+export const feasible = (k: Kpis, constraints: Constraint[]) => violations(k, constraints)?.length === 0;
+
+export const constraintText = (c: Constraint) => `${c.kpi} ${c.op === "<=" ? "≤" : "≥"} ${c.value}`;
 
 /** % change against a baseline value, or null. */
 export function changePct(v: unknown, base: unknown): number | null {

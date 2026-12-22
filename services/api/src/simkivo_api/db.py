@@ -259,6 +259,8 @@ class Study(Base):
     status: Mapped[str] = mapped_column(String(20), default="active")
     # spending limit, e.g. {"core_hours": 500} (enforced when trials are submitted)
     budget: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # limits on result KPIs, e.g. [{"kpi": "max_stress_mpa", "op": "<=", "value": 200}]
+    constraints: Mapped[list | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now,
                                                  onupdate=_now)

@@ -113,6 +113,7 @@ class StudyCreate(BaseModel):
     baseline_run_id: str | None = None
     description: str = Field("", max_length=4000)
     budget: dict | None = Field(None, description="{max_cost_usd, max_runs}; omit for the defaults")
+    constraints: list[dict] | None = Field(None, description="limits on result KPIs: [{kpi, op '<=' or '>=', value}]")
 
 
 class StudyPatch(BaseModel):
@@ -122,6 +123,7 @@ class StudyPatch(BaseModel):
     description: str | None = Field(None, max_length=4000)
     status: str | None = None
     budget: dict | None = None  # null resets to the defaults
+    constraints: list[dict] | None = None  # [] or null removes them
 
 
 class TrialCreate(BaseModel):
@@ -1253,7 +1255,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     def create_study(body: StudyCreate, request: Request, user: UserDep) -> dict:
         svc = _studies(request)
         st = _study_call(svc.create, user, body.name, body.product, body.objectives,
-                         body.baseline_run_id, body.description, body.budget)
+                         body.baseline_run_id, body.description, body.budget, body.constraints)
         audit_note(request, target_id=st.id, name=body.name, product=body.product)
         return svc.summary(user, st, detail=True)
 

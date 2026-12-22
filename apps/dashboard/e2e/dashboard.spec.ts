@@ -349,6 +349,28 @@ test("studies: a suggested trial previews the model's predictions", async ({ pag
   expect(errors).toEqual([]);
 });
 
+test("studies: constraints on results grey out the designs that break them and can be edited", async ({ page }) => {
+  const api = new MockApi();
+  api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null, trials: [],
+                     constraints: [{ kpi: "peak_force_kN", op: "<=", value: 200 }] });
+  const kpis = (e: number, f: number) => ({ ...run("x", "x").kpis, absorbed_energy_J: e, peak_force_kN: f });
+  api.runs.push(run("r1", "Box D01", { study_id: "s1", kpis: kpis(2400, 180) }),
+                run("r2", "Box D02", { study_id: "s1", kpis: kpis(2500, 230) }));
+  const errors = await open(page, api, "/studies?id=s1");
+  await expect(page.getByText("peak_force_kN ≤ 200 kN")).toBeVisible();
+  await expect(page.getByText("1 of 2 designs meet peak_force_kN ≤ 200")).toBeVisible();
+  // the higher-energy design breaks the limit: not the best, marked in the ranking
+  await expect(page.locator(".tile").first()).toContainText("Box D01");
+  await expect(page.getByText("breaks peak_force_kN ≤ 200 (230)")).toBeVisible();
+  await page.getByRole("button", { name: "Edit" }).first().click();
+  await page.getByLabel("Limit").fill("250");
+  await page.getByRole("button", { name: "Save" }).click();
+  const patch = api.calls.find((c) => c.method === "PATCH" && c.path.endsWith("/studies/s1"))!;
+  expect(patch.body).toEqual({ constraints: [{ kpi: "peak_force_kN", op: "<=", value: 250 }] });
+  await expect(page.getByText("2 of 2 designs meet peak_force_kN ≤ 250")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("login: single sign-on button keeps where to go back, and shows why a sign-on failed", async ({ page }) => {
   const api = new MockApi();
   api.authConfig = { password: true, oidc: { name: "Lab login" } };

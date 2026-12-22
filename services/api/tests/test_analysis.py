@@ -1,5 +1,13 @@
 import pytest
-from simkivo_api.analysis import change_pct, pareto, rank, verdict
+from simkivo_api.analysis import (
+    change_pct,
+    constraint_margin,
+    feasible,
+    pareto,
+    rank,
+    verdict,
+    violations,
+)
 from simkivo_api.products import PRODUCTS
 
 RUNS = [
@@ -46,3 +54,16 @@ def test_product_objectives_are_ranked_kpis(name):
     assert 1 <= len(p.objectives) <= 2
     assert all(b in ("lower", "higher", "none") for b in p.better.values())
     assert all(p.better.get(k) in ("lower", "higher") for k in p.objectives)
+
+
+def test_constraints_on_result_kpis():
+    cons = [{"kpi": "peak", "op": "<=", "value": 5.0}, {"kpi": "energy", "op": ">=", "value": 10.0}]
+    assert violations(RUNS[0], cons) == []  # limits are inclusive
+    assert feasible(RUNS[0], cons) and not feasible(RUNS[1], cons)
+    assert violations(RUNS[1], cons) == [{"kpi": "peak", "op": "<=", "value": 5.0, "actual": 7.0, "by": 2.0}]
+    assert violations(RUNS[3], cons)[0]["kpi"] == "energy" and violations(RUNS[3], cons)[0]["by"] == 1.0
+    assert violations(RUNS[4], cons) is None and not feasible(RUNS[4], cons)  # energy missing
+    assert feasible(RUNS[4], [])
+    # margins: <= 0 where the constraint holds, scaled by the limit
+    assert constraint_margin(RUNS[1], cons[0]) == pytest.approx(0.4)
+    assert constraint_margin(RUNS[2], cons[1]) == pytest.approx(-0.1)

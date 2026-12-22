@@ -362,7 +362,14 @@ export interface ChatConfig {
 
 export type TrialKind = "doe" | "manual" | "refine" | "suggest" | "surrogate" | "import";
 export interface Best { run_id: string; label: string; kpi: string; value: number }
-interface RunCounts { runs: number; completed: number; failed: number; active: number; best: Best | null }
+interface RunCounts {
+  runs: number; completed: number; failed: number; active: number; best: Best | null;
+  /** completed runs that meet the study's constraints; null when it has none */
+  feasible?: number | null;
+}
+
+/** A limit on a result KPI, e.g. max_stress_mpa <= 200 (in the KPI's unit). */
+export interface Constraint { kpi: string; op: "<=" | ">="; value: number }
 
 export interface Trial extends RunCounts {
   id: string;
@@ -410,6 +417,8 @@ export interface Study extends RunCounts {
   /** the study's objectives, or the product's defaults when objectives_set is false */
   objectives: string[];
   objectives_set: boolean;
+  /** limits on result KPIs: only runs that meet all of them count as best or Pareto-optimal */
+  constraints: Constraint[];
   baseline_run_id: string | null;
   description: string;
   status: "active" | "done" | "archived";

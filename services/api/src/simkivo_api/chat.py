@@ -37,7 +37,7 @@ from simkivo_llm import create_provider as _create_provider
 from simkivo_model.products import bench_beam, bench_channel, bench_cylinder
 
 from . import logs
-from .analysis import change_pct, pareto, rank, verdict
+from .analysis import change_pct, feasible, pareto, rank, verdict, violations
 from .db import ChatSession, ChatStore, LlmUsage, Run, Study
 from .events import Broker
 from .products import PRODUCTS
@@ -282,7 +282,9 @@ class Toolbox:
                 "rank_runs",
                 "Rank many runs of one product by a KPI (e.g. a whole study), with % change against a "
                 "baseline and the Pareto-optimal set for two objectives. Select runs by study (and "
-                "trial), ids or label prefix. Without sort_by, a study's objectives are used.",
+                "trial), ids or label prefix. Without sort_by, a study's objectives are used. With "
+                "constraints (the study's, or given here) only runs that satisfy them are ranked "
+                "first and form the Pareto set; the others follow with their violations.",
                 _obj({"product": {"type": "string", "enum": products},
                       "study_id": {"type": "string"},
                       "trial_id": {"type": "string", "description": "only this trial of the study"},
@@ -290,15 +292,21 @@ class Toolbox:
                       "label_prefix": {"type": "string"},
                       "sort_by": {"type": "string", "description": "KPI key"},
                       "second_objective": {"type": "string", "description": "KPI key for the Pareto front"},
-                      "baseline_run_id": {"type": "string"}})), self.rank_runs),
+                      "baseline_run_id": {"type": "string"},
+                      "constraints": {"type": "array", "maxItems": 8, "description": "limits on result KPIs (default: the study's), e.g. "
+                     "[{kpi: 'max_stress_mpa', op: '<=', value: 200}] in the KPI's unit",
+                     "items": {"type": "object", "properties": {
+                         "kpi": {"type": "string"}, "op": {"type": "string", "enum": ["<=", ">="]},
+                         "value": {"type": "number"}}, "required": ["kpi", "op", "value"],
+                         "additionalProperties": False}}})), self.rank_runs),
             ChatTool(ToolSpec(
                 "list_studies", "Design studies (newest activity first) with objectives, run counts "
                 "and the best design so far.",
                 _obj({"product": {"type": "string", "enum": products},
                       "include_archived": {"type": "boolean"}})), self.list_studies),
             ChatTool(ToolSpec(
-                "get_study", "One study: objectives, baseline, and its trials (T1, T2, ...) with run "
-                "counts, best design and the ranges/designs each trial used.",
+                "get_study", "One study: objectives, constraints, baseline, and its trials (T1, T2, ...) "
+                "with run counts, best design and the ranges/designs each trial used.",
                 _obj({"study_id": {"type": "string"}}, ["study_id"])), self.get_study),
             ChatTool(ToolSpec(
                 "create_study", "Create an empty design study (no runs, no cluster time). Add runs "
@@ -311,8 +319,26 @@ class Toolbox:
                       "description": {"type": "string"},
                       "max_cost_usd": {"type": "number", "minimum": 0,
                                        "description": "spending limit; omit for the default"},
-                      "max_runs": {"type": "integer", "minimum": 1}}, ["name", "product"])),
+                      "max_runs": {"type": "integer", "minimum": 1},
+                      "constraints": {"type": "array", "maxItems": 8, "description": "limits on result KPIs, e.g. "
+                     "[{kpi: 'max_stress_mpa', op: '<=', value: 200}] in the KPI's unit",
+                     "items": {"type": "object", "properties": {
+                         "kpi": {"type": "string"}, "op": {"type": "string", "enum": ["<=", ">="]},
+                         "value": {"type": "number"}}, "required": ["kpi", "op", "value"],
+                         "additionalProperties": False}}}, ["name", "product"])),
                      self.create_study),
+            ChatTool(ToolSpec(
+                "set_study_constraints",
+                "Replace a study's constraints on result KPIs (no cluster time; the runs stay). "
+                "Best designs, rank_runs, the Pareto set, refine and suggest then use the new limits "
+                "on all existing runs. An empty list removes the constraints.",
+                _obj({"study_id": {"type": "string"}, "constraints": {"type": "array", "maxItems": 8, "description": "limits on result KPIs, e.g. "
+                     "[{kpi: 'max_stress_mpa', op: '<=', value: 200}] in the KPI's unit",
+                     "items": {"type": "object", "properties": {
+                         "kpi": {"type": "string"}, "op": {"type": "string", "enum": ["<=", ">="]},
+                         "value": {"type": "number"}}, "required": ["kpi", "op", "value"],
+                         "additionalProperties": False}}},
+                     ["constraints"])), self.set_study_constraints),
             ChatTool(ToolSpec(
                 "create_trial",
                 "Add a trial (one batch of runs, ONE approval) to a study. kind 'doe': Latin hypercube, "
@@ -502,8 +528,9 @@ class Toolbox:
             if (product and st.product != product) or (st.status == "archived" and not include_archived):
                 continue
             d = self.studies.summary(self.owner, st)
-            out.append({k: d[k] for k in ("id", "name", "product", "status", "objectives", "runs",
-                                          "completed", "active", "trials_count", "best")}
+            out.append({k: d[k] for k in ("id", "name", "product", "status", "objectives",
+                                          "constraints", "runs", "completed", "feasible", "active",
+                                          "trials_count", "best")}
                        | {"url": f"/studies?id={st.id}"})
         return out
 
@@ -513,15 +540,17 @@ class Toolbox:
         base = self.runner.db.get(st.baseline_run_id) if st.baseline_run_id else None
         return {"id": st.id, "name": st.name, "product": st.product, "status": st.status,
                 "description": st.description, "objectives": d["objectives"],
+                "constraints": d["constraints"],
                 "baseline": {"id": base.id, "label": base.label} if base else None,
                 "trials_count": d["trials_count"], "runs_total": d["runs"],
-                "runs_completed": d["completed"], "best": d["best"], "budget": d["budget"],
+                "runs_completed": d["completed"], "runs_feasible": d["feasible"], "best": d["best"],
+                "budget": d["budget"],
                 "trials": [{k: t.get(k) for k in ("id", "seq", "label", "kind", "parent_trial_id",
                                                    "note", "runs", "completed", "active", "best")}
                            | {"spec": {k: v for k, v in t["spec"].items()
                                        if k in ("n", "ranges", "designs", "base_run_id", "top_k",
                                                 "shrink", "label_prefix", "q", "predictions",
-                                                "surrogate_id")}}
+                                                "surrogate_id", "feasible_runs")}}
                            for t in d["trials"]],
                 "url": f"/studies?id={st.id}"}
 
@@ -618,12 +647,22 @@ class Toolbox:
 
     async def create_study(self, name: str, product: str, objectives: list[str] | None = None,
                            baseline_run_id: str | None = None, description: str = "",
-                           max_cost_usd: float | None = None, max_runs: int | None = None) -> dict:
+                           max_cost_usd: float | None = None, max_runs: int | None = None,
+                           constraints: list[dict] | None = None) -> dict:
         budget = {"max_cost_usd": max_cost_usd, "max_runs": max_runs}
         st = self.studies.create(self.owner, name, product, objectives, baseline_run_id, description,
-                                 budget if any(v is not None for v in budget.values()) else None)
+                                 budget if any(v is not None for v in budget.values()) else None,
+                                 constraints)
         return {"study_id": st.id, "name": st.name, "objectives": self.studies.objectives(st),
+                "constraints": self.studies.constraints(st),
                 "budget": self.studies.limits(st), "url": f"/studies?id={st.id}"}
+
+    async def set_study_constraints(self, constraints: list[dict], study_id: str | None = None) -> dict:
+        st = self._study(study_id)
+        st = self.studies.update(self.owner, st.id, constraints=constraints)
+        d = self.studies.summary(self.owner, st)
+        return {"study_id": st.id, "constraints": d["constraints"], "runs_completed": d["completed"],
+                "runs_feasible": d["feasible"], "best": d["best"], "url": f"/studies?id={st.id}"}
 
     async def create_trial(self, kind: str, spec: dict, cluster: str, study_id: str | None = None,
                            parent_trial_id: str | None = None, ntasks: int = 4,
@@ -643,7 +682,8 @@ class Toolbox:
     async def rank_runs(self, product: str | None = None, sort_by: str | None = None,
                         run_ids: list[str] | None = None, label_prefix: str | None = None,
                         second_objective: str | None = None, baseline_run_id: str | None = None,
-                        study_id: str | None = None, trial_id: str | None = None) -> dict:
+                        study_id: str | None = None, trial_id: str | None = None,
+                        constraints: list[dict] | None = None) -> dict:
         # an explicit study, or the chat's study unless other runs were named
         use_study = study_id or (self.study_id and not run_ids and not label_prefix)
         study = self._study(study_id) if use_study else None
@@ -654,6 +694,8 @@ class Toolbox:
             if second_objective is None and len(objs) > 1 and sort_by == objs[0]:
                 second_objective = objs[1]
             baseline_run_id = baseline_run_id or study.baseline_run_id
+            if constraints is None:
+                constraints = self.studies.constraints(study)
         if not product or not sort_by:
             raise ValueError("give product and sort_by (or study_id)")
         if study:
@@ -672,7 +714,11 @@ class Toolbox:
         for k in filter(None, (sort_by, second_objective)):
             if better.get(k, "none") == "none":
                 raise ValueError(f"{k!r} is not an objective of {product}; choose from {goals}")
+        cons = self.studies.check_constraints(product, constraints) or []
         done = [runs[i] for i in rank([r.kpis for r in runs], sort_by, better[sort_by])]
+        if cons:  # feasible designs first, each part in KPI order
+            done = ([r for r in done if feasible(r.kpis, cons)]
+                    + [r for r in done if not feasible(r.kpis, cons)])
         base = (self._run(baseline_run_id) if baseline_run_id
                 else next((r for r in done if "baseline" in r.label.lower()), None))
 
@@ -684,7 +730,8 @@ class Toolbox:
         if second_objective:
             objs = {sort_by: better[sort_by], second_objective: better[second_objective]}
             # designs only, as on the study page: the baseline is the reference, not a candidate
-            cands = [r for r in done if not base or r.id != base.id]
+            cands = [r for r in done if (not base or r.id != base.id)
+                     and (not cons or feasible(r.kpis, cons))]
             front = [cands[i].label for i in pareto([r.kpis for r in cands], objs)]
         return {
             "sort_by": sort_by, "better": better[sort_by], "baseline": base.label if base else None,
@@ -699,10 +746,16 @@ class Toolbox:
                                          for k in filter(None, (sort_by, second_objective))}
                          if base and r.id != base.id else None,
                          "params": r.params,
+                         **({"feasible": feasible(r.kpis, cons),
+                             "violations": [{k: v[k] for k in ("kpi", "op", "value", "actual")}
+                                            for v in violations(r.kpis, cons) or []]}
+                            if cons else {}),
                          **({"mass_kg": est["tube_mass_kg"]}
                             if (est := _derived(product, r.params)).get("tube_mass_kg") else {})}
                         for i, r in enumerate(done[:30])],
             "pareto_optimal": front,
+            **({"constraints": cons, "feasible_runs": sum(feasible(r.kpis, cons) for r in done)}
+               if cons else {}),
             "study_url": (f"/studies?id={study.id}" + (f"&trial={trial_id}" if trial_id else "")
                           if study else f"/study?product={product}"
                           + (f"&prefix={quote(label_prefix)}" if label_prefix else "")),
@@ -792,7 +845,8 @@ class Toolbox:
                     # suggest / surrogate: the model's mean and standard deviation per design
                     # and objective
                     "predictions": [{k: v for k, v in p.items()
-                                     if k in (spec.get("objectives") or p) and k != "extrapolated"}
+                                     if (k in (spec.get("objectives") or p) or k == "feasible_p")
+                                     and k != "extrapolated"}
                                     for p in spec["predictions"]] if spec.get("predictions") else None,
                     "estimated_cost_usd": est.get("cost_usd"),
                     "budget_remaining_usd": (est.get("budget") or {}).get("remaining_usd")}
@@ -828,9 +882,10 @@ def study_context(toolbox: Toolbox) -> str:
         + (f", best {t['best']['kpi']}={t['best']['value']:g} in {t['best']['label']}" if t["best"] else "")
         + ")" for t in d["trials"]) or "  (no trials yet)"
     b = d["budget"]
+    cons = ", ".join(f"{c['kpi']} {c['op']} {c['value']:g}" for c in d["constraints"]) or "none"
     return f"""
 This chat belongs to the study "{st.name}" (study_id {st.id}, product {st.product}, objectives
-{", ".join(d["objectives"]) or "none"}, baseline run {st.baseline_run_id or "none"}). Tools that
+{", ".join(d["objectives"]) or "none"}, constraints {cons}, baseline run {st.baseline_run_id or "none"}). Tools that
 take study_id use this study when it is omitted. Runs: {d["runs"]} ({d["completed"]} completed).
 Budget: ${b["spent_usd"]:.2f} spent + ${b["committed_usd"]:.2f} running of ${b["max_cost_usd"]:.2f};
 {b["runs"]} of {b["max_runs"]} runs; {b["core_hours"]} core-hours. This brief was written when the
@@ -877,6 +932,10 @@ How to work:
   url so the user can see the field in 3D. submit_study (new study + first trial in one call) also works. Then
   wait_for_runs (call again if not all finished) and rank_runs with study_id/trial_id; give the
   study_url so the user can open the scatter / Pareto view.
+- Limits on results the user states (e.g. "stress at most 200 MPa", "deflection within 2 mm")
+  are study constraints: pass them to create_study or set_study_constraints in the KPI's unit, so
+  the best design, rank_runs, the Pareto set, refine and suggest only count designs that meet
+  them. A design that breaks a constraint is never the answer, however good its objectives.
 - A run that failed at its wall-clock limit (failure "walltime" in get_run) can continue with
   restart_run mode resume if its product supports it, usually with a longer walltime; any other
   failed run is retried with mode retry. Explain the failure (error, failure) first.

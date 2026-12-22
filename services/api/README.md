@@ -41,7 +41,8 @@ The LLM works only through tools. Submitting, restarting and cancelling stop the
 | `submit_run` | CAD → mesh → input → submit (only the changes against `base_run_id`) | **Required** |
 | `submit_study` | A new study and its first trial (up to 30 designs) in one approval | **Required** |
 | `list_studies` / `get_study` | Studies with objectives, budget, trials and best designs | – |
-| `create_study` | A study (product, objectives, optional budget) without runs | – |
+| `create_study` | A study (product, objectives, optional budget and constraints on result KPIs) without runs | – |
+| `set_study_constraints` | Replace a study's constraints on result KPIs (e.g. `max_stress_mpa <= 200`) | – |
 | `create_trial` | A trial of a study: DOE, hand-picked designs, or a refinement around a parent trial's best designs; checked against the study's budget | **Required** |
 | `rank_runs` | Rank the runs of a study (or trial) by a KPI, with % change and a better / worse verdict against the baseline and the Pareto-optimal set for two objectives | – |
 | `restart_run` | Retry a finished run, or resume it from its last checkpoint (restartable products), optionally with a longer wall-clock limit | **Required** |

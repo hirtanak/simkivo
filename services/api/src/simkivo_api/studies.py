@@ -16,6 +16,8 @@ the defaults SIMKIVO_STUDY_BUDGET_USD (100) and SIMKIVO_STUDY_MAX_RUNS (1000). S
 finished runs (core-hours x the cluster's price_per_core_hour); committed = the estimate for runs
 still queued or running. A trial or retry that would go over either limit is refused before any
 run is queued. Clusters without a price cost nothing in this sense; the run limit still applies.
+Constraints: limits on result KPIs ([{kpi, op "<=" | ">=", value}], analysis.py). Only runs that
+satisfy them are candidates for the best design, refinements and the front; `suggest` models them.
 
 The API routes and the chat tools both go through `Studies`.
 """
@@ -36,12 +38,13 @@ from pydantic import ValidationError
 from sqlalchemy import or_, select, update
 
 from . import suggest as suggest_mod
-from .analysis import objective_value, pareto, rank
+from .analysis import OPS, constraint_margin, feasible, objective_value, pareto, rank, violations
 from .db import ChatSession, Database, Run, Study, StudyMember, Trial
 from .products import PRODUCTS
 
 RANK = {"viewer": 1, "read": 1, "editor": 2, "edit": 2, "owner": 3}
 MAX_TRIAL = 30  # runs per trial (one approval in chat)
+MAX_CONSTRAINTS = 8
 KINDS = ("doe", "manual", "refine", "suggest", "surrogate")
 
 
@@ -164,6 +167,12 @@ def refine_ranges(parent_ranges: dict[str, list[float]], elite: list[dict],
     return out
 
 
+def violation_total(kpis: dict, constraints: list[dict]) -> float:
+    """How far a run is from feasible (sum of scaled violations); inf when a KPI is missing."""
+    v = violations(kpis, constraints)
+    return math.inf if v is None else sum(x["by"] / (abs(x["value"]) or 1.0) for x in v)
+
+
 def _number(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and not math.isnan(v)
 
@@ -209,6 +218,32 @@ class Studies:
         """The study's objectives, or the product's defaults."""
         return list(study.objectives or PRODUCTS[study.product].objectives)
 
+    @staticmethod
+    def constraints(study: Study) -> list[dict]:
+        return list(study.constraints or [])
+
+    @staticmethod
+    def check_constraints(product: str, constraints: list[dict] | None) -> list[dict] | None:
+        """[{kpi, op, value}] on the product's KPIs; None = no constraints."""
+        if not constraints:
+            return None
+        kpis = PRODUCTS[product].better
+        if len(constraints) > MAX_CONSTRAINTS:
+            raise ValueError(f"at most {MAX_CONSTRAINTS} constraints")
+        out = []
+        for c in constraints:
+            if not isinstance(c, dict) or set(c) - {"kpi", "op", "value"}:
+                raise ValueError("a constraint is {kpi, op, value}")
+            if c.get("kpi") not in kpis:
+                raise ValueError(f"not a KPI of {product}: {c.get('kpi')!r} (choose from {sorted(kpis)})")
+            if c.get("op") not in OPS:
+                raise ValueError(f"op must be one of {OPS}")
+            v = c.get("value")
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                raise ValueError(f"the limit of {c['kpi']} must be a number")
+            out.append({"kpi": c["kpi"], "op": c["op"], "value": float(v)})
+        return out
+
     def _check_objectives(self, product: str, objectives: list[str] | None) -> list[str]:
         if not objectives:
             return []
@@ -222,7 +257,7 @@ class Studies:
 
     def create(self, owner: str, name: str, product: str, objectives: list[str] | None = None,
                baseline_run_id: str | None = None, description: str = "",
-               budget: dict | None = None) -> Study:
+               budget: dict | None = None, constraints: list[dict] | None = None) -> Study:
         if product not in PRODUCTS:
             raise ValueError(f"unknown product {product!r} (known: {', '.join(PRODUCTS)})")
         if not name.strip():
@@ -233,7 +268,8 @@ class Studies:
             st = Study(owner_id=owner, name=name.strip(), product=product,
                        objectives=self._check_objectives(product, objectives),
                        baseline_run_id=baseline_run_id, description=description, status="active",
-                       budget=self._check_budget_fields(budget))
+                       budget=self._check_budget_fields(budget),
+                       constraints=self.check_constraints(product, constraints))
             s.add(st)
             s.commit()
             s.refresh(st)
@@ -415,6 +451,8 @@ class Studies:
             fields["objectives"] = self._check_objectives(st.product, fields["objectives"])
         if "budget" in fields:
             fields["budget"] = self._check_budget_fields(fields["budget"])
+        if "constraints" in fields:
+            fields["constraints"] = self.check_constraints(st.product, fields["constraints"])
         if fields.get("status") not in (None, "active", "done", "archived"):
             raise ValueError("status must be active, done or archived")
         if fields.get("baseline_run_id"):
@@ -478,10 +516,16 @@ class Studies:
     def _elite(self, study: Study, runs: list[Run], top_k: int) -> list[Run]:
         """Designs a refinement centres on: for two objectives the Pareto front (if it has at
         least two designs), else the ranking of the first objective; at most top_k, best first
-        objective first (a front spanning the whole parent range would not narrow anything)."""
+        objective first (a front spanning the whole parent range would not narrow anything).
+        With constraints: the feasible designs; while none is feasible, the least violating."""
         better = PRODUCTS[study.product].better
         objs = self.objectives(study)
         done = [r for r in runs if r.state == "COMPLETED" and r.id != study.baseline_run_id]
+        if cons := self.constraints(study):
+            ok = [r for r in done if feasible(r.kpis, cons)]
+            if not ok:
+                return sorted(done, key=lambda r: violation_total(r.kpis, cons))[:top_k]
+            done = ok
         if not objs:
             raise ValueError("the study has no objectives to refine on")
         if len(objs) == 2:
@@ -545,9 +589,12 @@ class Studies:
         objs = self.objectives(st)
         if not objs:
             raise ValueError("the study has no objectives to optimise")
-        keys, ranges, done = self.dataset(st, spec.get("ranges"), spec.get("trial_ids"), objs)
+        cons = self.constraints(st)
+        keys, ranges, done = self.dataset(st, spec.get("ranges"), spec.get("trial_ids"),
+                                          [*objs, *(c["kpi"] for c in cons)])
         x = scaled(done, keys, ranges)
         y = np.array([[objective_value(r.kpis, o, better[o]) for o in objs] for r in done])
+        g = np.array([[constraint_margin(r.kpis, c) for c in cons] for r in done]) if cons else None
         q = int(spec.get("q", 4))
         if not 1 <= q <= MAX_TRIAL:
             raise ValueError(f"q must be between 1 and {MAX_TRIAL}")
@@ -563,14 +610,16 @@ class Studies:
                 return True
             except (ValidationError, ValueError):
                 return False
-        found = suggest_mod.suggest(x, y, q, seed=seed, valid=valid)
+        found = suggest_mod.suggest(x, y, q, seed=seed, valid=valid, g=g)
         if not found:
             raise ValueError("no valid new design found inside the ranges")
         sign = {o: (1 if better[o] == "lower" else -1) for o in objs}
         spec.update(q=q, seed=seed, ranges=ranges, training_runs=len(done), objectives=objs,
                     predictions=[{o: [round(sign[o] * s.mean[j], 6), round(s.sd[j], 6)]
                                   for j, o in enumerate(objs)} | {"ei": round(s.ei, 6)}
-                                 for s in found])
+                                 | ({"feasible_p": round(s.feasible_p, 3)} if cons else {})
+                                 for s in found],
+                    feasible_runs=sum(feasible(r.kpis, cons) for r in done) if cons else None)
         return [(patch_of(s.x), resolve_design(self.db, owner, st.product, patch_of(s.x), None, base,
                                                      self._reader(owner))[0])
                 for s in found]
@@ -723,9 +772,12 @@ class Studies:
 
         # a failed run that was retried or resumed is superseded, not an open failure
         superseded = {r.restart_of for r in runs if r.restart_of}
+        cons = self.constraints(study)
 
         def counts(rs: list[Run]) -> dict:
-            return {"runs": len(rs), "completed": sum(r.state == "COMPLETED" for r in rs),
+            done = [r for r in rs if r.state == "COMPLETED"]
+            return {"runs": len(rs), "completed": len(done),
+                    "feasible": sum(feasible(r.kpis, cons) for r in done) if cons else None,
                     "failed": sum(r.state in ("FAILED", "ERROR", "CANCELLED")
                                   and r.id not in superseded for r in rs),
                     "active": sum(not r.is_terminal for r in rs)}
@@ -733,14 +785,15 @@ class Studies:
         def best(rs: list[Run]) -> dict | None:
             if not objs:
                 return None
-            designs = [r for r in rs if r.id != study.baseline_run_id]
+            designs = [r for r in rs if r.id != study.baseline_run_id
+                       and (not cons or feasible(r.kpis, cons))]
             order = rank([r.kpis for r in designs], objs[0], better[objs[0]])
             if not order:
                 return None
             r = designs[order[0]]
             return {"run_id": r.id, "label": r.label, "kpi": objs[0], "value": r.kpis[objs[0]]}
 
-        d = study.to_dict() | {"role": self.role(owner, study), "objectives": objs,
+        d = study.to_dict() | {"role": self.role(owner, study), "objectives": objs, "constraints": cons,
                                "objectives_set": bool(study.objectives),
                                **counts(runs), "best": best(runs),
                                "budget": self.budget_status(owner, study, runs)}

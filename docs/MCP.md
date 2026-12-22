@@ -83,6 +83,7 @@ claude mcp add --transport http simkivo https://<server>:8443/api/mcp \
 | `wait_for_runs` | read | Waits for runs to finish, at most 120 s per call (call it again) |
 | `screen_surrogate`, `predict_designs`, `predict_field`, `get_surrogate` | read | Predictions of a study's surrogates (KPIs of many designs; a design's surface pressure summarised as drag per surface group) and a surrogate's state |
 | `create_study` | write | Creates an empty study (no cluster time) |
+| `set_study_constraints` | write | Replaces a study's limits on result KPIs, e.g. stress ≤ 200 MPa (no cluster time) |
 | `train_surrogate` | write | Fits a surrogate of a study's KPIs or surface field (no cluster time; a neural one on the GPU host if configured) |
 | `submit_run`, `submit_study`, `create_trial`, `restart_run`, `cancel_run` | write | **Proposes** the action: returns `status: pending_approval`, an `approval_id`, the link to approve it and the same preview the dashboard shows |
 | `get_approval` | write | State of a proposal: `pending_approval`, `approved` (with the result: run ids...), `rejected` (with your reason), `failed` or `not_found` |

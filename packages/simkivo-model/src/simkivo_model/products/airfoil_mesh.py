@@ -22,6 +22,7 @@ BLEND = (0.05, 5.0)  # chords: lines along the normal below, towards the outer b
 SMOOTH = 30  # passes of smoothing of the line directions on level 0
 SMOOTHED = (1e-3, 0.05)  # chords: exact normals below, smoothed directions beyond
 TE_FAN = 4  # columns on each side of the trailing edge over which the wall directions turn
+WAKE_SPACING = 0.002  # first spacing off the wake cut per chord behind the trailing edge
 
 
 def _spline(loop: np.ndarray) -> tuple[CubicSpline, CubicSpline]:
@@ -121,12 +122,18 @@ def build(loop: np.ndarray, level: int = 2, first_spacing: float = 2e-6, farfiel
     front = te + farfield * np.c_[np.cos(phi), np.sin(phi)]
     target = np.vstack([np.c_[wake[::-1, 0], np.full(nw, te[1] - farfield)], front,
                         np.c_[wake[:, 0], np.full(nw, te[1] + farfield)]])
-    dist = _steps(first_spacing, farfield, nj - 1)
+    # first spacing per column: the wall's on the airfoil; along the wake cut it grows with the
+    # distance behind the trailing edge (cells chords long and 1e-6 thick make the solver stiff)
+    behind = np.maximum(base[:, 0] - te[0], 0.0) * (np.arange(len(base)) < nw) \
+        + np.maximum(base[:, 0] - te[0], 0.0) * (np.arange(len(base)) > len(base) - 1 - nw)
+    h0 = first_spacing + WAKE_SPACING * behind
+    dist = np.stack([_steps(h, farfield, nj - 1) for h in h0], axis=1)  # (nj, columns)
     reach = np.linalg.norm(target - base, axis=1)
     toward = (target - base) / reach[:, None]
-    def ramp(d: float, lo: float, hi: float) -> float:  # smoothstep in log distance
-        t = min(max((np.log(max(d, 1e-12)) - np.log(lo)) / (np.log(hi) - np.log(lo)), 0.0), 1.0)
-        return t * t * (3 - 2 * t)
+
+    def ramp(d: np.ndarray, lo: float, hi: float) -> np.ndarray:  # smoothstep in log distance
+        t = np.clip((np.log(np.maximum(d, 1e-12)) - np.log(lo)) / (np.log(hi) - np.log(lo)), 0.0, 1.0)
+        return (t * t * (3 - 2 * t))[:, None]
 
     # march outwards from the wall: exact normals first (orthogonal first cells), then the smoothed
     # directions; far out, blend the position onto the straight line to the column's target
@@ -138,7 +145,7 @@ def build(loop: np.ndarray, level: int = 2, first_spacing: float = 2e-6, farfiel
         a = ramp(0.5 * (dist[j - 1] + dist[j]), *SMOOTHED)
         step = (1 - a) * exact + a * nrm
         step /= np.linalg.norm(step, axis=1)[:, None]
-        marched = marched + step * (dist[j] - dist[j - 1])
+        marched = marched + step * (dist[j] - dist[j - 1])[:, None]
         straight = base + toward * (dist[j] * scale)[:, None]
         b = ramp(dist[j], *BLEND)
         pts[j] = (1 - b) * marched + b * straight

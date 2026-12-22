@@ -12,7 +12,7 @@
 
 ▶ **[What's new, v0.1.0 → v0.4.0 (30 s, MP4)](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**: design studies, Azure CycleCloud, Bayesian optimisation and job arrays, single sign-on and sharing, the LLM bench (Japanese captions).
 
-**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.7.4**. It:
+**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.8.0**. It:
 
 - turns product parameters into CAD, meshes and solver cases: OpenCourant for crash, OpenFOAM for CFD
 - runs them on Slurm, PBS or Kubernetes clusters over SSH: on-premises, Azure CycleCloud or AWS ParallelCluster
@@ -80,7 +80,7 @@ scripts/services.sh start                      # https://localhost:8443
 
 See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant, TLS and real clusters.
 
-## Status and known limitations (v0.7.4)
+## Status and known limitations (v0.8.0)
 
 - **AutoSim trajectory programs are checked, not sandboxed.** A program imported from AutoSim runs in a separate process with a time limit, after static checks and an administrator's review of its code; the process itself can still reach the network and the file system. Programs are enabled per design group only where they pass the acceptance limits: since 0.7.1 design subgroups (for example a bead on all four walls) are judged too. Approved again on 28 crash box acceptance designs, the first program passes only for designs with no bead: beads on all four walls miss the peak by 11.8 %, too few other one-bead designs remain to judge, and two beads fail (worst crush error up to 43 %), so every beaded design is marked out of scope. A GP is shown next to each prediction (fixed in 0.7.1: it now scales its inputs). Only `crashbox` has trajectories so far.
 

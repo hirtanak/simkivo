@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — Personal terminal accounts and Microsoft Entra ID
 
 **English**
 

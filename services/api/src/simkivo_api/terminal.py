@@ -194,8 +194,7 @@ class TerminalService:
         return cfg.provider == "cyclecloud" and rec is not None and bool(rec.cloud)
 
     def _is_admin(self, user: str) -> bool:
-        u = self.auth.get_user(user)
-        return u is not None and u.role == "admin"
+        return self.auth.is_admin(user)
 
     def can_be_personal(self, name: str) -> bool:
         """A site's own clusters, and clusters in a cloud that can make accounts."""

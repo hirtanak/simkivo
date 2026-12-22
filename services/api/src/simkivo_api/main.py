@@ -50,7 +50,7 @@ from . import autosim, health, logs, mcp
 from . import backup as backups
 from .audit import Audit, action_for, outcome_of, to_csv
 from .audit import note as audit_note
-from .auth import COOKIE, CSRF_HEADER, SESSION_TTL_S, Auth, load_secret
+from .auth import COOKIE, CSRF_HEADER, SESSION_TTL_S, Auth, load_secret, sso_session_s
 from .autostop import AutoStop
 from .chat import MCP, ChatService, default_kind, default_model
 from .cloud import CloudService
@@ -360,8 +360,12 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         app.state.studies.users_in = app.state.auth.users_in
         auth = app.state.auth
         app.state.cluster_access = ClusterPolicy(
-            db, lambda u: (x := auth.get_user(u)) is not None and x.role == "admin", auth.groups)
-        runner.may_use = app.state.cluster_access.can_use
+            db, auth.is_admin, auth.groups)
+
+        def may_use(user: str, cluster: str) -> bool:
+            # "local": runs from before logins existed have no user
+            return not auth.is_disabled(user) and app.state.cluster_access.can_use(user, cluster)
+        runner.may_use = may_use
         broker.readers = app.state.studies.readers
         chats.groups_of = app.state.auth.groups
         # SIMKIVO_AUTH: password | oidc | both (default: both when OIDC is configured)
@@ -371,7 +375,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         app.state.terminal = TerminalService(db, config, app.state.clusters, runner,
                                              app.state.auth, data_dir, cloud=app.state.cloud,
                                              autostop=app.state.autostop)
-        app.state.terminal.may_use = app.state.cluster_access.can_use
+        app.state.terminal.may_use = may_use
         app.state.cloud.on_cluster_created = app.state.terminal.cluster_created
         app.state.cloud.on_server_deleted = app.state.terminal.logins.forget_server
         app.state.terminal.start()
@@ -439,6 +443,12 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             logs.set_context(actor=ident.user, via="token")
             if u is None:
                 return JSONResponse({"detail": "the token's user no longer exists"}, status_code=401)
+            stopped = ("disabled" if u.disabled_at is not None
+                       else "idle" if request.app.state.auth.tokens_paused(u) else None)
+            if stopped:
+                status, detail = refusal(stopped)
+                return JSONResponse({"detail": detail}, status_code=status,
+                                    headers={"WWW-Authenticate": "Bearer"})
             if (path.startswith(NO_TOKEN_PREFIXES) and path != "/api/auth/me") or path.endswith("/decision"):
                 # approvals are a person's decision at the dashboard: a script or MCP client
                 # holding a token must not approve its own requests
@@ -542,20 +552,23 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
 
     @app.get("/api/auth/oidc/callback")
     async def oidc_callback(request: Request, code: str | None = None, state: str | None = None,
-                            error: str | None = None) -> Response:
+                            error: str | None = None,
+                            error_description: str | None = None) -> Response:
         oidc = request.app.state.oidc
         if oidc is None:
             raise HTTPException(404, "single sign-on is not configured")
         try:
-            ident, next_path = await oidc.finish(code, state, request.cookies.get(TXN_COOKIE), error)
-        except (OIDCError, httpx.HTTPError) as e:
-            logging.getLogger(__name__).warning("single sign-on failed: %s", e)
+            ident, next_path = await oidc.finish(code, state, request.cookies.get(TXN_COOKIE), error,
+                                                error_description)
+            user = request.app.state.auth.login_oidc(ident)
+        except (OIDCError, PermissionError, httpx.HTTPError) as e:
+            detail = getattr(e, "detail", "")
+            logging.getLogger(__name__).warning("single sign-on failed: %s%s", e, f" [{detail}]" if detail else "")
             request.app.state.audit.record("auth.login", via="web", outcome="denied", method="oidc",
-                                           error=str(e)[:300])
+                                           error=str(e)[:300], **({"provider": detail} if detail else {}))
             r = RedirectResponse("/login?error=" + quote(str(e)[:200]), status_code=302)
             r.delete_cookie(TXN_COOKIE, path="/api/auth/oidc")
             return r
-        user = request.app.state.auth.login_oidc(ident)
         logging.getLogger(__name__).info("single sign-on: %s (%s) as %s", ident.email, ident.subject, user.id)
         request.app.state.audit.record("auth.login", actor=user.id, via="web", target_type="user",
                                        target_id=user.id, method="oidc")
@@ -563,7 +576,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         r = HTMLResponse('<!doctype html><meta charset="utf-8"><title>Simkivo</title>'
                          f'<script>location.replace({json.dumps(next_path)})</script>'
                          f'<a href="{html.escape(next_path)}">Continue</a>')
-        r.set_cookie(COOKIE, request.app.state.auth.issue(user), max_age=SESSION_TTL_S, httponly=True,
+        r.set_cookie(COOKIE, request.app.state.auth.issue(user, sso_session_s()), max_age=sso_session_s(), httponly=True,
                      secure=_secure(request), samesite="strict", path="/")
         r.delete_cookie(TXN_COOKIE, path="/api/auth/oidc")
         return r
@@ -1168,6 +1181,8 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             u = auth.get_user(name)
             out.append({"id": u.id, "name": u.display_name or u.id, "email": u.email, "role": u.role,
                         "sso": bool(u.oidc_subject), "password": bool(u.password_hash),
+                        "disabled": u.disabled_at is not None, "role_source": u.role_source,
+                        "last_login_at": u.last_login_at and u.last_login_at.replace(tzinfo=UTC).isoformat(),
                         "groups": sorted(auth.groups(u.id))})
         return out
 
@@ -1176,12 +1191,32 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         if name == admin and body.role != "admin":
             raise HTTPException(422, "you cannot take away your own administrator role")
         try:
-            u = request.app.state.auth.update_user(name, role=body.role)
+            u = request.app.state.auth.set_role(name, body.role)
         except KeyError as e:
             raise HTTPException(404, "user not found") from e
         audit_note(request, role=body.role)
         logging.getLogger(__name__).info("%s made %s %s", admin, name, body.role)
         return {"id": u.id, "role": u.role}
+
+    @app.post("/api/admin/users/{name}/disable")
+    def admin_disable_user(name: str, request: Request, admin: AdminDep) -> dict:
+        """Stop the user's sessions, API tokens, terminals and accounts on clusters; their runs go
+        on and their data stays."""
+        if name == admin:
+            raise HTTPException(422, "you cannot disable yourself")
+        return _set_disabled(request, admin, name, True)
+
+    @app.post("/api/admin/users/{name}/enable")
+    def admin_enable_user(name: str, request: Request, admin: AdminDep) -> dict:
+        return _set_disabled(request, admin, name, False)
+
+    def _set_disabled(request: Request, admin: str, name: str, disabled: bool) -> dict:
+        try:
+            u = request.app.state.auth.set_disabled(name, disabled)
+        except KeyError as e:
+            raise HTTPException(404, "user not found") from e
+        logging.getLogger(__name__).info("%s %s %s", admin, "disabled" if disabled else "enabled", name)
+        return {"id": u.id, "disabled": u.disabled_at is not None}
 
     @app.get("/api/directory")
     def directory(request: Request) -> dict:
@@ -1643,7 +1678,12 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
 
     @app.get("/api/events")
     async def events(request: Request, user: UserDep) -> StreamingResponse:
-        return StreamingResponse(request.app.state.broker.stream(owner=user),
+        auth, cookie = request.app.state.auth, request.cookies.get(COOKIE)
+        by_token = request.state.token is not None
+
+        def alive() -> bool:
+            return auth.active(user) if by_token else auth.verify(cookie) == user
+        return StreamingResponse(request.app.state.broker.stream(owner=user, alive=alive),
                                  media_type="text/event-stream",
                                  # no-transform: proxies (Next.js rewrites) must not gzip-buffer the stream
                                  headers={"Cache-Control": "no-cache, no-transform",

@@ -409,6 +409,11 @@ test("users: an administrator sees the users and changes a role", async ({ page 
   await page.getByLabel("Role of alice").selectOption("admin");
   await expect(page.getByLabel("Role of alice")).toHaveValue("admin");
   expect(api.calls.find((c) => c.method === "PATCH")!.body).toEqual({ role: "admin" });
+  page.on("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Disable alice" }).click();
+  await expect(page.getByRole("cell", { name: "alice (disabled)" })).toBeVisible();
+  await page.getByRole("button", { name: "Enable alice" }).click();
+  await expect(page.getByRole("button", { name: "Disable alice" })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

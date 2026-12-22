@@ -5,7 +5,8 @@ import { api, type LlmUsage } from "@/lib/api";
 import { fmt } from "@/lib/format";
 
 type AdminUser = { id: string; name: string; email: string | null; role: "admin" | "member";
-                   sso: boolean; password: boolean; groups: string[] };
+                   sso: boolean; password: boolean; groups: string[]; disabled: boolean;
+                   role_source: "manual" | "sso"; last_login_at: string | null };
 
 /** Administrators: who can sign in, how, their groups, and who is an administrator. */
 export default function UsersView() {
@@ -26,6 +27,14 @@ export default function UsersView() {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }
 
+  async function setDisabled(u: AdminUser, disabled: boolean) {
+    if (disabled && !window.confirm(`Disable ${u.id}?\n\nTheir sessions, API tokens, terminals and accounts on clusters stop working, and jobs they submitted from a terminal may be cancelled. Their Simkivo runs go on and their data stays.`)) return;
+    try {
+      await api(`/admin/users/${u.id}/${disabled ? "disable" : "enable"}`, { method: "POST" });
+      load();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }
+
   return (
     <div className="stack">
       <div className="page-head">
@@ -41,17 +50,21 @@ export default function UsersView() {
       {users && (
         <div className="card table-wrap">
           <table className="data">
-            <thead><tr><th>User</th><th>Name</th><th>Email</th><th>Sign-in</th><th>Groups</th><th>Role</th></tr></thead>
+            <thead><tr><th>User</th><th>Name</th><th>Email</th><th>Sign-in</th><th>Last sign-in</th><th>Groups</th><th>Role</th><th></th></tr></thead>
             <tbody>
               {users.map((u) => (
                 <tr key={u.id}>
-                  <td>{u.id}</td>
+                  <td>{u.id}{u.disabled && <span className="muted"> (disabled)</span>}</td>
                   <td>{u.name}</td>
                   <td className="secondary">{u.email ?? "–"}</td>
                   <td className="secondary">{[u.sso && "single sign-on", u.password && "password"].filter(Boolean).join(", ") || "–"}</td>
+                  <td className="secondary">{u.last_login_at ? new Date(u.last_login_at).toLocaleString() : "–"}</td>
                   <td className="secondary">{u.groups.join(", ") || "–"}</td>
                   <td><select aria-label={`Role of ${u.id}`} value={u.role} onChange={(e) => setRole(u, e.target.value as AdminUser["role"])}>
-                    <option value="member">member</option><option value="admin">admin</option></select></td>
+                    <option value="member">member</option><option value="admin">admin</option></select>
+                    {u.role_source === "sso" && <span className="muted" style={{ fontSize: 12 }}> from single sign-on</span>}</td>
+                  <td><button aria-label={`${u.disabled ? "Enable" : "Disable"} ${u.id}`} onClick={() => setDisabled(u, !u.disabled)}>
+                    {u.disabled ? "Enable" : "Disable"}</button></td>
                 </tr>
               ))}
             </tbody>

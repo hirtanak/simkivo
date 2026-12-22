@@ -124,6 +124,43 @@ def check_writable(path: Path, name: str) -> Check:
         return Check(name, "fail", f"{path}: {e}")
 
 
+async def check_oidc(http=None) -> Check:
+    """Single sign-on: the settings, and that the provider answers for this issuer."""
+    from urllib.parse import urlsplit
+
+    from .oidc import OIDC, OIDCError, OIDCSettings
+
+    try:
+        s = OIDCSettings.from_env()
+    except ValueError as e:
+        return Check("oidc", "fail", str(e))
+    if s is None:
+        return Check("oidc", "ok", "not configured (password logins)")
+    client = OIDC(s, b"", http=http)
+    try:
+        await client.metadata()
+    except (OIDCError, httpx.HTTPError, ValueError) as e:
+        return Check("oidc", "fail", f"{s.issuer}: {e or type(e).__name__}",
+                     "SIMKIVO_OIDC_ISSUER must be the provider's exact issuer (Entra ID: "
+                     "https://login.microsoftonline.com/<tenant ID>/v2.0), reachable over HTTPS")
+    finally:
+        if http is None:
+            await client.http.aclose()
+    url = urlsplit(s.redirect_url)
+    if url.scheme != "https" and url.hostname not in ("localhost", "127.0.0.1"):
+        return Check("oidc", "warn", f"redirect URL {s.redirect_url}", "most providers accept only https://")
+    if s.entra and not s.client_secret:
+        return Check("oidc", "warn", "no SIMKIVO_OIDC_CLIENT_SECRET",
+                     "Entra ID needs a client secret for a web application")
+    if s.entra and s.allowed_domains:
+        return Check("oidc", "warn", "sign-in limited by email domain",
+                     "Entra ID's email addresses can be missing or changed: use SIMKIVO_OIDC_ALLOWED_ROLES")
+    if not (s.allowed_roles or s.allowed_groups or s.allowed_domains):
+        return Check("oidc", "warn", f"issuer {s.issuer}: every account the provider accepts may sign in",
+                     "set SIMKIVO_OIDC_ALLOWED_ROLES (Entra ID) or _ALLOWED_GROUPS")
+    return Check("oidc", "ok", f"issuer {s.issuer}")
+
+
 def check_shipping() -> Check:
     """SIMKIVO_LOG_SHIP: how the logs reach a log store, and how long the files stay here."""
     from .logs import local_days, ship_kinds, ship_mode

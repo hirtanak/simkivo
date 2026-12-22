@@ -15,7 +15,13 @@
 - **Fix: an open terminal stayed open when its user lost access to the cluster.** It now closes within 15 seconds, on every cluster.
 - **New job directories are readable by the submitting account only** (mode 700; before, whatever its umask gave, usually everyone). This applies to all clusters. Colleagues who read results directly on the cluster need access from that account.
 - Terminal sessions show the Linux account they ran as.
-- Migrations 0017 and 0018 (terminal accounts), applied when the API starts.
+- **Single sign-on works with Microsoft Entra ID** (tried with a real tenant; sharing by Entra ID groups not yet): app roles decide who may sign in and who is an administrator (`SIMKIVO_OIDC_ALLOWED_ROLES`, `SIMKIVO_OIDC_ADMIN_ROLES`), accounts are known by their object ID, and failures show Entra ID's error code. `simkivo-api doctor` asks the provider. Step by step in [docs/SETUP.md](docs/SETUP.md).
+- **Disable a user** on the Users page or with `simkivo-api user disable NAME`: sessions, API tokens, terminals and accounts on clusters stop, the data stays.
+- **A single sign-on now lasts 12 hours** (before, 7 days; `SIMKIVO_OIDC_SESSION_HOURS`), and API tokens of single sign-on users pause 30 days after their last sign-in (`SIMKIVO_OIDC_TOKEN_IDLE_DAYS`, counted from this upgrade).
+- **Fix: someone who left the administrators' group at the identity provider stayed an administrator.** Administrators from before this upgrade count as made by hand: check them once on the Users page.
+- **Fix: a new single sign-on user could get the name of a deleted user**, and with it their runs. Deleting a user now also revokes their API tokens.
+- Linking a single sign-on account to a local user by email ignores upper and lower case.
+- Migrations 0017 and 0018 (terminal accounts) and 0019 (users), applied when the API starts.
 
 **日本語**
 
@@ -30,7 +36,13 @@
 - **修正：クラスタを使う権限を外しても、開いているターミナルが閉じなかった。** すべてのクラスタで、15 秒以内に閉じるようにした。
 - **新しいジョブのディレクトリは、投入したアカウントだけが読める**（権限 700。以前は umask しだいで、多くは全員が読めた）。すべてのクラスタに当てはまる。クラスタ上で結果を直接読んでいる人には、そのアカウントから権限を付ける必要がある。
 - ターミナルのセッションの一覧に、使った Linux アカウントを表示する。
-- マイグレーション 0017 と 0018（ターミナルのアカウント）。API の起動時に適用される。
+- **シングルサインオンが Microsoft Entra ID で使える**（実際のテナントで確認。Entra ID のグループでの共有は未確認）。使える人と管理者はアプリロールで決め（`SIMKIVO_OIDC_ALLOWED_ROLES`、`SIMKIVO_OIDC_ADMIN_ROLES`）、本人はオブジェクト ID で識別し、失敗したときは Entra ID のエラー番号を示す。`simkivo-api doctor` は ID 基盤が応答するかを確認する。手順は [docs/SETUP.ja.md](docs/SETUP.ja.md)。
+- **ユーザーを無効にできる**（Users 画面、または `simkivo-api user disable 名前`）。ログイン、API トークン、ターミナル、クラスタのアカウントが止まり、データは残る。
+- **SSO のログインは 12 時間で切れる**（以前は 7 日。`SIMKIVO_OIDC_SESSION_HOURS`）。SSO ユーザーの API トークンは、最後のログインから 30 日で止まる（`SIMKIVO_OIDC_TOKEN_IDLE_DAYS`。この更新の日から数える）。
+- **修正：ID 基盤で管理者グループから外れた人が、管理者のまま残っていた。** この更新より前からの管理者は、手で付けたものとして扱う。Users 画面で一度確認すること。
+- **修正：新しい SSO ユーザーに、削除したユーザーの名前が割り当てられ、そのランまで引き継がれることがあった。** ユーザーを削除すると、API トークンも失効するようにした。
+- SSO のアカウントをメールでローカルユーザーに結び付けるとき、大文字と小文字を区別しない。
+- マイグレーション 0017 と 0018（ターミナルのアカウント）、0019（ユーザー）。API の起動時に適用される。
 
 ## 0.7.4 — MPI over several nodes on Kubernetes
 

@@ -221,9 +221,34 @@ ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
 - `var/`、`local.env`、鍵、実際の `clusters.yaml` はコミットしないこと。前の 3 つはリポジトリの `.gitignore` で除外済みです。
 
 **シングルサインオン（OIDC、任意）。** ID 基盤（Microsoft Entra ID、Keycloak、Google など）に Simkivo を Web アプリとして登録します。リダイレクト URL は `https://<サーバー>:8443/api/auth/oidc/callback` です。`local.env` に `SIMKIVO_OIDC_ISSUER`、`SIMKIVO_OIDC_CLIENT_ID`、`SIMKIVO_OIDC_CLIENT_SECRET`、`SIMKIVO_OIDC_REDIRECT_URL` を設定すると（`local.env.example` 参照）、ログイン画面に **Sign in with …** が出ます。Simkivo サーバーから ID 基盤への外向き HTTPS と、ブラウザから ID 基盤への接続が必要です。
-- ログインできる人：`SIMKIVO_OIDC_ALLOWED_DOMAINS`（メールのドメイン）や `SIMKIVO_OIDC_ALLOWED_GROUPS`。`SIMKIVO_OIDC_ADMIN_GROUPS` のグループの人は管理者になります（`simkivo-api user role 名前 admin` でも設定可）。
+- ログインできる人：`SIMKIVO_OIDC_ALLOWED_ROLES`（`roles` クレーム。Entra ID ではこれを推奨）、`SIMKIVO_OIDC_ALLOWED_GROUPS`、`SIMKIVO_OIDC_ALLOWED_DOMAINS`（メールのドメイン）。設定したものはすべて満たす必要があります。
+- 管理者：`SIMKIVO_OIDC_ADMIN_ROLES` か `SIMKIVO_OIDC_ADMIN_GROUPS` に入っている間だけ管理者になります（ログインのたびに確認）。Users 画面や `simkivo-api user role 名前 admin` で付けた管理者は、そのまま残ります。
+- 退職や異動のとき：SSO のログインは 12 時間で切れるので（`SIMKIVO_OIDC_SESSION_HOURS`）、ID 基盤で止めた人はそれまでに使えなくなります。API トークンは、最後のログインから 30 日で止まり（`SIMKIVO_OIDC_TOKEN_IDLE_DAYS`）、次のログインで再び使えます。すぐにすべて止めるには、Users 画面の **Disable**（または `simkivo-api user disable 名前`）を使います。ログイン、API トークン、ターミナル、Simkivo がクラスタに作ったアカウントが止まり、本人がそこで投入したジョブは取り消されます。Simkivo のランは続き、データも残ります。
 - 初回のログインでユーザーを作ります（名前はメールから）。既存のローカルユーザーのランを引き継ぐには、先に `simkivo-api user email 名前 メールアドレス` を実行します。そのメール（確認済み）のアカウントがそのユーザーに紐づきます。
 - `SIMKIVO_AUTH=both`（OIDC 設定時の既定）はローカルのパスワードも使えます（管理者の非常用など）。`oidc` にするとパスワードは使えません。
+- `simkivo-api doctor` は、設定と、ID 基盤が応答するかを確認します。失敗したログインは、Entra ID のエラー番号（`AADSTS...`）とともに監査ログに残ります。
+
+**Microsoft Entra ID の手順**（Entra 管理センターで、テナントの管理者が行います）：
+
+1. **アプリの登録 → 新規登録**：この組織ディレクトリのみに含まれるアカウント。リダイレクト URI は種類 **Web** で `https://<サーバー>:8443/api/auth/oidc/callback`。利用者が Simkivo を開くときの名前を使い、`SIMKIVO_OIDC_REDIRECT_URL` と完全に一致させます。
+2. **アプリ ロール**：`Simkivo.User` と `Simkivo.Admin` を作ります（この文字列は*値*に入れます）。許可されるメンバーの種類は **ユーザーまたはグループ**。
+3. **トークン構成 → オプションの要求を追加 → ID**：`email`。スタディをグループで共有するなら、**グループ要求の追加 → アプリケーションに割り当てられているグループ** も設定します。
+4. **証明書とシークレット**：クライアント シークレットを作り、その*値*を `SIMKIVO_OIDC_CLIENT_SECRET` に入れます。期限が来るとログインできなくなるので、期限を控えておきます。
+5. **API のアクセス許可**：Microsoft Graph の委任された `openid`、`email`、`profile`。**管理者の同意を与えます**。
+6. **エンタープライズ アプリケーション → このアプリ → プロパティ**：**割り当てが必要ですか** を「はい」にします。**ユーザーとグループ** で、使う人をどちらかのロールに割り当てます。グループをロールに割り当てるには Entra ID P1 か P2 が必要です。
+7. `local.env` に次を設定し、API を再起動します。
+
+```bash
+SIMKIVO_OIDC_ISSUER=https://login.microsoftonline.com/<テナント ID>/v2.0
+SIMKIVO_OIDC_CLIENT_ID=<アプリケーション (クライアント) ID>
+SIMKIVO_OIDC_CLIENT_SECRET=<シークレットの値>
+SIMKIVO_OIDC_REDIRECT_URL=https://<サーバー>:8443/api/auth/oidc/callback
+SIMKIVO_OIDC_NAME=Microsoft
+SIMKIVO_OIDC_ALLOWED_ROLES=Simkivo.User
+SIMKIVO_OIDC_ADMIN_ROLES=Simkivo.Admin
+```
+
+Simkivo は社内ネットワークの中だけで構いません。Entra ID から Simkivo へは接続せず、ブラウザが戻されるだけです。`SIMKIVO_OIDC_ALLOWED_ROLES` は必ず設定し、**割り当てが必要ですか** だけに頼らないでください。確認したときは、割り当てを外した直後のアカウントが Entra ID を通り、この設定だけで止まりました。Entra ID ではメールのドメインで制限しないでください。`email` はないことも、変わることもあります。
 
 ## 6. ゼロからのインストール
 

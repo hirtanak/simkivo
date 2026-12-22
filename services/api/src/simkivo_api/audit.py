@@ -69,6 +69,8 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("DELETE", "/api/terminal/accounts/{cluster}"): "terminal.account_remove",
     ("PUT", "/api/clusters/{name}/terminal-accounts"): "cluster.terminal_accounts",
     ("PATCH", "/api/admin/users/{name}"): "user.role",
+    ("POST", "/api/admin/users/{name}/disable"): "user.disable",
+    ("POST", "/api/admin/users/{name}/enable"): "user.enable",
     ("POST", "/api/tokens"): "token.create",
     # reads recorded all the same: a whole study's data leaves the server
     ("GET", "/api/studies/{study_id}/export/autosim"): "study.export",

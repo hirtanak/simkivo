@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from . import effort as effort_mod
 from .estimate import LOCAL_KINDS
 from .schema import AXES
 
@@ -109,6 +110,7 @@ UI = {
     "question": ("Can an LLM run a verified simulation from a conversation?",
                  "LLM は会話から検証済みの解析を完遂できるか"),
     "speed": ("Speed: LLM time, latency and tokens", "速度：LLM の時間・待ち時間・トークン"),
+    "effort": ("Effort and strategy (median per trial)", "工数と解き方（1 試行の中央値）"),
     "matrix": ("Passes per case and model (out of the repetitions)", "ケース・モデル別の合格数（反復のうち）"),
     "all_trials": ("Every trial (click to open)", "全試行の一覧（クリックで開く）"),
     "exec": ("Executive summary", "概要（エグゼクティブサマリー）"),
@@ -212,6 +214,56 @@ def speed(ts: list[dict]) -> dict[str, Any] | None:
     }
 
 
+EFFORT_COLS = [  # (path in effort_mod.effort, English, Japanese)
+    ("human.user_turns", "user turns", "ユーザーの発話"), ("human.questions", "questions", "質問"),
+    ("human.approvals", "approvals", "承認"), ("llm.tool_calls", "tool calls", "ツール呼び出し"),
+    ("llm.output_tokens", "output tokens", "出力トークン"), ("compute.runs", "runs", "ラン"),
+    ("compute.duplicates", "duplicate runs", "重複ラン"), ("compute.core_hours", "core-h", "コア時間"),
+    ("time.wall_s", "wall s", "経過 s"), ("time.llm_s", "LLM s", "LLM s"), ("time.jobs_s", "jobs s", "ジョブ s"),
+]
+
+
+def _median(values: list[float]) -> float | None:
+    v = sorted(x for x in values if x is not None)
+    if not v:
+        return None
+    mid = len(v) // 2
+    return v[mid] if len(v) % 2 else (v[mid - 1] + v[mid]) / 2
+
+
+def effort_summary(ts: list[dict]) -> dict[str, Any]:
+    """Median effort per trial and how often each strategy was used (LLM_BENCH_LARGE §10b)."""
+    es = [effort_mod.effort(tr) for tr in ts]
+
+    def get(e: dict, path: str) -> float:
+        a, b = path.split(".")
+        return e[a][b]
+    return {"median": {c[0]: _median([get(e, c[0]) for e in es]) for c in EFFORT_COLS},
+            "strategies": dict(sorted(Counter(effort_mod.strategy(tr)["class"] for tr in ts).items()))}
+
+
+def effort_table(summary: dict, lang: str) -> str:
+    en = lang == "en"
+    head = "| model | " + " | ".join(c[1 if en else 2] for c in EFFORT_COLS) + (
+        " | strategies |" if en else " | 解き方 |")
+    rows = [head, "|---" * (len(EFFORT_COLS) + 2) + "|"]
+    for m, s in summary.items():
+        ef = s.get("effort") or {}
+        med = ef.get("median") or {}
+        rows.append(f"| {m} | " + " | ".join(_fmt(med.get(c[0])) for c in EFFORT_COLS) + " | "
+                    + (", ".join(f"{k} {v}" for k, v in (ef.get("strategies") or {}).items()) or "–") + " |")
+    return "\n".join(rows)
+
+
+def effort_notes(lang: str) -> list[str]:
+    if lang == "en":
+        return ["Strategies: " + "; ".join(f"{k} {v}" for k, v in effort_mod.STRATEGIES.items()) + ".",
+                ("Core-hours come from the scheduler's record of each run. LLM and job time overlap when the "
+                 "model works while runs are queued.")]
+    return ["解き方：S1 DOE の後にベイズ最適化、S2 格子・掃引、S3 1 設計ずつ、S4 サロゲートで絞る、S0 完了したランなしで報告。",
+            "コア時間はスケジューラが記録した各ランの値。モデルがランの待ち中に動くと、LLM の時間とジョブの時間は重なる。"]
+
+
 def summarize(trials: list[dict]) -> dict[str, Any]:
     by_model: dict[str, list[dict]] = defaultdict(list)
     for tr in trials:
@@ -256,6 +308,7 @@ def summarize(trials: list[dict]) -> dict[str, Any]:
             "tokens_in": sum((tr["usage"] or {}).get("input_tokens", 0) for tr in ts),
             "tokens_out": sum((tr["usage"] or {}).get("output_tokens", 0) for tr in ts),
             "speed": speed(ts),
+            "effort": effort_summary(ts),
         }
     return out
 
@@ -573,6 +626,7 @@ def markdown(manifest: dict, summary: dict, trials: list[dict], oracle: dict | N
             sp = s.get("speed") or {}
             L.append(f"| {m} | " + " | ".join(_fmt(sp.get(c[0])) for c in SPEED_COLS) + " |")
         L += [""] + [f"- {x}" for x in speed_notes(list(summary), manifest["judge"].get("model"), lang)]
+    L += ["", f"## {t('effort', lang)}", "", effort_table(summary, lang), ""] + [f"- {x}" for x in effort_notes(lang)]
     L += ["", f"## {t('failures', lang)}", ""]
     for m, s in summary.items():
         L.append(f"- **{m}**: gate " + (", ".join(f"{k} {v}" for k, v in s["gate_failures"].items()) or "–")
@@ -803,6 +857,7 @@ def _page(manifest: dict, summary: dict, trials: list[dict], oracle: dict | None
 <h2>{t('rates', lang)}</h2>{rates}
 <h2>{t('axes', lang)}</h2>{axes_tbl}
 {f"<h2>{t('speed', lang)}</h2>{speed_html}" if speed_html else ""}
+<h2>{t('effort', lang)}</h2>{mdtable(effort_table(summary, lang))}<ul class=notes>{''.join(f'<li>{e(x)}</li>' for x in effort_notes(lang))}</ul>
 <h2>{t('failures', lang)}</h2>{fails}
 <h2>{t('glossary', lang)}</h2>{gl}
 {f"<h2>{t('cost', lang)}</h2>{mdtable(est_md)}" if est_md else ""}

@@ -12,7 +12,14 @@ import numpy as np
 from pydantic import BaseModel, Field, model_validator
 from simkivo_model import kpi
 from simkivo_model.opencourant_deck import ImpactLoad, Material, RunControl
-from simkivo_model.products import bench_beam, bench_channel, bench_cylinder, crashbox
+from simkivo_model.products import (
+    bench_beam,
+    bench_beam_section,
+    bench_channel,
+    bench_cylinder,
+    bench_truss,
+    crashbox,
+)
 from simkivo_model.products.ahmed import AhmedParams
 from simkivo_model.products.crashbox import CrashBoxParams
 from simkivo_model.products.motorbike_les import LesParams
@@ -527,6 +534,21 @@ def _beam_series(res: Path, options: dict) -> dict:
     return bench_beam.series(_read(res / _BEAM_TIP), bench_beam.BeamParams.model_validate(params))
 
 
+def _section_kpis(res: Path, options: dict, params: dict | None = None) -> dict:
+    p = bench_beam_section.SectionParams.model_validate(params or {})
+    return _no_result(bench_beam_section.kpis(_read(res / _BEAM_TIP), p, _read(res / "CONVERGED") or None))
+
+
+def _section_series(res: Path, options: dict) -> dict:
+    params = json.loads(_read(res.parent / "case" / "params.json") or "{}")
+    return bench_beam_section.series(_read(res / _BEAM_TIP),
+                                     bench_beam_section.SectionParams.model_validate(params))
+
+
+def _truss_kpis(res: Path, options: dict, params: dict | None = None) -> dict:
+    return _no_result(bench_truss.kpis(_read(res / bench_truss.RESULT)))
+
+
 def _channel_files(res: Path) -> dict[str, str]:
     return {k: _read(res / f"postProcessing/{k}/0/surfaceFieldValue.dat") for k in _CHANNEL_FILES}
 
@@ -635,6 +657,27 @@ PRODUCTS: dict[str, Product] = {
         kpi_columns=[("tip_deflection_m", "m", "lower"), ("reaction_force_n", "N", "none"),
                      ("root_moment_nm", "N·m", "none"), ("iterations", "", "none")],
         objectives=["tip_deflection_m"], walltime="00:30:00",
+    ),
+    "beam_section": Product(
+        name="beam_section", title="Cantilever beam cross-section sizing (linear elastic)", solver="openfoam",
+        params=bench_beam_section.SectionParams, options=bench_beam_section.SectionOptions,
+        build_args=_bench_build("bench-beam-section"),
+        results=[_BEAM_TIP, "CONVERGED", "job*.out"], kpis=_section_kpis, series=_section_series,
+        kpi_columns=[("mass_kg", "kg", "lower"), ("tip_deflection_m", "m", "lower"),
+                     ("max_bending_stress_mpa", "MPa", "none"), ("root_moment_nm", "N·m", "none"),
+                     ("iterations", "", "none")],
+        objectives=["mass_kg", "tip_deflection_m"], walltime="00:30:00",
+    ),
+    "truss_sizing": Product(
+        name="truss_sizing", title="Minimum-weight sizing of a benchmark truss (optimiser + CalculiX)",
+        solver="calculix", params=bench_truss.TrussParams, options=bench_truss.TrussOptions,
+        build_args=_bench_build("bench-truss"),
+        results=[bench_truss.RESULT, "design.json", "log.optimize", "log.ccx", "job*.out"],
+        kpis=_truss_kpis, series=lambda res, options: {},
+        kpi_columns=[("weight_lb", "lb", "lower"), ("max_displacement_in", "in", "lower"),
+                     ("max_stress_ksi", "ksi", "none"), ("max_stress_ratio", "", "none"),
+                     ("displacement_limit_in", "in", "none"), ("solver_check_diff_pct", "%", "none")],
+        objectives=["weight_lb", "max_displacement_in"], walltime="00:30:00",
     ),
     "bench_channel": Product(
         name="bench_channel", title="Laminar flow between parallel plates (2D)", solver="openfoam",

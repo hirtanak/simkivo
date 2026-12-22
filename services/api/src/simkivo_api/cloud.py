@@ -318,21 +318,24 @@ class CloudService:
                                    "on the cluster to try again)")
         return self._start(owner, "create_cluster", name, work)
 
-    async def _deploy(self, name: str, cluster: Any, progress, opencourant: bool) -> None:
+    async def _deploy(self, name: str, cluster: Any, progress, opencourant: bool,
+                      calculix: bool = False) -> None:
         source = Path(os.environ.get("SIMKIVO_SOLVERS_SRC", "solvers"))
+        extra = [s for s, on in (("OpenCourant", opencourant), ("CalculiX", calculix)) if on]
         await progress("solvers", "running", "copy the solver wrappers"
-                       + (" and install OpenCourant" if opencourant else ""))
+                       + (f" and install {' and '.join(extra)}" if extra else ""))
         lines: list[str] = []
-        await deploy_solvers(cluster, source, opencourant=opencourant, log=lines.append)
+        await deploy_solvers(cluster, source, opencourant=opencourant, log=lines.append, calculix=calculix)
         if any("read-only" in ln for ln in lines):
             await progress("solvers", "skipped", lines[-1])
             return
         await progress("solvers", "done", self.registry.config.clusters[name].solvers_root
-                       + (" (OpenCourant installed)" if opencourant else ""))
+                       + (f" ({' and '.join(extra)} installed)" if extra else ""))
 
-    def deploy_solvers(self, owner: str, name: str, runner: Any, opencourant: bool = True) -> Operation:
-        """Copy the solver wrappers (and install OpenCourant) on any registered cluster; a
-        stopped cloud cluster is started first."""
+    def deploy_solvers(self, owner: str, name: str, runner: Any, opencourant: bool = True,
+                       calculix: bool = False) -> Operation:
+        """Copy the solver wrappers (and install OpenCourant / CalculiX) on any registered
+        cluster; a stopped cloud cluster is started first."""
         cfg = self.registry.config.clusters.get(name)
         if cfg is None:
             raise KeyError(f"cluster {name!r} not found")
@@ -345,7 +348,7 @@ class CloudService:
                 await progress("start", "running", "make sure the cluster is up")
                 await cluster.provider.ensure_ready()
                 await progress("start", "done", "")
-            await self._deploy(name, cluster, progress, opencourant)
+            await self._deploy(name, cluster, progress, opencourant, calculix)
         return self._start(owner, "deploy_solvers", name, work)
 
     def test_job(self, owner: str, name: str, runner: Any, nodes: int | None = None) -> Operation:

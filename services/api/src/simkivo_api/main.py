@@ -284,6 +284,7 @@ class TerminalAccountsIn(BaseModel):
 
 class DeploySolvers(BaseModel):
     opencourant: bool = True
+    calculix: bool = False  # CalculiX + Python/numpy/scipy from conda-forge (~400 MB)
 
 
 class ClusterIn(BaseModel):
@@ -888,10 +889,11 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
     @app.post("/api/clusters/{name}/deploy-solvers", status_code=202)
     async def cluster_deploy_solvers(name: str, request: Request, user: UserDep,
                                      body: DeploySolvers | None = None) -> dict:
-        """Copy the solver wrappers to the cluster (and install OpenCourant) as an operation."""
+        """Copy the solver wrappers to the cluster (and install OpenCourant / CalculiX) as an operation."""
         _need(request, user, name, "manager")
+        b = body or DeploySolvers()
         return _registry_call(_cloud(request).deploy_solvers, user, name, request.app.state.runner,
-                              (body or DeploySolvers()).opencourant).to_dict()
+                              b.opencourant, b.calculix).to_dict()
 
     @app.post("/api/clusters/{name}/test-job", status_code=202)
     async def cluster_test_job(name: str, request: Request, user: UserDep,

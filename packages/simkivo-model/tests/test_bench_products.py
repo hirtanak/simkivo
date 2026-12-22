@@ -88,3 +88,71 @@ def test_cylinder_mesh_and_kpis(tmp_path):
     assert k["dp_front_rear_pa"] == pytest.approx(0.11707)
     # the coefficients default to the inlet (peak) velocity: a trap for an unasked reference
     assert bench_cylinder.CylinderParams().u_ref == 0.1
+
+
+def test_beam_section_case_kpis_and_depth_limit(tmp_path):
+    from simkivo_model.products import bench_beam_section as bs
+
+    p = bs.SectionParams(breadth_m=0.02, depth_m=0.01)
+    info = bs.write_case(tmp_path, p, bs.SectionOptions())
+    assert "traction uniform (0 -3750000 0)" in (tmp_path / "0/D").read_text()  # load across the depth
+    assert info["estimates"]["mass_kg"] == pytest.approx(7850 * 0.02 * 0.01 * 0.2)
+    assert bs.SectionParams.model_validate_json((tmp_path / "params.json").read_text()) == p
+    k = bs.kpis("500 (1e-9 -1e-3 0)\n60000 (1e-10 -5.7959e-03 0)\n", p, "yes\n")
+    assert k["tip_deflection_m"] == 5.7959e-3 and k["converged"] == "yes"
+    assert k["max_bending_stress_mpa"] == pytest.approx(6 * 750 * 0.2 / (0.02 * 0.01**2) / 1e6)
+    # the reference deflection: Euler-Bernoulli plus the shear part
+    assert bs.reference_deflection(p) == pytest.approx(5.714e-3 * 1.0, rel=0.01)
+    with pytest.raises(ValidationError, match="at most 4 x breadth"):
+        bs.SectionParams(breadth_m=0.005, depth_m=0.021)
+
+
+def test_truss_problems_reproduce_the_published_optima(tmp_path):
+    """The job's optimiser on its own stiffness model (CalculiX runs on the cluster)."""
+    import json
+
+    from simkivo_model.products import bench_truss as bt
+    from simkivo_model.products import truss_job as tj
+
+    cases = [(bt.TrussParams(problem="ten_bar", displacement_limit_in=2.0), 5060.85),
+             (bt.TrussParams(problem="ten_bar", displacement_limit_in=50.0), 1593.2),  # stress only
+             (bt.TrussParams(problem="twenty_five_bar", displacement_limit_in=0.35), 545.16)]
+    for p, published in cases:
+        pr = bt.problem(p, bt.TrussOptions(starts=12))
+        d = tj.optimize(pr)
+        assert d["feasible"] and d["weight"] == pytest.approx(published, abs=0.02), p
+        assert tj.margins(pr, __import__("numpy").array(d["areas"])).min() > -1e-5
+    info = bt.write_case(tmp_path, cases[0][0], bt.TrussOptions())
+    assert info == {"solver": "calculix", "command": "${SIMKIVO_SOLVERS:-/opt/solvers}/calculix/run_case.sh",
+                    "members": 10, "design_variables": 10, "load_cases": 1}
+    assert (tmp_path / "truss_job.py").exists() and "ccx -i truss" in (tmp_path / "Allrun").read_text()
+    # results.json -> KPIs; an infeasible optimisation says so
+    r = {"weight": 5060.85, "max_displacement": 2.0, "max_stress": 25.0, "max_stress_ratio": 1.0,
+         "displacement_limit": 2.0, "solver_check_diff_pct": 0.0, "optimizer_feasible": "yes",
+         "starts_at_best": 28, "areas": [30.5, 0.1]}
+    k = bt.kpis(json.dumps(r))
+    assert k["weight_lb"] == 5060.85 and k["area_1_in2"] == 30.5 and k["optimizer_feasible"] == "yes"
+    assert bt.kpis('{"optimizer_feasible": "no"}') == {"optimizer_feasible": "no"}
+    assert bt.kpis("") == {}
+
+
+def test_truss_ccx_input_and_output_round_trip(tmp_path):
+    import numpy as np
+    from simkivo_model.products import bench_truss as bt
+    from simkivo_model.products import truss_job as tj
+
+    pr = bt.problem(bt.TrussParams(problem="twenty_five_bar"), bt.TrussOptions())
+    a = np.full(8, 1.0)
+    tj.write_ccx(pr, a, str(tmp_path / "truss.inp"))
+    inp = (tmp_path / "truss.inp").read_text()
+    assert inp.count("*STEP") == 2 and inp.count("TYPE=T3D2") == 1 and "*CLOAD, OP=NEW" in inp
+    # a .dat as CalculiX writes it, from the exact displacements: the check reproduces them
+    own = tj.solve(pr, a)
+    lines = []
+    for u, _ in own:
+        lines += ["", " displacements (vx,vy,vz) for set NALL and time  0.1000000E+01", ""]
+        lines += [f"{n + 1:10d} {u[3 * n]: .6E} {u[3 * n + 1]: .6E} {u[3 * n + 2]: .6E}" for n in range(10)]
+    (tmp_path / "truss.dat").write_text("\n".join(lines) + "\n")
+    design = {"feasible": True, "areas": a.tolist(), "starts_at_best": 1}
+    r = tj.check(pr, design, str(tmp_path / "truss.dat"))
+    assert r["solver_check_diff_pct"] < 1e-4 and r["weight"] == pytest.approx(tj.weight(pr, a))

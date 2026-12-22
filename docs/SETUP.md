@@ -215,9 +215,34 @@ Notes:
 - Never commit `var/`, `local.env`, keys or a real `clusters.yaml`. The repository's `.gitignore` covers the first three.
 
 **Single sign-on (OIDC, optional).** Register Simkivo as a web application at your identity provider (Microsoft Entra ID, Keycloak, Google, ...) with the redirect URL `https://<server>:8443/api/auth/oidc/callback`, then set `SIMKIVO_OIDC_ISSUER`, `SIMKIVO_OIDC_CLIENT_ID`, `SIMKIVO_OIDC_CLIENT_SECRET` and `SIMKIVO_OIDC_REDIRECT_URL` in `local.env` (see `local.env.example`). The login page then offers **Sign in with …**. The Simkivo server needs outbound HTTPS to the provider; browsers need to reach it too.
-- Who may sign in: `SIMKIVO_OIDC_ALLOWED_DOMAINS` (email domains) and/or `SIMKIVO_OIDC_ALLOWED_GROUPS`. Accounts in `SIMKIVO_OIDC_ADMIN_GROUPS` become administrators (also `simkivo-api user role NAME admin`).
+- Who may sign in: `SIMKIVO_OIDC_ALLOWED_ROLES` (the `roles` claim; best for Entra ID), `SIMKIVO_OIDC_ALLOWED_GROUPS` and/or `SIMKIVO_OIDC_ALLOWED_DOMAINS` (email domains); an account must meet every one that is set.
+- Administrators: accounts in `SIMKIVO_OIDC_ADMIN_ROLES` or `SIMKIVO_OIDC_ADMIN_GROUPS`, for as long as they are in it (checked at each sign-in). An administrator made on the Users page or with `simkivo-api user role NAME admin` stays one.
+- When someone leaves: a single sign-on lasts 12 hours (`SIMKIVO_OIDC_SESSION_HOURS`), so an account ended at the provider is out by then. Their API tokens pause 30 days after their last sign-in (`SIMKIVO_OIDC_TOKEN_IDLE_DAYS`) and work again after the next one. To end everything at once, press **Disable** on the Users page (or `simkivo-api user disable NAME`): sessions, API tokens, terminals and accounts that Simkivo made on clusters stop, and jobs they submitted themselves there are cancelled. Their Simkivo runs go on and their data stays.
 - First sign-in creates the user, named after the email. To keep an existing local user's runs, first run `simkivo-api user email NAME their@email`: the account with that (verified) email is linked to that user.
 - `SIMKIVO_AUTH=both` (default with OIDC) keeps local passwords working, for example an administrator's emergency login; `oidc` turns them off.
+- `simkivo-api doctor` checks the settings and that the provider answers. Failed sign-ins are in the audit trail, with Entra ID's error code (`AADSTS...`).
+
+**Microsoft Entra ID, step by step** (Entra admin center, as an administrator of the tenant):
+
+1. **App registrations → New registration**: accounts in this organizational directory only; redirect URI of type **Web**, `https://<server>:8443/api/auth/oidc/callback`. Use the name people open Simkivo with; it must match `SIMKIVO_OIDC_REDIRECT_URL` exactly.
+2. **App roles**: create `Simkivo.User` and `Simkivo.Admin` (these are the *values*), allowed member type **Users/Groups**.
+3. **Token configuration → Add optional claim → ID**: `email`. To share studies with groups, also **Add groups claim → Groups assigned to the application**.
+4. **Certificates & secrets**: a new client secret. Copy its *value* into `SIMKIVO_OIDC_CLIENT_SECRET` and note when it expires: sign-in stops then.
+5. **API permissions**: Microsoft Graph, delegated `openid`, `email` and `profile`; **Grant admin consent**.
+6. **Enterprise applications → the application → Properties**: **Assignment required** = Yes. Under **Users and groups**, assign people to one of the two roles. Assigning a group to a role needs Entra ID P1 or P2.
+7. In `local.env` (then restart the API):
+
+```bash
+SIMKIVO_OIDC_ISSUER=https://login.microsoftonline.com/<tenant ID>/v2.0
+SIMKIVO_OIDC_CLIENT_ID=<application (client) ID>
+SIMKIVO_OIDC_CLIENT_SECRET=<secret value>
+SIMKIVO_OIDC_REDIRECT_URL=https://<server>:8443/api/auth/oidc/callback
+SIMKIVO_OIDC_NAME=Microsoft
+SIMKIVO_OIDC_ALLOWED_ROLES=Simkivo.User
+SIMKIVO_OIDC_ADMIN_ROLES=Simkivo.Admin
+```
+
+Simkivo may stay on a private network: Entra ID never connects to it, only the browser is sent back. Do not limit sign-in by email domain here: Entra ID's `email` can be missing or changed.
 
 ## 6. Installation from scratch
 

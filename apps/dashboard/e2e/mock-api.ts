@@ -96,6 +96,11 @@ export class MockApi {
       u.role = body.role;
       return ok({ id: u.id, role: u.role });
     }
+    if ((g = m(/^\/admin\/users\/(\w+)\/(disable|enable)$/)) && method === "POST") {
+      const u = this.users.find((x) => x.id === g![1])!;
+      u.disabled = g[2] === "disable";
+      return ok({ id: u.id, disabled: u.disabled });
+    }
     if (path === "/auth/config") return ok(this.authConfig);
     if (path === "/admin/llm-usage") return ok(this.llmUsage);
     if (path === "/admin/audit") {

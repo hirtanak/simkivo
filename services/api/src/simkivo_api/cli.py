@@ -82,6 +82,9 @@ def user_command(argv: list[str]) -> int:
     r = sub.add_parser("role", help="make a user an administrator or a member")
     r.add_argument("name")
     r.add_argument("role", choices=["admin", "member"])
+    for cmd, text in (("disable", "stop a user's logins, API tokens and terminals (their data stays)"),
+                      ("enable", "let a disabled user in again")):
+        sub.add_parser(cmd, help=text).add_argument("name")
     e = sub.add_parser("email", help="set the email a single sign-on account is linked by")
     e.add_argument("name")
     e.add_argument("email")
@@ -96,10 +99,14 @@ def user_command(argv: list[str]) -> int:
             users = [auth.get_user(n) for n in auth.list_users()]
             print("\n".join(f"{u.id}\t{u.role}\t{u.email or '-'}\t"
                             f"{'sso' if u.oidc_subject else ''}{'+password' if u.password_hash else ''}"
+                            f"{' (disabled)' if u.disabled_at else ''}"
                             for u in users) or "(no users)")
         elif args.cmd == "role":
-            auth.update_user(args.name, role=args.role)
+            auth.set_role(args.name, args.role)
             print(f"{args.name} is now {args.role}")
+        elif args.cmd in ("disable", "enable"):
+            auth.set_disabled(args.name, args.cmd == "disable")
+            print(f"{args.name} is {args.cmd}d")
         elif args.cmd == "groups":
             if auth.get_user(args.name) is None:
                 raise KeyError(args.name)
@@ -406,8 +413,7 @@ def doctor_command(argv: list[str]) -> int:
     checks.append(health.check_shipping())
     if (sl := health.check_syslog()) is not None:
         checks.append(sl)
-    oidc = os.environ.get("SIMKIVO_OIDC_ISSUER")
-    checks.append(health.Check("oidc", "ok", f"issuer {oidc}" if oidc else "not configured (password logins)"))
+    checks.append(asyncio.run(health.check_oidc()))
     checks += asyncio.run(health.check_llm())
     if not args.no_clusters:
         checks += asyncio.run(_doctor_clusters(args.solvers if args.solvers.is_dir() else None))

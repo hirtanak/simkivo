@@ -54,7 +54,10 @@ class TokenIdentity:
 
 # why a token is refused -> (HTTP status, what the client is told)
 REFUSALS = {"invalid": (401, "invalid token"), "revoked": (401, "token revoked"),
-            "expired": (401, "token expired"), "throttled": (429, "too many requests with this token")}
+            "expired": (401, "token expired"),
+            "disabled": (401, "the token's user is disabled"),
+            "idle": (401, "token paused until its user signs in to the dashboard again"),
+            "throttled": (429, "too many requests with this token")}
 
 
 class TokenError(Exception):

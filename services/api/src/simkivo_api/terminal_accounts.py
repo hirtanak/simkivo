@@ -3,7 +3,8 @@
 A cluster's terminals open either as its shared account (the default) or, once an administrator
 switches the cluster to personal accounts, as the account each person registered for it.
 
-The site's administrators own those accounts; Simkivo creates none. Simkivo makes one SSH key pair
+On a site's own cluster its administrators own those accounts and Simkivo creates none; on a cluster
+Simkivo created in a cloud it makes them (node_logins.py). Simkivo makes one SSH key pair
 per person (private half in var/terminal/keys/, owner-only, never returned by the API). The person
 adds the public half to their own `authorized_keys`, and a connection test confirms the account.
 Because every person has a key of their own, naming somebody else's account opens nothing.
@@ -26,7 +27,7 @@ from typing import Any
 import asyncssh
 from simkivo_scheduler.adapters.base import shell_path
 from simkivo_scheduler.config import SSHTransportConfig
-from sqlalchemy import Boolean, DateTime, Integer, String, delete, select
+from sqlalchemy import Boolean, DateTime, Integer, String, delete, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base, Database
@@ -68,10 +69,37 @@ class TerminalCluster(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 
 
+class NodeLogin(Base):
+    """A person's account on a cloud server's nodes, made by Simkivo. The row stays when the person
+    is deleted (user_id None), so that nobody else ever gets the name, its UID and its home."""
+
+    __tablename__ = "terminal_node_users"
+
+    server: Mapped[str] = mapped_column(String(64), primary_key=True)
+    linux_user: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    retired: Mapped[bool] = mapped_column(Boolean, default=False)  # the server dropped its key
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class NodeGrant(Base):
+    """That account may (or might still) log in to one cluster's nodes."""
+
+    __tablename__ = "terminal_node_grants"
+
+    cluster: Mapped[str] = mapped_column(String(100), primary_key=True)
+    linux_user: Mapped[str] = mapped_column(String(64), primary_key=True)
+    server: Mapped[str] = mapped_column(String(64))
+    ended: Mapped[bool] = mapped_column(Boolean, default=False)  # to be ended
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 def forget_user(session: Any, user: str) -> None:
     """A deleted user's accounts and key: a later user of the same name must not inherit them."""
     session.execute(delete(TerminalAccount).where(TerminalAccount.user_id == user))
     session.execute(delete(TerminalKey).where(TerminalKey.user_id == user))
+    # the running API then ends these accounts on the clusters
+    session.execute(update(NodeLogin).where(NodeLogin.user_id == user).values(user_id=None))
 
 
 def grant_read_command(linux_user: str, workdir: str, workdir_root: str) -> str:
@@ -118,6 +146,7 @@ class TerminalAccounts:
         with self.db.session() as s:
             s.execute(delete(TerminalAccount).where(TerminalAccount.cluster == cluster))
             s.execute(delete(TerminalCluster).where(TerminalCluster.cluster == cluster))
+            s.execute(delete(NodeGrant).where(NodeGrant.cluster == cluster))
             s.commit()
 
     # -- a person's accounts -------------------------------------------------------------

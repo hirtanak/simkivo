@@ -84,6 +84,11 @@ class PBSAdapter(SchedulerAdapter):
             return JobStatus(job_id=job_id, state=JobState.UNKNOWN, raw_state=out.stderr.strip() or None)
         return parse_qstat_json(job_id, out.stdout)
 
+    async def jobs_in_queue(self) -> int:
+        # begun array, exiting, queued, running, moving, waiting for its start time; not held
+        out = await self.transport.run("qselect -s BEQRTW")
+        return sum(1 for ln in out.stdout.splitlines() if ln.strip())
+
     async def cancel(self, job_id: str) -> None:
         await self.transport.run(f"qdel {shlex.quote(job_id)}")
 

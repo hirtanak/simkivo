@@ -6,21 +6,27 @@
 
 - **Local LLM servers with an OpenAI-compatible API**: the new provider `openai_compat` talks to a server's Chat Completions API with tool calling (mlx-lm, vLLM, llama-server). It is local, so it is allowed offline and costs nothing. Settings: `SIMKIVO_OPENAI_COMPAT_URL`, `SIMKIVO_OPENAI_COMPAT_MAX_TOKENS` (8192), `SIMKIVO_OPENAI_COMPAT_KEY`.
 - LLM bench: `openai_compat:<model>` runs in the local lane with the Ollama models. A local server whose generation stopped (`generation thread died`) pauses the lane instead of failing the trials, and a server error (HTTP 5xx) is retried. The report counts these models as local.
-- **Browser terminal as each person's own Linux account** on clusters you connected yourself (Slurm, PBS, Kubernetes submission host). An administrator switches a cluster under **Terminal account** on its card; each person then registers their login, installs the public key shown and tests it. No `sudo`, no sight of other people's runs, read-only access to their own. Administrators can still open the shared account (**Administrator shell**, audited). Clusters stay on the shared account until switched; those created in Azure cannot be switched yet. See [docs/SETUP.md](docs/SETUP.md).
+- **Browser terminal as each person's own Linux account** on clusters you connected yourself (Slurm, PBS, Kubernetes submission host). An administrator switches a cluster under **Terminal account** on its card; each person then registers their login, installs the public key shown and tests it. No `sudo`, no sight of other people's runs, read-only access to their own. Administrators can still open the shared account (**Administrator shell**, audited). Clusters stay on the shared account until switched. See [docs/SETUP.md](docs/SETUP.md).
+- **Personal terminal accounts on Azure CycleCloud clusters**: each person presses **Set up my account** and Simkivo makes them an account without `sudo` on that cluster. When their access ends, Simkivo closes the account and its open sessions. **New Azure clusters start with personal accounts**; existing ones stay on the shared account until an administrator switches them.
+- **Idle stop asks the scheduler first**: jobs people submitted in a terminal keep a cloud cluster running.
+- **Fix: Azure Slurm clusters created without OpenFOAM never became ready.** Their nodes missed the pip for Python 3.11 that CycleCloud's Slurm setup needs.
 - **Fix: an open terminal stayed open when its user lost access to the cluster.** It now closes within 15 seconds, on every cluster.
 - **New job directories are readable by the submitting account only** (mode 700; before, whatever its umask gave, usually everyone). This applies to all clusters. Colleagues who read results directly on the cluster need access from that account.
 - Terminal sessions show the Linux account they ran as.
-- Migration 0017 (terminal accounts), applied when the API starts.
+- Migrations 0017 and 0018 (terminal accounts), applied when the API starts.
 
 **日本語**
 
 - **OpenAI 互換の API を持つローカルの LLM サーバーに対応**。新しいプロバイダ `openai_compat` は、サーバーの Chat Completions API とツール呼び出しで会話する（mlx-lm、vLLM、llama-server）。ローカルなので offline でも使え、費用はかからない。設定は `SIMKIVO_OPENAI_COMPAT_URL`、`SIMKIVO_OPENAI_COMPAT_MAX_TOKENS`（8192）、`SIMKIVO_OPENAI_COMPAT_KEY`。
 - LLM ベンチ：`openai_compat:<モデル>` は Ollama のモデルと同じローカルの列で動く。生成が止まったローカルのサーバー（`generation thread died`）は試行を不合格にせず列を一時停止し、サーバーの誤り（HTTP 5xx）は再試行する。レポートではこれらのモデルをローカルとして数える。
-- **ブラウザのターミナルを、本人の Linux アカウントで開けるようにした**（自分で接続した Slurm、PBS、Kubernetes の投入用ホスト）。管理者がカードの **Terminal account** で切り替え、各自がログイン名を登録し、表示された公開鍵を追加してテストする。`sudo` はなく、ほかの人のランは見えず、自分のランは読み取りだけできる。管理者は共有アカウントでも開ける（**Administrator shell**、監査ログに残る）。切り替えるまでは共有アカウントのまま。Azure に作ったクラスタは、まだ切り替えられない。[docs/SETUP.ja.md](docs/SETUP.ja.md) を参照。
+- **ブラウザのターミナルを、本人の Linux アカウントで開けるようにした**（自分で接続した Slurm、PBS、Kubernetes の投入用ホスト）。管理者がカードの **Terminal account** で切り替え、各自がログイン名を登録し、表示された公開鍵を追加してテストする。`sudo` はなく、ほかの人のランは見えず、自分のランは読み取りだけできる。管理者は共有アカウントでも開ける（**Administrator shell**、監査ログに残る）。切り替えるまでは共有アカウントのまま。[docs/SETUP.ja.md](docs/SETUP.ja.md) を参照。
+- **Azure CycleCloud のクラスタでも、本人のアカウントでターミナルを開けるようにした**。各自が **Set up my account** を押すと、Simkivo がそのクラスタに `sudo` のないアカウントを作る。権限がなくなると、アカウントを閉じ、開いているセッションも切断する。**新しく作る Azure のクラスタは、本人のアカウントが既定**。既存のクラスタは、管理者が切り替えるまで共有アカウントのまま。
+- **アイドル停止の前にスケジューラを確認する**。ターミナルから投入したジョブがあれば、クラウドのクラスタを停止しない。
+- **修正：OpenFOAM を入れずに作った Azure の Slurm クラスタが、起動を完了しなかった。** CycleCloud の Slurm の準備に必要な Python 3.11 の pip が、ノードに入っていなかった。
 - **修正：クラスタを使う権限を外しても、開いているターミナルが閉じなかった。** すべてのクラスタで、15 秒以内に閉じるようにした。
 - **新しいジョブのディレクトリは、投入したアカウントだけが読める**（権限 700。以前は umask しだいで、多くは全員が読めた）。すべてのクラスタに当てはまる。クラスタ上で結果を直接読んでいる人には、そのアカウントから権限を付ける必要がある。
 - ターミナルのセッションの一覧に、使った Linux アカウントを表示する。
-- マイグレーション 0017（ターミナルのアカウント）。API の起動時に適用される。
+- マイグレーション 0017 と 0018（ターミナルのアカウント）。API の起動時に適用される。
 
 ## 0.7.4 — MPI over several nodes on Kubernetes
 

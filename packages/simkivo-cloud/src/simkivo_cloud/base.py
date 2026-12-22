@@ -78,6 +78,8 @@ class CloudProvisioner(ABC):
 
     kind: str  # e.g. "azure-cyclecloud"
     title: str
+    # can give people their own Linux accounts (no sudo) on a cluster's nodes: the *_account methods
+    node_accounts: bool = False
 
     def __init__(self, workdir: Path) -> None:
         self.workdir = workdir  # per-server folders with secrets live under here
@@ -141,6 +143,24 @@ class CloudProvisioner(ABC):
     async def node_problems(self, server: dict[str, Any], cloud: dict[str, Any]) -> list[str]:
         """Nodes of a cluster whose software setup failed or keeps failing, one line each."""
         return []
+
+    async def account_names(self, server: dict[str, Any]) -> set[str]:
+        """Account names the server already has (lower case), whoever made them."""
+        raise CloudError(f"{self.title} has no accounts for people on its nodes")
+
+    async def allow_account(self, server: dict[str, Any], cloud: dict[str, Any], user: str,
+                            public_key: str) -> None:
+        """Let `user` log in to the nodes of this one cluster with the key, without sudo.
+        Safe to repeat; the nodes may take a minute or two to follow."""
+        raise CloudError(f"{self.title} has no accounts for people on its nodes")
+
+    async def end_account(self, server: dict[str, Any], cloud: dict[str, Any], user: str) -> None:
+        """Undo `allow_account` for this cluster and end the sessions still open. Safe to repeat."""
+        raise CloudError(f"{self.title} has no accounts for people on its nodes")
+
+    async def retire_account(self, server: dict[str, Any], user: str) -> None:
+        """The person left: their key is removed; the name is never used again. Safe to repeat."""
+        raise CloudError(f"{self.title} has no accounts for people on its nodes")
 
     @abstractmethod
     async def delete_server(self, server: dict[str, Any], progress: Progress) -> None:

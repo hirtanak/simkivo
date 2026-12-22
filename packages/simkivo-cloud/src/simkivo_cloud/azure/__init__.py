@@ -34,6 +34,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from ..base import Check, CloudError, CloudProvisioner, Plan, PlanItem, Progress
+from . import node_users
 from .az import az as _az
 from .az import vm_hourly_usd
 
@@ -163,7 +164,7 @@ def node_image(c: ClusterSpec) -> tuple[str, bool | None]:
 # RHEL-family nodes have no package, and on the Azure HPC images (detected by HPC-X in /opt) the
 # OS Open MPI's libraries (libucx0) replace the DOCA OFED stack, which breaks InfiniBand and can
 # kill the node's setup.
-PROJECT_VERSION = "1.0.3"
+PROJECT_VERSION = "1.0.4"
 IMAGE_DEFINITION = "ubuntu22-simkivo"  # gallery image with the cluster-init software baked in
 PROJECT_INI = f"""[project]
 name = simkivo
@@ -186,6 +187,17 @@ if ! python3.11 -m pip --version >/dev/null 2>&1; then
   python3.11 /tmp/get-pip.py -q --root-user-action=ignore
   rm -f /tmp/get-pip.py
 fi
+"""
+# setfacl gives a person's own terminal account read access to their runs; plain Ubuntu lacks it.
+# Never fails the node: without it terminals still open, in the home directory.
+ACL_INIT = """#!/bin/bash
+# simkivo cluster-init: POSIX ACL tools on Ubuntu nodes
+. /etc/os-release
+[ "$ID" = ubuntu ] && ! command -v setfacl >/dev/null || exit 0
+export DEBIAN_FRONTEND=noninteractive
+apt-get install -y -q acl || { apt-get update -q && apt-get install -y -q acl; } \\
+  || echo "simkivo: could not install acl"
+exit 0
 """
 OPENFOAM_INIT = """#!/bin/bash
 # simkivo cluster-init: OpenFOAM v2606 + Open MPI on Ubuntu nodes
@@ -214,11 +226,17 @@ fi
 """
 
 
-def cluster_init() -> dict[str, Any]:
+# spec -> its scripts. Every node needs the "base" ones, whatever solvers it gets.
+_BASE_SCRIPTS = {"05-python.sh": PYTHON_INIT, "06-acl.sh": ACL_INIT}
+PROJECT_SPECS = {"base": _BASE_SCRIPTS, "default": {**_BASE_SCRIPTS, "10-openfoam.sh": OPENFOAM_INIT}}
+
+
+def cluster_init(openfoam: bool = True) -> dict[str, Any]:
     """ClusterInitSpecs parameter value that runs the simkivo project on a node array."""
-    key = f"simkivo:default:{PROJECT_VERSION}"
+    spec = "default" if openfoam else "base"
+    key = f"simkivo:{spec}:{PROJECT_VERSION}"
     # before the templates' own projects (Slurm needs the pip from 05-python.sh)
-    return {key: {"Order": 1000, "Spec": "default", "Name": key, "Project": "simkivo",
+    return {key: {"Order": 1000, "Spec": spec, "Name": key, "Project": "simkivo",
                   "Locker": "azure-storage", "Version": PROJECT_VERSION}}
 
 
@@ -235,6 +253,7 @@ def _password() -> str:
 class AzureCycleCloud(CloudProvisioner):
     kind = "azure-cyclecloud"
     title = "Azure CycleCloud"
+    node_accounts = True
 
     def __init__(self, workdir: Path, az: Az = _az, connect: Callable[..., Any] | None = None,
                  http: httpx.AsyncClient | None = None) -> None:
@@ -826,13 +845,12 @@ class AzureCycleCloud(CloudProvisioner):
                   "SchedulerImageName": image,
                   "UseBuiltinSched": True, "SchedFilesystemSize": c.sched_disk_gb,
                   "FilesystemSize": c.shared_disk_gb}
-        init = cluster_init() if c.install_openfoam else None
+        init = cluster_init(c.install_openfoam)
         if c.scheduler == "slurm":
             part = "HTC" if c.spot else "HPC"
             other = "HPC" if c.spot else "HTC"
             return {**common, "SchedulerMachineType": c.scheduler_vm_size,
-                    **({"SchedulerClusterInitSpecs": init, f"{part}ClusterInitSpecs": init}
-                       if init else {}),
+                    "SchedulerClusterInitSpecs": init, f"{part}ClusterInitSpecs": init,
                     "LoginImageName": image,
                     f"{part}MachineType": c.compute_vm_size, f"{part}ImageName": image,
                     f"Max{part}ExecuteNodeCount": c.max_compute_nodes,
@@ -840,8 +858,7 @@ class AzureCycleCloud(CloudProvisioner):
                     f"Max{other}ExecuteNodeCount": 0, "MaxGPUExecuteNodeCount": 0,
                     "EnableDynamicPartition": False}
         return {**common, "serverMachineType": c.scheduler_vm_size,
-                **({"serverClusterInitSpecs": init, "ExecuteClusterInitSpecs": init}
-                   if init else {}),
+                "serverClusterInitSpecs": init, "ExecuteClusterInitSpecs": init,
                 "ExecuteMachineType": c.compute_vm_size, "ImageName": image,
                 "MaxExecuteCoreCount": c.max_compute_nodes * max(vcpus, 1),
                 "UseLowPrio": c.spot}
@@ -867,10 +884,10 @@ class AzureCycleCloud(CloudProvisioner):
             template = await self._template(t, c.scheduler)
             await progress("template", "done", template)
 
-            if c.install_openfoam:
-                await progress("project", "running", "cluster-init: OpenFOAM v2606")
-                await self._upload_project(t)
-                await progress("project", "done", f"simkivo {PROJECT_VERSION} in the locker")
+            await progress("project", "running", "cluster-init: node setup"
+                           + (" and OpenFOAM v2606" if c.install_openfoam else ""))
+            await self._upload_project(t)
+            await progress("project", "done", f"simkivo {PROJECT_VERSION} in the locker")
             await progress("create", "running", name)
             exists = await t.run("sudo /opt/cycle_server/cycle_server execute --format json "
                                  + shlex.quote(f'SELECT ClusterName FROM Cloud.Cluster WHERE '
@@ -1010,11 +1027,12 @@ class AzureCycleCloud(CloudProvisioner):
         """Write the simkivo cluster-init project on the CycleCloud VM and upload it to the
         storage locker (same version, same files: safe to repeat)."""
         root = "simkivo-cluster-init"
-        scripts = f"{root}/specs/default/cluster-init/scripts"
-        await t.run(f"mkdir -p {scripts}")
+        dirs = {spec: f"{root}/specs/{spec}/cluster-init/scripts" for spec in PROJECT_SPECS}
+        await t.run("mkdir -p " + " ".join(dirs.values()))
         await t.write_text(f"{root}/project.ini", PROJECT_INI)
-        await t.write_text(f"{scripts}/05-python.sh", PYTHON_INIT, mode=0o755)
-        await t.write_text(f"{scripts}/10-openfoam.sh", OPENFOAM_INIT, mode=0o755)
+        for spec, scripts in PROJECT_SPECS.items():
+            for name, text in scripts.items():
+                await t.write_text(f"{dirs[spec]}/{name}", text, mode=0o755)
         r = await t.run(f"cd {root} && cyclecloud project upload azure-storage", check=False)
         if r.returncode:
             raise CloudError("uploading the cluster-init project failed: "
@@ -1059,6 +1077,65 @@ class AzureCycleCloud(CloudProvisioner):
         known_hosts.write_text("\n".join(kept + r.stdout.strip().splitlines()) + "\n")
         known_hosts.chmod(0o600)
 
+    # people's own accounts on the nodes -----------------------------------------------------
+
+    async def account_names(self, server: dict[str, Any]) -> set[str]:
+        await self._use(server.get("subscription_id"))
+        await self.ensure_running(server)
+        t = self._cc(server)
+        try:
+            return await node_users.names(t)
+        finally:
+            await t.close()
+
+    async def allow_account(self, server: dict[str, Any], cloud: dict[str, Any], user: str,
+                            public_key: str) -> None:
+        await self._use(server.get("subscription_id"))
+        await self.ensure_running(server)
+        t = self._cc(server)
+        try:
+            await node_users.ensure(t, user, public_key)
+            await node_users.grant(t, cloud["cluster_name"], user)
+        finally:
+            await t.close()
+
+    async def end_account(self, server: dict[str, Any], cloud: dict[str, Any], user: str) -> None:
+        await self._use(server.get("subscription_id"))
+        await self.ensure_running(server)
+        t = self._cc(server)
+        try:
+            await node_users.revoke(t, cloud["cluster_name"], user)
+            nodes = await self._nodes(t, cloud["cluster_name"])
+        finally:
+            await t.close()
+        known_hosts = self.server_dir(server["name"]) / "known_hosts"
+        hosts = [(n.get("Name"), ip) for n in nodes if n.get("State") == "Started"
+                 and (ip := (n.get("Instance") or {}).get("PrivateIp"))]
+        for _, ip in hosts:  # one after the other: they share the known_hosts file
+            await self._trust_node(server, ip, known_hosts)
+
+        async def end(ip: str) -> str | None:
+            node = self._node(server, ip)
+            try:
+                r = await node.run(node_users.end_sessions_command(user), check=False)
+                return (r.stderr or r.stdout).strip()[-200:] or "failed" if r.returncode else None
+            except Exception as e:  # noqa: BLE001 - reported with the other nodes' results
+                return str(e)[:200]
+            finally:
+                await node.close()
+        results = await asyncio.gather(*(end(ip) for _, ip in hosts))
+        if bad := [f"{name}: {why}" for (name, _), why in zip(hosts, results, strict=True) if why]:
+            raise CloudError(f"sessions of {user} may still be open on " + "; ".join(bad))
+
+    async def retire_account(self, server: dict[str, Any], user: str) -> None:
+        await self._use(server.get("subscription_id"))
+        await self.ensure_running(server)
+        t = self._cc(server)
+        try:
+            await node_users.retire(t, user)
+        finally:
+            await t.close()
+
     # node image ---------------------------------------------------------------------------
 
     def gallery(self, server: dict[str, Any]) -> str:
@@ -1100,7 +1177,7 @@ class AzureCycleCloud(CloudProvisioner):
             await self._trust_node(server, ip, d / "known_hosts")
             t = self._node(server, ip)
             try:
-                for script in (PYTHON_INIT, OPENFOAM_INIT):
+                for script in PROJECT_SPECS["default"].values():
                     await t.run("sudo bash -s", input=script)
                 await t.run("test -d /usr/lib/openfoam/openfoam2606 && python3.11 -m pip --version")
                 # generalize: the admin user and host keys go; the SSH session ends with it

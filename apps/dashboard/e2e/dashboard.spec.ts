@@ -243,6 +243,24 @@ test("terminal: a cluster is switched to personal accounts; the terminal opens o
   expect(errors.filter((e) => !/409/.test(e))).toEqual([]);
 });
 
+test("terminal: on a cluster made in a cloud, one click sets up your account", async ({ page }) => {
+  const api = new MockApi();
+  api.terminal = { ...api.terminal, enabled: true, clusters: ["lab"],
+    accounts: { lab: { personal: true, linux_user: null, verified: false, automatic: true } } };
+  api.cloudClusters.push({ name: "lab", scheduler: "slurm", provider: "cyclecloud", source: "db", role: "user",
+    description: "Azure", host: "10.40.1.4", defaults: {}, price_per_core_hour: null, max_tasks_per_node: 4, cloud_status: null });
+  const errors = await open(page, api, "/clusters");
+  const shell = page.getByRole("button", { name: "Terminal", exact: true });
+  await expect(shell).toBeDisabled();
+  await page.getByRole("button", { name: "Terminal account" }).click();
+  await expect(page.getByLabel("Your login on lab")).toHaveCount(0);
+  await page.getByRole("button", { name: "Set up my account" }).click();
+  await expect(page.getByRole("button", { name: "Setting up…" })).toBeDisabled();
+  await expect(page.getByText("Ready: terminals open as alice")).toBeVisible();
+  await expect(shell).toBeEnabled();
+  expect(errors).toEqual([]);
+});
+
 test("terminal: no buttons unless the terminal is enabled for the login", async ({ page }) => {
   const api = new MockApi();
   api.cloudClusters.push({ name: "lab-u22", scheduler: "slurm", provider: "cyclecloud", source: "db",

@@ -98,7 +98,7 @@ export default function RunDetailView() {
           {terminal && <button onClick={remove}>Delete</button>}
           {shell && (
             <button disabled={noAccount}
-                    title={noAccount ? "Register and test your account on this cluster on the Clusters page first"
+                    title={noAccount ? "Set up your account on this cluster on the Clusters page first"
                       : "Open a shell in this run's job directory on the scheduler node (new tab, recorded)"}
                     onClick={() => openTerminal(run.cluster, run.id)}>Terminal</button>)}
           {shell && run.state === "RUNNING" && !termCfg?.no_compute?.includes(run.cluster) && (

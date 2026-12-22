@@ -258,3 +258,14 @@ async def test_array_elements_share_one_status_query():
     assert (await a.status("8[0].pbs-dev")).state == JobState.COMPLETED
     assert (await a.status("8[1].pbs-dev")).state == JobState.RUNNING
     assert sum("qstat" in c for c in t.commands) == 1
+
+
+async def test_jobs_in_queue_of_anyone_but_not_those_held():
+    t = FakeTransport([("squeue", ok("RUNNING|None\nPENDING|Resources\nPENDING|(Priority)\n"
+                                     "PENDING|JobHeldUser\nPENDING|DependencyNeverSatisfied\n"))])
+    assert await make_cluster("slurm", t).adapter.jobs_in_queue() == 3
+    t = FakeTransport([("qselect", ok("12.server\n13.server\n"))])
+    assert await make_cluster("pbs", t).adapter.jobs_in_queue() == 2
+    with pytest.raises(Exception, match="slurmctld"):  # no answer is not "no jobs"
+        await make_cluster("slurm", FakeTransport([("squeue", CommandResult(1, "", "slurmctld down"))])
+                           ).adapter.jobs_in_queue()

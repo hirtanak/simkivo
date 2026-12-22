@@ -156,3 +156,36 @@ def test_truss_ccx_input_and_output_round_trip(tmp_path):
     design = {"feasible": True, "areas": a.tolist(), "starts_at_best": 1}
     r = tj.check(pr, design, str(tmp_path / "truss.dat"))
     assert r["solver_check_diff_pct"] < 1e-4 and r["weight"] == pytest.approx(tj.weight(pr, a))
+
+
+def _naca0012_loop(n=120):
+    """Closed NACA 0012 (sharp trailing edge), from the trailing edge over the upper side."""
+    import numpy as np
+    x = 0.5 * (1 + np.cos(np.linspace(0, np.pi, n)))
+    t = 0.6 * (0.2969 * np.sqrt(x) - 0.1260 * x - 0.3516 * x**2 + 0.2843 * x**3 - 0.1036 * x**4)
+    upper = np.c_[x, t]
+    lower = np.c_[x[::-1], -t[::-1]][1:-1]
+    return np.vstack([upper, lower])
+
+
+def test_airfoil_c_mesh_levels_are_valid_and_round_trip(tmp_path):
+    import numpy as np
+    from simkivo_model.products import airfoil_mesh as am
+
+    loop = _naca0012_loop()
+    counts = []
+    for level in (0, 1):
+        m = am.build(loop, level=level, farfield=50.0)
+        info = am.write_su2(m, tmp_path / f"L{level}.su2")
+        nj, nc, _ = m["points"].shape
+        assert info["inverted_cells"] == 0
+        assert info["nodes"] == nj * nc - (m["wake"] + 1)  # the wake cut and the trailing edge share nodes
+        assert info["first_spacing"] == pytest.approx(2e-6, rel=0.05)
+        assert np.abs(m["points"][-1, :, 1]).max() == pytest.approx(50.0)
+        counts.append(info["cells"])
+        text = (tmp_path / f"L{level}.su2").read_text()
+        assert f"MARKER_ELEMS= {m['surface']}" in text
+        back = am.read_su2_wall(tmp_path / f"L{level}.su2")
+        assert len(back) == m["surface"] and back[0, 0] == pytest.approx(1.0)
+        assert back[1, 1] > back[-1, 1]  # upper surface first
+    assert 1.8 < counts[1] / counts[0] < 2.2  # sqrt(2) finer in each direction

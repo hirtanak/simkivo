@@ -285,6 +285,7 @@ class TerminalAccountsIn(BaseModel):
 class DeploySolvers(BaseModel):
     opencourant: bool = True
     calculix: bool = False  # CalculiX + Python/numpy/scipy from conda-forge (~400 MB)
+    su2: bool = False  # SU2 + its Python tools and Open MPI from conda-forge (~700 MB)
 
 
 class ClusterIn(BaseModel):
@@ -893,7 +894,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         _need(request, user, name, "manager")
         b = body or DeploySolvers()
         return _registry_call(_cloud(request).deploy_solvers, user, name, request.app.state.runner,
-                              b.opencourant, b.calculix).to_dict()
+                              b.opencourant, b.calculix, b.su2).to_dict()
 
     @app.post("/api/clusters/{name}/test-job", status_code=202)
     async def cluster_test_job(name: str, request: Request, user: UserDep,

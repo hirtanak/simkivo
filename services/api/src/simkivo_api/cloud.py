@@ -319,13 +319,14 @@ class CloudService:
         return self._start(owner, "create_cluster", name, work)
 
     async def _deploy(self, name: str, cluster: Any, progress, opencourant: bool,
-                      calculix: bool = False) -> None:
+                      calculix: bool = False, su2: bool = False) -> None:
         source = Path(os.environ.get("SIMKIVO_SOLVERS_SRC", "solvers"))
-        extra = [s for s, on in (("OpenCourant", opencourant), ("CalculiX", calculix)) if on]
+        extra = [s for s, on in (("OpenCourant", opencourant), ("CalculiX", calculix), ("SU2", su2)) if on]
         await progress("solvers", "running", "copy the solver wrappers"
                        + (f" and install {' and '.join(extra)}" if extra else ""))
         lines: list[str] = []
-        await deploy_solvers(cluster, source, opencourant=opencourant, log=lines.append, calculix=calculix)
+        await deploy_solvers(cluster, source, opencourant=opencourant, log=lines.append, calculix=calculix,
+                             su2=su2)
         if any("read-only" in ln for ln in lines):
             await progress("solvers", "skipped", lines[-1])
             return
@@ -333,7 +334,7 @@ class CloudService:
                        + (f" ({' and '.join(extra)} installed)" if extra else ""))
 
     def deploy_solvers(self, owner: str, name: str, runner: Any, opencourant: bool = True,
-                       calculix: bool = False) -> Operation:
+                       calculix: bool = False, su2: bool = False) -> Operation:
         """Copy the solver wrappers (and install OpenCourant / CalculiX) on any registered
         cluster; a stopped cloud cluster is started first."""
         cfg = self.registry.config.clusters.get(name)
@@ -348,7 +349,7 @@ class CloudService:
                 await progress("start", "running", "make sure the cluster is up")
                 await cluster.provider.ensure_ready()
                 await progress("start", "done", "")
-            await self._deploy(name, cluster, progress, opencourant, calculix)
+            await self._deploy(name, cluster, progress, opencourant, calculix, su2)
         return self._start(owner, "deploy_solvers", name, work)
 
     def test_job(self, owner: str, name: str, runner: Any, nodes: int | None = None) -> Operation:

@@ -54,7 +54,7 @@ FAIL_DEPLOY: list = []
 @pytest.fixture(autouse=True)
 def fake_deploy(monkeypatch):
     """Solver deployment is the scheduler package's (tested there); here only that it is called."""
-    async def deploy(cluster, source, opencourant=False, log=print, calculix=False):
+    async def deploy(cluster, source, opencourant=False, log=print, calculix=False, su2=False):
         if FAIL_DEPLOY:
             raise FileNotFoundError("solvers/openfoam not found")
         DEPLOYED.append((source.name, opencourant))

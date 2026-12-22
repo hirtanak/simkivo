@@ -281,7 +281,7 @@ def parse_test_job(text: str, nodes: int, ntasks: int) -> list[CheckItem]:
 
 
 # solver directories copied to the cluster (binaries and sample models are not)
-DEPLOY_DIRS = ("openfoam", "opencourant", "calculix")
+DEPLOY_DIRS = ("openfoam", "opencourant", "calculix", "su2")
 MARKER = ".simkivo-solvers"  # in solvers_root: fingerprint of the wrappers deployed there
 
 
@@ -298,9 +298,9 @@ def solvers_fingerprint(source: Path, dirs: tuple[str, ...] = DEPLOY_DIRS) -> st
 
 
 async def deploy_solvers(cluster: Cluster, source: Path, opencourant: bool = False,
-                         log=print, calculix: bool = False) -> None:
-    """Copy the solver wrappers to cluster.cfg.solvers_root; optionally install OpenCourant and
-    CalculiX there (downloaded on the cluster for its own CPU architecture)."""
+                         log=print, calculix: bool = False, su2: bool = False) -> None:
+    """Copy the solver wrappers to cluster.cfg.solvers_root; optionally install OpenCourant,
+    CalculiX and SU2 there (downloaded on the cluster for its own CPU architecture)."""
     root = cluster.cfg.solvers_root
     out = await cluster.transport.run(f"mkdir -p {shell_path(root)} && cd {shell_path(root)} && pwd")
     abs_root = out.stdout.strip().splitlines()[-1]
@@ -335,4 +335,11 @@ async def deploy_solvers(cluster: Cluster, source: Path, opencourant: bool = Fal
         log(out.stdout.strip())
         if out.returncode:
             raise TransportError(f"CalculiX install failed: {out.stderr.strip()[-500:]}")
+    if su2:
+        log("installing SU2 with Python, numpy, scipy and Open MPI on the cluster (download ~700 MB)...")
+        out = await cluster.transport.run(
+            f"SIMKIVO_SOLVERS={shlex.quote(abs_root)} {shlex.quote(abs_root)}/su2/install.sh", check=False)
+        log(out.stdout.strip())
+        if out.returncode:
+            raise TransportError(f"SU2 install failed: {out.stderr.strip()[-500:]}")
 

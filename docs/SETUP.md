@@ -316,7 +316,7 @@ Notes:
 1. The accounts are the site's; Simkivo creates none. Each person enters their login under **Terminal account** and adds the line shown to `~/.ssh/authorized_keys` of that account on the cluster. Simkivo makes one key per person and keeps the private half in `var/terminal/keys/`.
 2. **Test connection** logs in and checks that it is the account named. The terminal opens from then on.
 - Runs are still submitted by the shared account. A terminal opened from a run gives its owner read access to that run's directory through an ACL (`setfacl` on the login node, on a file system that supports it); otherwise it opens in the home directory and says why. To change files, copy them.
-- For this, the shared account's home gets search permission (`--x`) for that person: names cannot be listed, but a file in it that everyone may read can be opened by someone who knows its path.
+- **By design** (it may change in a later version): for this, the shared account's home, and each directory of that account on the way to the run, gets search permission (`--x`) for that person. Names cannot be listed, but a file there that everyone may read can be opened by someone who knows its path. The permission stays after the terminal closes. Keep files that must stay private in the shared account's home readable by that account only (`chmod 600`).
 - **Terminal on compute node** runs `ssh` from the login node as that person, under the site's rules. Many sites admit only people with a job of their own on the node.
 - Administrators also get **Administrator shell**, the shared account. Each use is in the audit trail.
 

@@ -26,7 +26,7 @@ Simkivo is designed for a **trusted internal network**, for example a lab or com
 | LLM | Job submission and cancellation always stop for user approval; tool arguments are validated against JSON Schema; cloud APIs (Claude, OpenAI) are refused unless `SIMKIVO_LLM_MODE` is `online` or `hybrid` | Do not expose Ollama (no authentication) beyond the server; keep API keys in `local.env` (mode 600) |
 | Local data | `var/` (database, session key, TLS keys, results) and `local.env` are excluded from Git | Back them up; do not share them |
 
-Known limitations: clusters are open to every signed-in user until they are restricted (Clusters page, **Access**), runs are submitted by the cluster's shared account, and LLM prompt injection through text the assistant reads cannot be ruled out. See the README's "Status and known limitations".
+Known limitations: clusters are open to every signed-in user until they are restricted (Clusters page, **Access**), runs are submitted by the cluster's shared account, a person who opened a run's terminal with a personal account can pass through that account's home (by design, see docs/SETUP.md: world-readable files there can be opened by path), and LLM prompt injection through text the assistant reads cannot be ruled out. See the README's "Status and known limitations".
 
 ---
 
@@ -56,4 +56,4 @@ Simkivo は**信頼できる社内ネットワーク**（研究室や会社の L
 | LLM | ジョブの投入とキャンセルは必ずユーザーの承認で止まる。ツールの引数は JSON Schema で検証する。クラウドの API（Claude・OpenAI）は `SIMKIVO_LLM_MODE` が `online` か `hybrid` でなければ使わない | Ollama（認証なし）をサーバー以外に公開しない。API キーは `local.env`（権限 600）に置く |
 | ローカルのデータ | `var/`（DB、セッション鍵、TLS の鍵、結果）と `local.env` は Git の対象外 | バックアップし、他人と共有しない |
 
-既知の制限：クラスタは、制限するまでログインした全員が使えます（Clusters 画面の **Access**）。ランはクラスタの共有アカウントで投入します。また、アシスタントが読むテキストを通じた LLM への誘導攻撃（プロンプトインジェクション）の可能性は否定できません。README の「現状と既知の制限」を参照してください。
+既知の制限：クラスタは、制限するまでログインした全員が使えます（Clusters 画面の **Access**）。ランはクラスタの共有アカウントで投入します。本人のアカウントでランのターミナルを開いた人は、共有アカウントのホームを通過できます（仕様。全員が読める権限のファイルは、パスを知っていれば開けます。docs/SETUP.ja.md を参照）。また、アシスタントが読むテキストを通じた LLM への誘導攻撃（プロンプトインジェクション）の可能性は否定できません。README の「現状と既知の制限」を参照してください。

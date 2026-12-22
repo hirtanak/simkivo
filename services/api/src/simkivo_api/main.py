@@ -327,6 +327,11 @@ def current_user(request: Request) -> str:
 UserDep = Annotated[str, Depends(current_user)]
 
 
+def _script_json(value: str) -> str:
+    """A string literal for a <script>: no character in it can end the script element."""
+    return json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
 def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                runner_factory=None, llm_factory=None, cloud_loader=None, oidc_factory=None) -> FastAPI:
     data_dir = Path(data_dir or os.environ.get("SIMKIVO_DATA", "var"))
@@ -574,7 +579,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                                        target_id=user.id, method="oidc")
         # a same-site page moves on, so the Strict session cookie goes with the next request
         r = HTMLResponse('<!doctype html><meta charset="utf-8"><title>Simkivo</title>'
-                         f'<script>location.replace({json.dumps(next_path)})</script>'
+                         f'<script>location.replace({_script_json(next_path)})</script>'
                          f'<a href="{html.escape(next_path)}">Continue</a>')
         r.set_cookie(COOKIE, request.app.state.auth.issue(user, sso_session_s()), max_age=sso_session_s(), httponly=True,
                      secure=_secure(request), samesite="strict", path="/")
@@ -736,9 +741,11 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         except ValueError as e:
             raise HTTPException(422, str(e)) from e
 
-    def _registry_call(fn, *args):
+    def _registry_call(fn, *args, **kw):
         try:
-            return fn(*args)
+            return fn(*args, **kw)
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         except KeyError as e:
             raise HTTPException(404, str(e).strip("'\"")) from e
         except ValidationError as e:
@@ -1012,10 +1019,10 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
 
     @app.put("/api/clusters/{name}")
     async def update_cluster(name: str, body: ClusterIn, request: Request, user: UserDep) -> dict:
-        _need(request, user, name, "manager")
+        role = _need(request, user, name, "manager")
         if body.name != name:
             raise HTTPException(422, "renaming a cluster is not supported")
-        _registry_call(request.app.state.clusters.update, name, body.config)
+        _registry_call(request.app.state.clusters.update, name, body.config, admin=role == "admin")
         return {"name": name, "source": "db"}
 
     @app.delete("/api/clusters/{name}", status_code=204)

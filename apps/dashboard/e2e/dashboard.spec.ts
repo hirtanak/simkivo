@@ -347,6 +347,10 @@ test("login: single sign-on button keeps where to go back, and shows why a sign-
   await page.goto("/login");
   await expect(page.getByRole("link", { name: "Sign in with Lab login" })).toBeVisible();
   await expect(page.getByLabel("Password")).toHaveCount(0);
+  for (const elsewhere of ["//evil.example", "/\\evil.example", "/\t/evil.example"]) {  // never to another site
+    await page.goto(`/login?next=${encodeURIComponent(elsewhere)}`);
+    await expect(page.getByRole("link", { name: "Sign in with Lab login" })).toHaveAttribute("href", "/api/auth/oidc/start?next=%2F");
+  }
   expect(errors).toEqual([]);
 });
 

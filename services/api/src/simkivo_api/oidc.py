@@ -47,6 +47,14 @@ ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "ES256", "ES384"]
 
 log = logging.getLogger(__name__)
 
+
+def local_path(path: str) -> str:
+    """`path` if it is one of this site, else "/". Browsers read a backslash as a slash and drop tabs
+    and line breaks, so "/\\host" and "/<tab>/host" lead to another site as "//host" does."""
+    ok = path.startswith("/") and not path.startswith("//") and not re.search(r"[\\\x00-\x1f\x7f]", path)
+    return path if ok else "/"
+
+
 ENTRA_HOSTS = {"login.microsoftonline.com", "login.microsoftonline.us", "login.partner.microsoftonline.cn"}
 # Entra ID's error codes that an administrator can act on
 ENTRA_ERRORS = {
@@ -191,8 +199,7 @@ class OIDC:
         state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
         verifier = secrets.token_urlsafe(48)
         challenge = _b64(hashlib.sha256(verifier.encode()).digest())
-        if not next_path.startswith("/") or next_path.startswith("//"):
-            next_path = "/"  # only paths of this site
+        next_path = local_path(next_path)
         url = meta["authorization_endpoint"] + "?" + urlencode({
             "response_type": "code", "client_id": self.s.client_id,
             "redirect_uri": self.s.redirect_url, "scope": self.s.scopes, "state": state,

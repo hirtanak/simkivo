@@ -142,6 +142,23 @@ def test_sso_links_to_a_password_user_by_the_email_an_admin_set(sso):
     assert client.app.state.auth.get_user(USER).oidc_subject == f"{ISS}|u-123"
 
 
+@pytest.mark.parametrize("path", ["//evil.example", "/\\evil.example", "/\t/evil.example", "/\n/evil.example",
+                                  "https://evil.example", "javascript:alert(1)", ""])
+def test_sso_returns_only_to_this_site(sso, path):
+    client, idp = sso
+    r = login(client, idp, path)
+    assert r.status_code == 200 and 'location.replace("/")' in r.text and "evil" not in r.text
+
+
+def test_the_page_after_sso_cannot_carry_a_script(sso):
+    client, idp = sso
+    r = login(client, idp, "/studies?a=1&q=</script><script>alert(1)</script>")
+    assert r.status_code == 200 and r.text.count("<script>") == r.text.count("</script>") == 1
+    # the script still goes to the very same address
+    target = r.text.split("location.replace(")[1].split(")</script>")[0]
+    assert json.loads(target) == "/studies?a=1&q=</script><script>alert(1)</script>"
+
+
 def test_oidc_only_mode_refuses_passwords(sso, monkeypatch):
     client, _ = sso
     client.app.state.auth_mode = "oidc"

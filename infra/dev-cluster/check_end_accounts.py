@@ -54,7 +54,8 @@ try:
     ok(not run("ps -o stat= -u alice | grep -v '^Z' || true").strip(), "her processes are gone")
     ok(len(run(f"{LIST} hpcuser").split()) == 1 and "sleep 600" in run("pgrep -a -u hpcuser"),
        "the shared account's job still runs")
-    for command in (cancel_jobs_command("alice"), end_processes_command("alice"), end_processes_command("nobody_here")):
+    for command in (cancel_jobs_command("alice"), end_processes_command("alice"),
+                    cancel_jobs_command("nobody_here"), end_processes_command("nobody_here")):
         run(command)
     ok(True, "repeating it is harmless")
 finally:

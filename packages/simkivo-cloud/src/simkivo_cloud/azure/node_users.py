@@ -147,9 +147,11 @@ def closed_command(user: str) -> str:
 def cancel_jobs_command(user: str) -> str:
     """Run on the scheduler node as its admin, once the account is closed: cancel the jobs the
     person submitted, and wait until they are gone. PBS kills a job some 10 s after asking it to
-    end, and asking again starts that wait anew: so ask only every 35 s. Runs belong to the shared account: untouched."""
+    end, and asking again starts that wait anew: so ask only every 35 s. Runs belong to the shared
+    account: untouched."""
     _user(user)
-    return ("if command -v scancel >/dev/null; then "
+    # no such account (the node was made after the account was closed): squeue would refuse the name
+    return (f"getent passwd {user} >/dev/null || exit 0; if command -v scancel >/dev/null; then "
             f'list() {{ squeue -a -h -u {user} -o %i; }}; cancel() {{ sudo "$(command -v scancel)" -u {user}; }}; '
             "elif command -v qselect >/dev/null; then "
             f'list() {{ sudo "$(command -v qselect)" -u {user}; }}; '

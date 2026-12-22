@@ -39,7 +39,10 @@ class SectionParams(BaseModel):
         return self
 
 
-SectionOptions = bench_beam.BeamOptions
+class SectionOptions(bench_beam.BeamOptions):
+    # 40 cells through the depth: tip deflection within 0.3 % of the mesh-converged value
+    # (20 cells: 1.2 %; mesh study on UM890, 2026-12-22); about 70 s on 4 ranks
+    cells_through_depth: int = Field(40, ge=2, le=40, title="Cells through the bending depth")
 
 
 def as_beam(p: SectionParams) -> bench_beam.BeamParams:

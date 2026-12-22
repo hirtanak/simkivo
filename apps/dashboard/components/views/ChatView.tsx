@@ -373,11 +373,13 @@ function StudyDesigns({ designs, predictions }: {
 }) {
   const keys = Array.from(new Set(designs.flatMap((d) => Object.keys(d))));
   const objs = predictions?.length ? Object.keys(predictions[0]).filter((k) => Array.isArray(predictions[0][k])) : [];
+  const pf = predictions?.some((p) => typeof p.feasible_p === "number");
   return (
     <div className="table-wrap" style={{ maxHeight: 260, overflowY: "auto", marginTop: 8 }}>
       <table className="data">
         <thead><tr><th>Design</th>{keys.map((k) => <th key={k} className="num">{k}</th>)}
-          {objs.map((o) => <th key={o} className="num" title="model prediction: mean ± standard deviation">{o} (predicted)</th>)}</tr></thead>
+          {objs.map((o) => <th key={o} className="num" title="model prediction: mean ± standard deviation">{o} (predicted)</th>)}
+          {pf && <th className="num" title="predicted probability that the design meets the study's constraints">P(meets constraints)</th>}</tr></thead>
         <tbody>
           {designs.map((d, i) => (
             <tr key={i}>
@@ -387,6 +389,8 @@ function StudyDesigns({ designs, predictions }: {
                 const p = predictions?.[i]?.[o] as [number, number] | undefined;
                 return <td key={o} className="num">{p ? `${fmt(p[0])} ± ${fmt(p[1])}` : "–"}</td>;
               })}
+              {pf && <td className="num">{typeof predictions?.[i]?.feasible_p === "number"
+                ? `${Math.round((predictions[i].feasible_p as number) * 100)} %` : "–"}</td>}
             </tr>
           ))}
         </tbody>

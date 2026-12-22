@@ -8,10 +8,11 @@ import ProgramPanel from "@/components/ProgramPanel";
 import SurrogatePanel from "@/components/SurrogatePanel";
 import TrialForm from "@/components/TrialForm";
 import {
-  api, deleteChat, useJson, useRuns, whoAmI, type Budget, type ChatSummary, type Product, type Run, type Study, type Trial,
+  api, deleteChat, useJson, useRuns, whoAmI, type Budget, type ChatSummary, type Constraint, type Product, type Run, type Study,
+  type Trial,
 } from "@/lib/api";
 import { ago, fmt, kpiLabel } from "@/lib/format";
-import { betterOf } from "@/lib/study";
+import { betterOf, constraintText } from "@/lib/study";
 
 const STATUS_LABEL: Record<Study["status"], string> = { active: "Active", done: "Done", archived: "Archived" };
 
@@ -229,6 +230,8 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
             {" · baseline: "}{baseline ? <Link href={`/runs/${baseline.id}`}>{baseline.label}</Link> : "none"}
           </span>
           {study.description && <p className="secondary" style={{ margin: "4px 0 0" }}>{study.description}</p>}
+          <ConstraintsLine study={study} product={product} canEdit={canEdit}
+                           onSave={(constraints) => patch({ constraints } as Partial<Study>)} />
           <BudgetLine study={study} canEdit={owner} onSave={(budget) => patch({ budget } as Partial<Study>)} />
           {!owner && <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
             Shared with you by {study.owner_id} as {study.role}{study.role === "viewer" ? ": you can look, not change" : ""}.</p>}
@@ -334,6 +337,7 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
 
           <StudyAnalysis key={`${trialSel}|${study.objectives.join()}`} product={product} runs={scoped}
                          baselineId={study.baseline_run_id} objectives={study.objectives}
+                         constraints={study.constraints ?? []}
                          trialLabel={trialSel === "all" ? (r) => (r.trial_id ? `T${trialById.get(r.trial_id)?.seq ?? "?"}` : undefined) : undefined} />
         </>
       )}
@@ -397,6 +401,57 @@ function SharePanel({ studyId, onClose }: { studyId: string; onClose: () => void
                 onClick={() => { save([...(members ?? []), { ...add, principal: add.principal.trim() }]); setAdd({ ...add, principal: "" }); }}>Add</button>
       </div>
       {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
+    </div>
+  );
+}
+
+/** The study's limits on result KPIs, e.g. max stress ≤ 200 MPa; editable by owners and editors. */
+function ConstraintsLine({ study, product, onSave, canEdit }: {
+  study: Study; product: Product; onSave: (c: Constraint[]) => void; canEdit: boolean;
+}) {
+  const cons = study.constraints ?? [];
+  const [rows, setRows] = useState<{ kpi: string; op: Constraint["op"]; value: string }[] | null>(null);
+  const keys = product.kpi_columns.map((c) => c.key);
+  const unit = (k: string) => product.kpi_columns.find((c) => c.key === k)?.unit ?? "";
+
+  if (rows) {
+    const valid = rows.every((r) => keys.includes(r.kpi) && r.value.trim() !== "" && isFinite(Number(r.value)));
+    return (
+      <div className="stack" style={{ gap: 6, marginTop: 6, fontSize: 13 }}>
+        {rows.map((r, i) => (
+          <div key={i} className="row" style={{ gap: 6 }}>
+            <select value={r.kpi} aria-label="Constrained KPI"
+                    onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, kpi: e.target.value } : x)))}>
+              {keys.map((k) => <option key={k} value={k}>{kpiLabel(k)}</option>)}
+            </select>
+            <select value={r.op} aria-label="Operator"
+                    onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, op: e.target.value as Constraint["op"] } : x)))}>
+              <option value="<=">≤</option><option value=">=">≥</option>
+            </select>
+            <input type="number" step="any" value={r.value} style={{ width: 100 }} aria-label="Limit"
+                   onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
+            <span className="muted">{unit(r.kpi)}</span>
+            <button className="ghost" onClick={() => setRows(rows.filter((_, j) => j !== i))}>Remove</button>
+          </div>
+        ))}
+        <div className="row" style={{ gap: 8 }}>
+          {rows.length < 8 && <button onClick={() => setRows([...rows, { kpi: keys[0], op: "<=", value: "" }])}>Add constraint</button>}
+          <button className="primary" disabled={!valid} onClick={() => {
+            onSave(rows.map((r) => ({ kpi: r.kpi, op: r.op, value: Number(r.value) }))); setRows(null);
+          }}>Save</button>
+          <button className="ghost" onClick={() => setRows(null)}>Cancel</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="row" style={{ gap: 10, marginTop: 6, fontSize: 13 }}>
+      <span className="secondary">Constraints</span>
+      <span className={cons.length ? undefined : "muted"}>
+        {cons.length ? cons.map((c) => `${constraintText(c)} ${unit(c.kpi)}`.trim()).join(", ") : "none"}
+        {cons.length > 0 && study.feasible != null && ` · ${study.feasible} of ${study.completed} completed runs meet them`}
+      </span>
+      {canEdit && <button className="link" onClick={() => setRows(cons.map((c) => ({ ...c, value: String(c.value) })))}>Edit</button>}
     </div>
   );
 }

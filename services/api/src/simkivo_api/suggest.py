@@ -11,6 +11,9 @@ objective is turned into one to minimise (a "higher is better" KPI is negated) a
 - q suggestions at once: each chosen design is added with its predicted values ("kriging
   believer") before the next is chosen, and candidates closer than MIN_GAP to a known or
   chosen design are skipped.
+- Constraints on result KPIs (g <= 0 where they hold): one GP per constraint, and EI is
+  multiplied by the probability that all hold (constrained EI). The incumbent is the best
+  feasible run; while no run is feasible, the most probably feasible design is chosen.
 """
 
 from __future__ import annotations
@@ -102,17 +105,31 @@ class Suggestion:
     ei: float
     mean: list[float]  # per objective, in the minimised (sign-adjusted) units
     sd: list[float]
+    feasible_p: float | None = None  # probability that all constraints hold; None = no constraints
+
+
+def feasibility(models: Sequence[GP], xs: np.ndarray) -> np.ndarray:
+    """Probability that every constraint holds (g <= 0), constraints taken as independent."""
+    p = np.ones(len(xs))
+    for gp in models:
+        mean, sd = gp.predict(xs)
+        p *= norm.cdf(-mean / sd)
+    return p
 
 
 def suggest(x: np.ndarray, y: np.ndarray, q: int, seed: int = 1,
-            valid: Callable[[np.ndarray], bool] | None = None) -> list[Suggestion]:
-    """q new points in [0, 1]^d for observations x (n, d) and objectives y (n, m), all minimised."""
+            valid: Callable[[np.ndarray], bool] | None = None,
+            g: np.ndarray | None = None) -> list[Suggestion]:
+    """q new points in [0, 1]^d for observations x (n, d) and objectives y (n, m), all minimised;
+    g (n, k): constraint margins of the observations, <= 0 where a constraint holds."""
     rng = np.random.default_rng(seed)
     n, d = x.shape
     m = y.shape[1]
     lo, hi = y.min(0), y.max(0)
     span = np.where(hi > lo, hi - lo, 1.0)
     models = [GP.fit(x, y[:, j], rng) for j in range(m)]  # for the predictions shown
+    cons = [GP.fit(x, g[:, j], rng) for j in range(g.shape[1])] if g is not None and g.size else []
+    ok = (g <= 0).all(1) if cons else np.ones(n, bool)
     xs, ys = x.copy(), (y - lo) / span  # scaled objectives, grown with believed points
     out: list[Suggestion] = []
     for _ in range(q):
@@ -122,14 +139,21 @@ def suggest(x: np.ndarray, y: np.ndarray, q: int, seed: int = 1,
             w = rng.dirichlet(np.ones(m))
             s = (ys * w).max(1) + 0.05 * (ys @ w)
         gp = GP.fit(xs, s, rng)
-        best = float(s[:n].min())
+        # incumbent: the best feasible observation (believed points count as feasible: they
+        # were chosen as probably feasible); none feasible yet -> look for feasibility only
+        known = np.r_[ok, np.ones(len(xs) - n, bool)]
+        best = float(s[known].min()) if known[:n].any() else None
+
+        def acq(p: np.ndarray, gp: GP = gp, best: float | None = best) -> np.ndarray:
+            pf = feasibility(cons, p) if cons else 1.0
+            return pf if best is None else expected_improvement(*gp.predict(p), best) * pf
+
         cand = rng.random((N_CANDIDATES, d))
-        mean, sd = gp.predict(cand)
-        ei = expected_improvement(mean, sd, best)
+        ei = acq(cand)
         # refine the most promising candidates locally
         for i in np.argsort(-ei)[:5]:
-            r = minimize(lambda p, gp=gp, best=best: -float(expected_improvement(*gp.predict(p[None]), best)[0]),
-                         cand[i], method="L-BFGS-B", bounds=[(0.0, 1.0)] * d)
+            r = minimize(lambda p: -float(acq(p[None])[0]), cand[i], method="L-BFGS-B",
+                         bounds=[(0.0, 1.0)] * d)
             cand = np.vstack([cand, r.x])
             ei = np.append(ei, -r.fun)
         gap = np.sqrt(((cand[:, None, :] - xs[None, :, :]) ** 2).sum(-1)).min(1)
@@ -146,7 +170,8 @@ def suggest(x: np.ndarray, y: np.ndarray, q: int, seed: int = 1,
         p = cand[chosen]
         preds = [mdl.predict(p[None]) for mdl in models]
         out.append(Suggestion(p, float(ei[chosen]), [float(mu[0]) for mu, _ in preds],
-                              [float(sd[0]) for _, sd in preds]))
+                              [float(sd[0]) for _, sd in preds],
+                              float(feasibility(cons, p[None])[0]) if cons else None))
         believed = (np.array([mu[0] for mu, _ in preds]) - lo) / span
         xs, ys = np.vstack([xs, p]), np.vstack([ys, believed])
     return out

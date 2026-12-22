@@ -10,6 +10,7 @@
 - **Fix: a job the scheduler has forgotten was waited for forever** (Slurm without accounting, PBS without job history, after the API was down for a while). That also blocked changing the cluster and its idle stop. After 2 minutes the run now takes in the results and is judged by them and the job's log. Cancelling such a job is no error any more.
 - **Fix: cancelling a run while it was submitted left its job on the cluster.** The job is now cancelled as soon as its ID is known.
 - **Fix: a failed copy of the results looked like a job without results.** The copy is tried again for about 20 minutes, then the run ends as ERROR and says where the results are.
+- **Constraints on results in studies** (migration 0020): a study can limit result KPIs, e.g. maximum stress ≤ 200 MPa or tip deflection ≤ 2 mm (`constraints: [{kpi, op "<=" | ">=", value}]` in `POST/PATCH /api/studies`, the Studies page, the chat and MCP tools `create_study` and `set_study_constraints`). Only runs that meet all constraints count as the best design, form the Pareto front, and are refined around; `rank_runs` lists them first and names what the others break. `suggest` models each constrained KPI and multiplies the expected improvement by the probability that a design meets the limits; its approval card and preview show that probability. Changing the limits re-judges the existing runs without new ones.
 - **Fetch results again** on the page of a FAILED or ERROR run (`POST /api/runs/{id}/refetch`): follows and evaluates the same job again, without a new one. This also works for runs from before this version, as long as the job directory is still on the cluster.
 
 **日本語**
@@ -20,6 +21,7 @@
 - **修正：スケジューラが忘れたジョブを、いつまでも待っていた**（アカウンティングのない Slurm や、ジョブ履歴のない PBS で、API がしばらく止まっていた後など）。クラスタの設定変更やアイドル停止もできなくなっていた。2 分たったら結果を取り込み、結果とジョブのログから成否を決める。そのようなジョブのキャンセルもエラーにならない。
 - **修正：投入中のランをキャンセルすると、ジョブがクラスタに残っていた。** ジョブの ID が分かりしだい、クラスタ側でもキャンセルする。
 - **修正：結果の転送に失敗すると、結果のないジョブとして扱っていた。** 約 20 分のあいだ転送をやり直し、それでもだめなら ERROR にして、結果の場所を示す。
+- **スタディで結果の制約を指定できる**（マイグレーション 0020）。最大応力 ≤ 200 MPa や先端変位 ≤ 2 mm のように、結果 KPI に上限・下限を付ける（`POST/PATCH /api/studies` の `constraints: [{kpi, op "<=" か ">=", value}]`、スタディの画面、チャットと MCP のツール `create_study` と `set_study_constraints`）。すべての制約を満たすランだけが、最良の設計、パレート前線、refine の中心になる。`rank_runs` は満たすランを先に並べ、満たさないランにはどの制約をどれだけ外れたかを付ける。`suggest` は制約の KPI ごとにモデルを作り、期待改善量に制約を満たす確率を掛けて設計を選ぶ。その確率は承認カードとプレビューに出る。制約を変えると、既存のランが新しい制約で判定し直される（新しいランは要らない）。
 - FAILED か ERROR のランの画面に **Fetch results again** を追加（`POST /api/runs/{id}/refetch`）。新しいジョブは投入せず、同じジョブを追い直して評価する。クラスタにジョブのディレクトリが残っていれば、このバージョンより前のランにも使える。
 
 ## 0.8.0 — Personal terminal accounts and Microsoft Entra ID

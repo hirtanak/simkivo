@@ -67,6 +67,7 @@ export class MockApi {
       failed: rs.filter((r) => r.state === "FAILED").length, active: 0, best: null });
     const max = (s.budget as { max_runs?: number } | null)?.max_runs ?? this.maxRuns;
     return { ...s, ...counts(runs), objectives: ["absorbed_energy_J", "peak_force_kN"], objectives_set: false,
+      constraints: s.constraints ?? [],
       baseline_run_id: s.baseline_run_id ?? null, description: s.description ?? "", status: s.status ?? "active",
       trials_count: s.trials.length, trial_seq: Object.fromEntries(s.trials.map((t) => [t.id, t.seq])),
       budget: { max_cost_usd: 100, max_runs: max, custom: !!s.budget, runs: runs.length, spent_usd: 0,

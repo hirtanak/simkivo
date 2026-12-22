@@ -5,7 +5,8 @@ import { api, useJson, type Cluster, type Estimate, type JsonSchema, type Produc
 import { fmt } from "@/lib/format";
 
 type Kind = "doe" | "manual" | "refine" | "suggest" | "surrogate";
-/** suggest / surrogate: per design and objective [mean, standard deviation], plus "ei" */
+/** suggest / surrogate: per design and objective [mean, standard deviation], plus "ei" and, with
+ *  constraints, "feasible_p" (probability that the design meets them) */
 type Predictions = Record<string, [number, number] | number>[];
 interface Plan {
   designs: Record<string, unknown>[];
@@ -235,7 +236,9 @@ export default function TrialForm({ study, product, trials, runs, parentId, pres
             <table className="data" style={{ width: "auto", minWidth: 240 }}>
               <thead><tr><th className="num">#</th>{designCols.map((k) => <th key={k} className="num">{k}</th>)}
                 {(plan.spec.objectives ?? []).filter(() => plan.spec.predictions).map((o) => (
-                  <th key={o} className="num" title="model prediction: mean ± standard deviation">{o} (predicted)</th>))}</tr></thead>
+                  <th key={o} className="num" title="model prediction: mean ± standard deviation">{o} (predicted)</th>))}
+                {plan.spec.predictions?.some((p) => typeof p.feasible_p === "number") && (
+                  <th className="num" title="predicted probability that the design meets the study's constraints">P(meets constraints)</th>)}</tr></thead>
               <tbody>
                 {plan.designs.map((d, i) => (
                   <tr key={i}><td className="num">D{String(i + 1).padStart(2, "0")}</td>
@@ -243,7 +246,10 @@ export default function TrialForm({ study, product, trials, runs, parentId, pres
                     {(plan.spec.objectives ?? []).filter(() => plan.spec.predictions).map((o) => {
                       const p = plan.spec.predictions?.[i]?.[o] as [number, number] | undefined;
                       return <td key={o} className="num">{p ? `${fmt(p[0])} ± ${fmt(p[1])}` : "–"}</td>;
-                    })}</tr>
+                    })}
+                    {plan.spec.predictions?.some((p) => typeof p.feasible_p === "number") && (
+                      <td className="num">{typeof plan.spec.predictions[i]?.feasible_p === "number"
+                        ? `${Math.round((plan.spec.predictions[i].feasible_p as number) * 100)} %` : "–"}</td>)}</tr>
                 ))}
               </tbody>
             </table>

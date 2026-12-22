@@ -1,7 +1,9 @@
 """Ranking and Pareto fronts over run KPIs, honouring each KPI's direction.
 
 `better` per KPI is "lower", "higher" or "none" (a diagnostic such as the cell count: shown, never
-optimised). The dashboard's `lib/study.ts` implements the same definitions.
+optimised). A study's constraints ({kpi, op "<=" | ">=", value}) limit KPIs of the results (e.g.
+stress <= 200 MPa); only runs that satisfy all of them are candidates for the best design or the
+front. The dashboard's `lib/study.ts` implements the same definitions.
 """
 
 from __future__ import annotations
@@ -39,6 +41,34 @@ def pareto(items: Sequence[Kpis], objectives: Mapping[str, str]) -> list[int]:
              if not any(all(x <= y for x, y in zip(vals[j], vals[i], strict=True)) and vals[j] != vals[i]
                         for j in have if j != i)]
     return sorted(front, key=lambda i: vals[i][0])
+
+
+OPS = ("<=", ">=")
+
+
+def violations(kpis: Kpis, constraints: Sequence[Mapping[str, Any]]) -> list[dict] | None:
+    """The constraints ({kpi, op, value}) a run breaks, each with its KPI value and the amount
+    (`by`, in the KPI's unit); [] = feasible; None = unknown (a constrained KPI is missing)."""
+    out = []
+    for c in constraints:
+        v = kpis.get(c["kpi"])
+        if not _num(v):
+            return None
+        by = v - c["value"] if c["op"] == "<=" else c["value"] - v
+        if by > 0:
+            out.append({"kpi": c["kpi"], "op": c["op"], "value": c["value"], "actual": v, "by": by})
+    return out
+
+
+def feasible(kpis: Kpis, constraints: Sequence[Mapping[str, Any]]) -> bool:
+    """Every constraint holds (a run with a missing constrained KPI is not feasible)."""
+    return violations(kpis, constraints) == []
+
+
+def constraint_margin(kpis: Kpis, c: Mapping[str, Any]) -> float:
+    """<= 0 where the constraint holds, scaled by the limit (for models of the constraint)."""
+    v = kpis[c["kpi"]] - c["value"] if c["op"] == "<=" else c["value"] - kpis[c["kpi"]]
+    return v / (abs(c["value"]) or 1.0)
 
 
 def change_pct(value: Any, base: Any) -> float | None:

@@ -59,6 +59,9 @@ export default function RunDetailView() {
   // (a chain always continues from its newest run)
   // browser terminal: enabled for this login, on this run's (cloud) cluster, once it has a job directory
   const shell = !!termCfg?.clusters.includes(run.cluster) && !!run.workdir;
+  // terminals as personal accounts: this login must have registered one on the Clusters page
+  const account = termCfg?.accounts?.[run.cluster];
+  const noAccount = !!account?.personal && !account.verified;
   const canResume = !!product?.resumable && run.state !== "COMPLETED" && !!run.job_id && terminal
     && !followUps.some((r) => r.restart_mode === "resume");
   async function remove() {
@@ -94,10 +97,12 @@ export default function RunDetailView() {
                     onClick={() => setRestarting("retry")} title="Build a fresh case and run it again">Retry…</button>)}
           {terminal && <button onClick={remove}>Delete</button>}
           {shell && (
-            <button title="Open a shell in this run's job directory on the scheduler node (new tab, recorded)"
+            <button disabled={noAccount}
+                    title={noAccount ? "Register and test your account on this cluster on the Clusters page first"
+                      : "Open a shell in this run's job directory on the scheduler node (new tab, recorded)"}
                     onClick={() => openTerminal(run.cluster, run.id)}>Terminal</button>)}
           {shell && run.state === "RUNNING" && !termCfg?.no_compute?.includes(run.cluster) && (
-            <button title="Open a shell on the first compute node of the running job (new tab, recorded)"
+            <button disabled={noAccount} title="Open a shell on the first compute node of the running job (new tab, recorded)"
                     onClick={() => openTerminal(run.cluster, run.id, "compute")}>Terminal on compute node</button>)}
           <Link className="btn" href={`/chat?run=${run.id}`}>Ask in chat</Link>
           <Link className="btn" href={`/runs/new`}>New run</Link>

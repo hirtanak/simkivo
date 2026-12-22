@@ -20,4 +20,5 @@ uv run simkivo --config examples/clusters.yaml check dev-slurm
 - Lower `cpus` and `mem_limit` in `compose.yaml` if Docker has less than 12 CPUs / 8 GB.
 - Crash samples need the OpenCourant release under `solvers/dist/` (see `solvers/README.md`).
 - SSH accepts keys only (password login is disabled). Each Slurm image gets its own random munge key. The ports are bound to 127.0.0.1.
+- Both images also have the accounts `alice` and `bob`, for personal terminal accounts. `uv run python infra/dev-cluster/check_terminal_accounts.py` checks on Slurm that each reaches only their own account and runs.
 - If you change `ClusterName` in `slurm/slurm.conf`, Slurm refuses to start with the old saved state; delete `clustername` in the `slurm-state` volume.

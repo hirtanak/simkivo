@@ -13,10 +13,12 @@ export default function TerminalView() {
   const cluster = q.get("cluster") ?? "";
   const runId = q.get("run");
   const node = q.get("node") === "compute" ? "compute" : "scheduler";
+  const adminShell = q.get("admin") === "1";
   const box = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<State>("starting");
   const [detail, setDetail] = useState("");
   const [title, setTitle] = useState(cluster);
+  const [account, setAccount] = useState("");
   const [warning, setWarning] = useState("");
   const [stopped, setStopped] = useState(false);
   const [since, setSince] = useState<number | null>(null);
@@ -54,7 +56,7 @@ export default function TerminalView() {
       let ticket: TerminalTicket;
       try {
         ticket = await api<TerminalTicket>("/terminal/tickets", {
-          method: "POST", body: JSON.stringify({ cluster, run_id: runId, node }),
+          method: "POST", body: JSON.stringify({ cluster, run_id: runId, node, ...(adminShell ? { admin_shell: true } : {}) }),
         });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -64,6 +66,7 @@ export default function TerminalView() {
       }
       if (disposed) return;
       setTitle(ticket.title);
+      setAccount(ticket.user);
       setState("connecting");
       const sock = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/terminal/ws?ticket=${encodeURIComponent(ticket.ticket)}`);
       sock.binaryType = "arraybuffer";
@@ -98,7 +101,7 @@ export default function TerminalView() {
       cleanup.push(() => { input.dispose(); observer.disconnect(); sock.close(); });
     })();
     return () => { disposed = true; cleanup.forEach((f) => f()); ws.current = null; };
-  }, [cluster, runId, node, attempt]);
+  }, [cluster, runId, node, adminShell, attempt]);
 
   const disconnect = useCallback(() => {
     ws.current?.send(JSON.stringify({ type: "close" }));
@@ -118,7 +121,7 @@ export default function TerminalView() {
     <div className="terminal-page">
       <div className="terminal-bar">
         <b>{title || "Terminal"}</b>
-        <span className="muted">{node === "compute" ? "compute node" : "scheduler"}</span>
+        <span className="muted">{node === "compute" ? "compute node" : "scheduler"}{account && ` · as ${account}`}</span>
         <span className={state === "error" ? "error" : state === "connected" ? undefined : "secondary"}>
           {state === "starting" ? "checking…" : state === "connecting" ? `connecting to ${detail || "the cluster"}…`
             : state === "connected" ? `connected · ${detail} · ${hms}` : detail}

@@ -50,6 +50,8 @@ jobs:
           done
       - name: Crash box on Slurm (OpenCourant)
         run: uv run python examples/p2_crashbox.py --cluster dev-slurm --only plain --ntasks 2
+      - name: Terminals as personal accounts (two people, Slurm)
+        run: uv run python infra/dev-cluster/check_terminal_accounts.py
       - name: motorBike on PBS (OpenFOAM, 20 iterations)
         run: |
           # single quotes on purpose: the variables expand in the job script on the cluster

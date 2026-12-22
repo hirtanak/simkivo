@@ -78,7 +78,9 @@ jobs:
       - name: Python dependencies (pip-audit)
         run: |
           uv export --locked --no-hashes --no-emit-workspace --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
-          uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --progress-spinner off
+          # Pillow, ImageMath division (not used here): no fixed release yet; remove with the upgrade
+          uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --progress-spinner off \
+            --ignore-vuln CVE-2026-137940
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22

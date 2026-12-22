@@ -242,7 +242,7 @@ SIMKIVO_OIDC_ALLOWED_ROLES=Simkivo.User
 SIMKIVO_OIDC_ADMIN_ROLES=Simkivo.Admin
 ```
 
-Simkivo may stay on a private network: Entra ID never connects to it, only the browser is sent back. Do not limit sign-in by email domain here: Entra ID's `email` can be missing or changed.
+Simkivo may stay on a private network: Entra ID never connects to it, only the browser is sent back. Always set `SIMKIVO_OIDC_ALLOWED_ROLES`, and do not rely on **Assignment required** alone: in our test an account whose assignments had just been removed still got through Entra ID, and only this setting stopped it. Do not limit sign-in by email domain here: Entra ID's `email` can be missing or changed.
 
 ## 6. Installation from scratch
 

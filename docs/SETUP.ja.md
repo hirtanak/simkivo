@@ -248,7 +248,7 @@ SIMKIVO_OIDC_ALLOWED_ROLES=Simkivo.User
 SIMKIVO_OIDC_ADMIN_ROLES=Simkivo.Admin
 ```
 
-Simkivo は社内ネットワークの中だけで構いません。Entra ID から Simkivo へは接続せず、ブラウザが戻されるだけです。Entra ID ではメールのドメインで制限しないでください。`email` はないことも、変わることもあります。
+Simkivo は社内ネットワークの中だけで構いません。Entra ID から Simkivo へは接続せず、ブラウザが戻されるだけです。`SIMKIVO_OIDC_ALLOWED_ROLES` は必ず設定し、**割り当てが必要ですか** だけに頼らないでください。確認したときは、割り当てを外した直後のアカウントが Entra ID を通り、この設定だけで止まりました。Entra ID ではメールのドメインで制限しないでください。`email` はないことも、変わることもあります。
 
 ## 6. ゼロからのインストール
 

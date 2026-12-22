@@ -8,6 +8,7 @@
 |---|---|---|---|---|
 | Crash（陽解法） | **OpenCourant**（OpenRadioss のコミュニティ継続版） | `latest-20261011`（commit `cb760c2`） | AGPL-3.0 | GitHub Releases（`OpenCourant_linux64.zip` / `linuxa64.zip`、sha256 で検証） |
 | CFD | **OpenFOAM**（openfoam.com） | v2606 | GPL-3.0 | apt `openfoam2606-default`（dl.openfoam.com, jammy arm64/amd64） |
+| CFD の形状最適化 | **SU2**。`SU2_CFD_AD`（離散随伴）、`SU2_DEF`、`SU2_DOT_AD`、`shape_optimization.py` と専用の Open MPI 5 を含む | 8.5.0 | LGPL-2.1 | conda-forge。`su2/install.sh` が micromamba `2.10.0-0`（sha256 で検証）で入れる |
 | 構造（トラスの寸法最適化） | **CalculiX** `ccx`。製品 `truss_sizing` の最適化に使う Python 3.12、numpy、scipy を同梱 | 2.24 | GPL-2.0-or-later | conda-forge。`calculix/install.sh` が micromamba `2.10.0-0`（sha256 で検証）で入れる |
 
 ## OpenRadioss について（2026-12 時点）
@@ -24,6 +25,7 @@
 simkivo deploy-solvers onprem-hpc                 # openfoam/ と opencourant/ のラッパーを solvers_root にコピー
 simkivo deploy-solvers onprem-hpc --opencourant   # さらに OpenCourant をクラスタ上でダウンロードして展開
 simkivo deploy-solvers onprem-hpc --calculix      # さらに CalculiX と Python を入れる（conda-forge、約 400 MB、root 不要）
+simkivo deploy-solvers onprem-hpc --su2           # さらに SU2 と Open MPI を入れる（conda-forge、約 700 MB、root 不要）
 simkivo check onprem-hpc                          # 接続・スケジューラ・キュー・作業領域・ソルバー・MPI を診断
 ```
 

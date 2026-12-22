@@ -8,6 +8,7 @@ Solver wrappers that the job scripts call on the clusters. Job scripts find them
 |---|---|---|---|---|
 | Crash (explicit) | **OpenCourant**, community continuation of OpenRadioss | `latest-20261011` (commit `cb760c2`) | AGPL-3.0 | GitHub Releases (`OpenCourant_linux64.zip` / `linuxa64.zip`), checked by SHA-256 |
 | CFD | **OpenFOAM** (openfoam.com) | v2606 | GPL-3.0 | e.g. apt `openfoam2606-default` from dl.openfoam.com |
+| CFD shape optimisation | **SU2** with `SU2_CFD_AD` (discrete adjoint), `SU2_DEF`, `SU2_DOT_AD`, `shape_optimization.py` and its own Open MPI 5 | 8.5.0 | LGPL-2.1 | conda-forge, installed with micromamba `2.10.0-0` (checked by SHA-256) by `su2/install.sh` |
 | Structure (truss sizing) | **CalculiX** `ccx`, with Python 3.12, numpy and scipy for the optimiser of the `truss_sizing` product | 2.24 | GPL-2.0-or-later | conda-forge, installed with micromamba `2.10.0-0` (checked by SHA-256) by `calculix/install.sh` |
 
 ## OpenCourant
@@ -21,6 +22,7 @@ Solver wrappers that the job scripts call on the clusters. Job scripts find them
 simkivo deploy-solvers CLUSTER                 # copy openfoam/ and opencourant/ to solvers_root
 simkivo deploy-solvers CLUSTER --opencourant   # also download and unpack OpenCourant on the cluster
 simkivo deploy-solvers CLUSTER --calculix      # also install CalculiX + Python (conda-forge, ~400 MB, no root)
+simkivo deploy-solvers CLUSTER --su2           # also install SU2 + Open MPI (conda-forge, ~700 MB, no root)
 simkivo check CLUSTER                          # connection, scheduler, queue, workdir, solvers, MPI
 ```
 

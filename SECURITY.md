@@ -4,7 +4,7 @@
 
 Please **do not open a public issue** for security problems. Use GitHub's private vulnerability reporting instead: the repository's **Security** tab → **Report a vulnerability**. Include the affected version, how to reproduce it and the impact you expect. You will get a reply as soon as possible. This is a personal project, so there is no guaranteed response time.
 
-Only the latest release (currently 0.2.x) receives fixes.
+Only the latest release (currently 0.8.x) receives fixes.
 
 ## Security model
 
@@ -34,7 +34,7 @@ Known limitations: clusters are open to every signed-in user until they are rest
 
 セキュリティの問題は、**公開の Issue には書かないでください**。GitHub の非公開の脆弱性報告を使ってください（リポジトリの **Security** タブ → **Report a vulnerability**）。影響するバージョン、再現手順、想定される影響を書いてください。できるだけ早く返信しますが、個人のプロジェクトなので、返信までの期間は保証できません。
 
-修正の対象は最新のリリース（現在は 0.2.x）だけです。
+修正の対象は最新のリリース（現在は 0.8.x）だけです。
 
 ## セキュリティの考え方
 

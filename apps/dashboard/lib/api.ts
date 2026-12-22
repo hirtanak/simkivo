@@ -143,7 +143,11 @@ export interface TerminalConfig {
   can_be_personal?: string[];
 }
 /** Whether a cluster's terminals open as each person's own account, and yours there. */
-export interface TerminalAccountInfo { personal: boolean; linux_user: string | null; verified: boolean }
+export interface TerminalAccountInfo {
+  personal: boolean; linux_user: string | null; verified: boolean;
+  /** Simkivo makes the account itself (clusters it created in a cloud) */
+  automatic?: boolean; setting_up?: boolean; setup_error?: string | null;
+}
 export interface TerminalTicket { ticket: string; title: string; node: string; host: string; user: string }
 export interface TerminalSessionInfo {
   id: string; cluster: string; run_id: string | null; node: string; host: string; client_ip: string | null;

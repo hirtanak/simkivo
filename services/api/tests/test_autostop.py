@@ -26,6 +26,15 @@ class Provider:
         self.st = ClusterState.STOPPED
 
 
+class Adapter:
+    jobs = 0
+
+    async def jobs_in_queue(self):
+        if self.jobs is None:
+            raise RuntimeError("squeue: slurmctld does not answer")
+        return self.jobs
+
+
 def setup(tmp_path, created_ago_min=120):
     db = Database(f"sqlite:///{tmp_path / 'a.db'}")
     config = Config(clusters={"cloud1": ClusterConfig.model_validate(CLOUD),
@@ -36,7 +45,8 @@ def setup(tmp_path, created_ago_min=120):
                             created_at=datetime.now(UTC) - timedelta(minutes=created_ago_min)))
         s.commit()
     prov = Provider()
-    runner = NS(cluster=lambda name: NS(provider=prov))
+    adapter = Adapter()
+    runner = NS(cluster=lambda name: NS(provider=prov, adapter=adapter), adapter=adapter)
     events = []
     broker = Broker()
     broker.publish = events.append
@@ -78,3 +88,25 @@ async def test_new_or_started_cluster_is_not_stopped_at_once(tmp_path):
     a2.touch("cloud1")  # started by hand just now
     await a2.tick()
     assert prov2.stops == 0
+
+
+async def test_peoples_own_jobs_keep_the_cluster_up(tmp_path):
+    a, _, prov, _ = setup(tmp_path)
+    a.runner.adapter.jobs = 2  # submitted with sbatch in a terminal
+    await a.tick()
+    assert prov.stops == 0 and a.status("cloud1")["stops_in_minutes"] >= 29
+    a.touched.clear()
+    a.runner.adapter.jobs = 0
+    await a.tick()
+    assert prov.stops == 1
+
+
+async def test_a_scheduler_that_never_answers_does_not_keep_nodes_for_ever(tmp_path):
+    a, _, prov, _ = setup(tmp_path)
+    a.runner.adapter.jobs = None
+    a.max_queue_failures = 3
+    for _ in range(2):
+        await a.tick()
+    assert prov.stops == 0
+    await a.tick()
+    assert prov.stops == 1

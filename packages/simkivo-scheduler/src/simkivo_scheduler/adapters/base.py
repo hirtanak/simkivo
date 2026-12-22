@@ -90,6 +90,10 @@ class SchedulerAdapter(ABC):
     @abstractmethod
     async def cancel(self, job_id: str) -> None: ...
 
+    async def jobs_in_queue(self) -> int:
+        """Jobs of anyone that are running or waiting for nodes (not those held for good)."""
+        raise NotImplementedError(f"{self.kind} cannot list its queue here")
+
     def array_element(self, array_id: str, index: int) -> str:
         """The job id of one element of a job array, as the scheduler names it."""
         raise NotImplementedError(f"{self.kind} has no job arrays here")

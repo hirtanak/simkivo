@@ -1,5 +1,6 @@
 """Idle stop for cloud clusters: a cluster with `auto_stop_idle_minutes` is stopped (its nodes
-deallocated by the provider) after that long without a Simkivo run queued or running on it.
+deallocated by the provider) after that long without a Simkivo run queued or running on it. Before
+it stops, its scheduler is asked too: people may have submitted jobs of their own in a terminal.
 
 The cluster's state is read from the provider at most every `recheck_s` (an SSH round trip to the
 CycleCloud VM), and also kept for the Clusters page, which warns about clusters left running.
@@ -31,12 +32,15 @@ class Seen:
 
 class AutoStop:
     def __init__(self, db: Database, config: Any, runner: Any, broker: Broker,
-                 every_s: float = 60, recheck_s: float = 600) -> None:
+                 every_s: float = 60, recheck_s: float = 600, max_queue_failures: int = 10) -> None:
         self.db, self.config, self.runner, self.broker = db, config, runner, broker
         self.every_s, self.recheck_s = every_s, recheck_s
         self.seen: dict[str, Seen] = {}
         # manual starts and registrations count as activity (a new cluster has no runs yet)
         self.touched: dict[str, datetime] = {}
+        # a scheduler that never answers must not keep nodes running (and billed) for ever
+        self.max_queue_failures = max_queue_failures
+        self._queue_failures: dict[str, int] = {}
         self._task: asyncio.Task | None = None
 
     def touch(self, name: str) -> None:
@@ -80,6 +84,22 @@ class AutoStop:
                 "idle_minutes": idle, "auto_stop_idle_minutes": cfg.auto_stop_idle_minutes,
                 "stops_in_minutes": stop_in}
 
+    async def _has_jobs(self, name: str) -> bool:
+        """Does anyone have a job on the cluster? True while its scheduler does not answer, for the
+        first `max_queue_failures` checks."""
+        try:
+            n = await asyncio.wait_for(self.runner.cluster(name).adapter.jobs_in_queue(), 60)
+        except Exception as e:  # noqa: BLE001 - asked again at the next check
+            failures = self._queue_failures[name] = self._queue_failures.get(name, 0) + 1
+            log.warning("idle stop of %s: could not read its queue (%s of %s): %s", name, failures,
+                        self.max_queue_failures, str(e)[:200])
+            return failures < self.max_queue_failures
+        self._queue_failures.pop(name, None)
+        if n:
+            log.info("cluster %s has %s jobs in its queue: not stopping it", name, n)
+            self.touch(name)
+        return n > 0
+
     async def _loop(self) -> None:
         while True:
             await asyncio.sleep(self.every_s)
@@ -108,7 +128,8 @@ class AutoStop:
                 self.seen[name] = Seen("UNKNOWN", now, str(e)[:200])
                 continue
             self.seen[name] = Seen(str(state), now)
-            if idle_long and state == ClusterState.READY:
+            if idle_long and state == ClusterState.READY and not await self._has_jobs(name):
+                self._queue_failures.pop(name, None)
                 log.info("cluster %s idle for %s min: stopping", name, limit)
                 try:
                     await self.runner.cluster(name).provider.stop()

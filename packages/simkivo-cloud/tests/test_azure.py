@@ -224,7 +224,7 @@ async def test_create_cluster_registers_ssh_through_the_cyclecloud_vm(prov, tmp_
     assert params["MaxHPCExecuteNodeCount"] == 0 and "HPCUseLowPrio" not in params
     assert params["SchedulerMachineType"] == "Standard_D4as_v7"
     # OpenFOAM comes with the simkivo cluster-init project, uploaded to the locker first
-    init = params["HTCClusterInitSpecs"]["simkivo:default:1.0.3"]
+    init = params["HTCClusterInitSpecs"]["simkivo:default:1.0.4"]
     assert init["Project"] == "simkivo" and init["Locker"] == "azure-storage"
     assert params["SchedulerClusterInitSpecs"] == params["HTCClusterInitSpecs"]
     upload = next(i for i, c in enumerate(cc.commands) if "project upload azure-storage" in c)
@@ -232,6 +232,7 @@ async def test_create_cluster_registers_ssh_through_the_cyclecloud_vm(prov, tmp_
     script = next(v for k, v in cc.files.items() if k.endswith("10-openfoam.sh"))
     assert "openfoam2606-default" in script and "signed-by=" in script
     assert "openmpi-bin libopenmpi-dev" in script  # the HPC images only pretend to have them
+    assert sum(k.endswith("specs/base/cluster-init/scripts/05-python.sh") for k in cc.files) == 1
     assert "get-pip.py" in next(v for k, v in cc.files.items() if k.endswith("05-python.sh"))
     assert init["Order"] < 10000  # before the Slurm project, which needs that pip
     assert out["config"]["defaults"] == {"queue": "htc"} and "modules" not in out["config"]
@@ -481,10 +482,12 @@ def test_openfoam_cluster_init_is_optional(prov):
     srv = {"region": "japaneast", "compute_subnet_id": "/s"}
     off = p._cluster_params(srv, ClusterSpec(install_openfoam=False, scheduler_vm_size="A",
                                              compute_vm_size="B"), 4)
-    assert not any(k.endswith("ClusterInitSpecs") for k in off)
+    # without OpenFOAM the nodes still need pip for Python 3.11, or Slurm's own setup fails
+    assert set(off["SchedulerClusterInitSpecs"]) == set(off["HTCClusterInitSpecs"]) == {"simkivo:base:1.0.4"}
+    assert set(azmod.PROJECT_SPECS["base"]) == {"05-python.sh", "06-acl.sh"}
     pbs = p._cluster_params(srv, ClusterSpec(scheduler="pbs", scheduler_vm_size="A",
                                              compute_vm_size="B"), 4)
-    assert set(pbs["ExecuteClusterInitSpecs"]) == {"simkivo:default:1.0.3"}
+    assert set(pbs["ExecuteClusterInitSpecs"]) == {"simkivo:default:1.0.4"}
     assert pbs["serverClusterInitSpecs"] == pbs["ExecuteClusterInitSpecs"]
 
 
@@ -545,7 +548,7 @@ async def test_node_image_is_built_in_a_gallery_and_used_by_new_clusters(prov, t
         "vm create", "vm deallocate", "vm generalize", "sig image-version create", "vm delete")]
     assert order == sorted(order)  # built, captured, then the build VM goes
     node = next(s for s in FakeSSH.sessions if s.kw.get("host") == "10.40.1.9")
-    assert node.inputs[:2] == [azmod.PYTHON_INIT, azmod.OPENFOAM_INIT]
+    assert node.inputs[:3] == [azmod.PYTHON_INIT, azmod.ACL_INIT, azmod.OPENFOAM_INIT]
     assert any("waagent -deprovision+user" in c for c in node.commands)
 
     from simkivo_cloud.azure import ClusterSpec, cluster_image

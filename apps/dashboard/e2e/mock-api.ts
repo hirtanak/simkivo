@@ -155,6 +155,12 @@ export class MockApi {
     }
     if ((g = m(/^\/terminal\/accounts\/([\w-]+)(\/test)?$/))) {
       const acc = (this.terminal.accounts as Record<string, Json>)[g[1]];
+      if (acc.automatic) {  // Simkivo makes it: ready at the second look
+        if (method === "PUT") acc.setting_up = true;
+        else if (method === "DELETE") Object.assign(acc, { linux_user: null, verified: false });
+        else if (acc.setting_up) Object.assign(acc, { setting_up: false, linux_user: "alice", verified: true });
+        return ok({ ...acc, authorized_keys: null });
+      }
       if (method === "PUT") Object.assign(acc, { linux_user: body.linux_user, verified: false });
       if (method === "POST") {
         if (!this.keyInstalled) return ok({ detail: "ssh alice@login.example:22 failed: Permission denied. Add the line shown" }, 409);

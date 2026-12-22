@@ -273,7 +273,7 @@ class TerminalTicket(BaseModel):
 
 
 class TerminalAccountIn(BaseModel):
-    linux_user: str = Field(min_length=1, max_length=64)
+    linux_user: str | None = Field(None, max_length=64)  # None: Simkivo makes it (cloud clusters)
 
 
 class TerminalAccountsIn(BaseModel):
@@ -372,6 +372,9 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                                              app.state.auth, data_dir, cloud=app.state.cloud,
                                              autostop=app.state.autostop)
         app.state.terminal.may_use = app.state.cluster_access.can_use
+        app.state.cloud.on_cluster_created = app.state.terminal.cluster_created
+        app.state.cloud.on_server_deleted = app.state.terminal.logins.forget_server
+        app.state.terminal.start()
 
         def forget_cluster(name: str) -> None:
             app.state.cluster_access.forget(name)
@@ -396,6 +399,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         for t in background:
             t.cancel()
         await chats.close()
+        await app.state.terminal.close()
         await app.state.autostop.close()
         await app.state.cloud.close()
         await runner.close()
@@ -910,10 +914,12 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             raise HTTPException(e.status, str(e)) from e
 
     @app.put("/api/terminal/accounts/{cluster}")
-    def terminal_register(cluster: str, body: TerminalAccountIn, request: Request, user: UserDep) -> dict:
+    async def terminal_register(cluster: str, body: TerminalAccountIn, request: Request,
+                                user: UserDep) -> dict:
+        """Name your account on the cluster; without a name, Simkivo makes one (cloud clusters)."""
         audit_note(request, linux_user=body.linux_user)
         try:
-            return _term(request).register(user, cluster, body.linux_user.strip())
+            return await _term(request).register(user, cluster, (body.linux_user or "").strip() or None)
         except TerminalError as e:
             raise HTTPException(e.status, str(e)) from e
 
@@ -927,7 +933,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
 
     @app.delete("/api/terminal/accounts/{cluster}", status_code=204)
     def terminal_remove_account(cluster: str, request: Request, user: UserDep) -> None:
-        if not _term(request).accounts.remove(user, cluster):
+        if not _term(request).remove_account(user, cluster):
             raise HTTPException(404, "no account registered")
 
     @app.put("/api/clusters/{name}/terminal-accounts")

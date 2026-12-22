@@ -38,6 +38,12 @@ _REASONS = {"TIMEOUT": "walltime", "DEADLINE": "walltime", "OUT_OF_MEMORY": "mem
 _NEVER_RUNS = {"PartitionConfig", "BadConstraints"}
 
 
+# pending jobs that start only after somebody acts: they are no reason to keep nodes running
+_WAITS_FOR_SOMEBODY = _NEVER_RUNS | {
+    "JobHeldUser", "JobHeldAdmin", "DependencyNeverSatisfied", "PartitionNodeLimit",
+    "PartitionTimeLimit", "launch failed requeued held"}
+
+
 def failure_reason(raw: str | None) -> str | None:
     return _REASONS.get(raw.split()[0].rstrip("+").upper()) if raw else None
 
@@ -150,6 +156,12 @@ class SlurmAdapter(SchedulerAdapter):
                 reason=failure_reason(raw),
             )
         return JobStatus(job_id=job_id, state=JobState.UNKNOWN)
+
+    async def jobs_in_queue(self) -> int:
+        out = await self.transport.run("squeue -a -h -o '%T|%r'")
+        rows = [ln.strip().partition("|") for ln in out.stdout.splitlines() if ln.strip()]
+        return sum(1 for state, _, why in rows
+                   if not (state == "PENDING" and why.strip("()") in _WAITS_FOR_SOMEBODY))
 
     def array_element(self, array_id: str, index: int) -> str:
         return f"{array_id}_{index}"  # "123" -> "123_4"

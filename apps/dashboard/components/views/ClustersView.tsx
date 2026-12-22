@@ -602,7 +602,7 @@ function ClusterCard({ c, ops, onChanged, onOperation, onEdit, terminal, term, o
         <div className="row">
           {cloud && manage && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/start`, { method: "POST" }))}>Start</button>}
           {cloud && manage && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/stop`, { method: "POST" }))}>Stop</button>}
-          {terminal && <button title={mine?.personal && !mine.verified ? "Register and test your account under Terminal account first"
+          {terminal && <button title={mine?.personal && !mine.verified ? "Set up your account under Terminal account first"
                                  : "Open a shell on the scheduler node in a new tab (SSH; the session is recorded)"}
                                disabled={mine?.personal && !mine.verified}
                                onClick={() => openTerminal(c.name)}>Terminal</button>}

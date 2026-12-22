@@ -15,6 +15,7 @@ import os
 import time
 import traceback
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -85,6 +86,27 @@ class Operation(Base):
                 "updated_at": _iso(self.updated_at)}
 
 
+@dataclass
+class NodeAccounts:
+    """People's own accounts on one cloud server (`cloud`: on one of its clusters)."""
+
+    prov: CloudProvisioner
+    server: dict[str, Any]
+    cloud: dict[str, Any] | None
+
+    async def names(self) -> set[str]:
+        return await self.prov.account_names(self.server)
+
+    async def allow(self, user: str, public_key: str) -> None:
+        await self.prov.allow_account(self.server, self.cloud, user, public_key)
+
+    async def end(self, user: str) -> None:
+        await self.prov.end_account(self.server, self.cloud, user)
+
+    async def retire(self, user: str) -> None:
+        await self.prov.retire_account(self.server, user)
+
+
 class CloudService:
     def __init__(self, db: Database, registry: ClusterRegistry, broker: Broker, data_dir: Path,
                  loader=load) -> None:
@@ -94,6 +116,8 @@ class CloudService:
         self._load = loader
         self._tasks: dict[str, asyncio.Task] = {}
         self.autostop: Any = None  # set by the app: started clusters count as active
+        self.on_cluster_created: Any = None  # (owner, cluster name), set by the app
+        self.on_server_deleted: Any = None  # (server name), set by the app
         with db.session() as s:  # an API restart stops whatever was running
             for op in s.scalars(select(Operation).where(Operation.state == "running")):
                 op.state, op.error = "interrupted", "the API restarted during this operation"
@@ -257,6 +281,8 @@ class CloudService:
             with self.db.session() as s:
                 s.delete(s.get(CloudServer, name))
                 s.commit()
+            if self.on_server_deleted:
+                self.on_server_deleted(name)
             self.broker.publish({"type": "cloud_server", "name": name, "owner": "*"})
         return self._start(owner, "delete_server", name, work)
 
@@ -280,6 +306,8 @@ class CloudService:
         async def work(progress):
             out = await prov.create_cluster({**srv.record, "name": server_name}, name, spec, progress)
             self.registry.add(name, out["config"], cloud=out["cloud"])
+            if self.on_cluster_created:
+                self.on_cluster_created(owner, name)
             self.broker.publish({"type": "cluster", "name": name, "owner": "*"})
             if deploy and runner is not None:
                 try:
@@ -413,6 +441,23 @@ class CloudService:
         if kh:
             await self.provisioner(srv.kind).trust_host({**srv.record, "name": srv.name}, host,
                                                         Path(kh).expanduser())
+
+    def node_accounts(self, cluster: str) -> NodeAccounts | None:
+        """People's own accounts on a cluster's nodes, if its cloud can make them."""
+        rec = self.registry.record(cluster)
+        if rec is None or not rec.cloud:
+            return None
+        return self.server_accounts(rec.cloud["server"], rec.cloud)
+
+    def server_accounts(self, server: str, cloud: dict | None = None) -> NodeAccounts | None:
+        try:
+            srv = self.server(server)
+            prov = self.provisioner(srv.kind)
+        except (KeyError, ValueError):
+            return None
+        if not prov.node_accounts:
+            return None
+        return NodeAccounts(prov, {**srv.record, "name": srv.name}, cloud)
 
     async def node_problems(self, cluster: str) -> list[str]:
         """Nodes of a cloud cluster that fail to set up ([] for other clusters)."""

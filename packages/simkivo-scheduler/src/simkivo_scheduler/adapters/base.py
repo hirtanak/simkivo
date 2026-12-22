@@ -59,7 +59,9 @@ class SchedulerAdapter(ABC):
         workdir = self.resolve_workdir(spec)
         # Resolve to an absolute path on the remote side (handles ~ and relative roots).
         q = shell_path(workdir)
-        out = await self.transport.run(f"mkdir -p {q} && cd {q} && pwd")
+        # A new directory is for the submitting account only; an existing one keeps its permissions.
+        out = await self.transport.run(f"{{ [ -d {q} ] || {{ mkdir -p {q} && chmod 700 {q}; }}; }} "
+                                       f"&& cd {q} && pwd")
         return out.stdout.strip().splitlines()[-1]
 
     async def submit(self, spec: JobSpec, workdir: str | None = None) -> SubmittedJob:

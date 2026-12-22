@@ -154,10 +154,13 @@ class SSHTransport(Transport):
         known_hosts: str | None = None,
         strict_host_key: bool = True,
         max_channels: int = MAX_CHANNELS,
+        jump_login: tuple[str, str | None] | None = None,
     ) -> None:
+        """`jump_login`: (user, key file or None for the ssh-agent) for the jump host when they are
+        not the target's. The target then gets `key_file` only: no agent, no password."""
         self.host, self.user, self.port = host, user, port
         self.key_file = os.path.expanduser(key_file) if key_file else None
-        self.jump_host = jump_host
+        self.jump_host, self.jump_login = jump_host, jump_login
         self.known_hosts = os.path.expanduser(known_hosts) if known_hosts else ()
         self.strict_host_key = strict_host_key
         self._conn: asyncssh.SSHClientConnection | None = None
@@ -197,14 +200,22 @@ class SSHTransport(Transport):
                 }
                 if self.key_file:
                     opts["client_keys"] = [self.key_file]
+                jump_opts = dict(opts)
+                if self.jump_login:
+                    jkey = self.jump_login[1]
+                    jump_opts.pop("client_keys", None)
+                    if jkey:
+                        jump_opts["client_keys"] = [os.path.expanduser(jkey)]
+                    opts.update(agent_path=None, preferred_auth="publickey")
                 try:
                     if self.jump_host:
                         # the jump host uses the same key and known_hosts as the target (a cloud
                         # cluster's manager VM and its private nodes share both)
                         juser, _, jaddr = self.jump_host.rpartition("@")
                         jhost, _, jport = jaddr.partition(":")
+                        jdefault = self.jump_login[0] if self.jump_login else self.user
                         self._jump = await asyncssh.connect(
-                            jhost, **{**opts, "username": juser or self.user,
+                            jhost, **{**jump_opts, "username": juser or jdefault,
                                       "port": int(jport or 22)})
                         opts["tunnel"] = self._jump
                     self._conn = await asyncssh.connect(self.host, **opts)

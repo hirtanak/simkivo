@@ -45,6 +45,7 @@ export class MockApi {
   /** cluster name -> its access rules (PUT /clusters/{name}/access) */
   access: Record<string, Json> = {};
   operations: Json[] = [];
+  keyInstalled = false;
   terminal: Json = { enabled: false, clusters: [], record_days: 30, idle_minutes: 30, max_hours: 8, open: 0 };
   tokens: Json[] = [];
   audit: Json[] = [];
@@ -148,6 +149,19 @@ export class MockApi {
     if (path === "/operations") return ok(this.operations);
     if (path === "/terminal/config") return ok(this.terminal);
     if (path === "/terminal/sessions") return ok([]);
+    if ((g = m(/^\/clusters\/([\w-]+)\/terminal-accounts$/)) && method === "PUT") {
+      (this.terminal.accounts as Json)[g[1]] = { personal: body.personal, linux_user: null, verified: false };
+      return ok({ personal: body.personal });
+    }
+    if ((g = m(/^\/terminal\/accounts\/([\w-]+)(\/test)?$/))) {
+      const acc = (this.terminal.accounts as Record<string, Json>)[g[1]];
+      if (method === "PUT") Object.assign(acc, { linux_user: body.linux_user, verified: false });
+      if (method === "POST") {
+        if (!this.keyInstalled) return ok({ detail: "ssh alice@login.example:22 failed: Permission denied. Add the line shown" }, 409);
+        acc.verified = true;
+      }
+      return ok({ ...acc, authorized_keys: "restrict,pty ssh-ed25519 AAAAtest simkivo-terminal" });
+    }
     if (path === "/terminal/tickets" && method === "POST") {
       if (body.cluster === "stopped-cc") return ok({ detail: "stopped-cc is not running (STOPPED): start it on the Clusters page first" }, 409);
       return ok({ ticket: "t-1", title: body.run_id ? `${body.cluster} · Box` : body.cluster as string,

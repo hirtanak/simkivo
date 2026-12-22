@@ -1,9 +1,10 @@
 """Browser terminal: an SSH shell on a cloud cluster's scheduler (or a running job's first
 compute node), carried over a WebSocket.
 
-The terminal hands its user the cluster's shared SSH identity (on CycleCloud the admin user,
-who can sudo), so it is off unless SIMKIVO_TERMINAL=on, and only the logins listed in
-SIMKIVO_TERMINAL_USERS may open one. A session starts with a one-time ticket (a POST that needs
+It is off unless SIMKIVO_TERMINAL=on, and only the logins listed in SIMKIVO_TERMINAL_USERS may
+open one. By default a terminal is the cluster's shared SSH identity (on CycleCloud the admin user,
+who can sudo). On a cluster switched to personal accounts it is the person's own Linux account
+(terminal_accounts.py); administrators may then still ask for a shell of the shared account. A session starts with a one-time ticket (a POST that needs
 the CSRF header, 30 s), then the WebSocket checks the session cookie, the ticket and the Origin.
 Every session is recorded: who, where, when, how it ended (table terminal_sessions) and,
 unless SIMKIVO_TERMINAL_RECORD_DAYS=0, the input and output as an asciicast v2 file under
@@ -17,6 +18,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import secrets
 import shlex
 import time
@@ -35,6 +37,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .db import Base, Database
+from .terminal_accounts import TerminalAccounts, grant_read_command
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +66,7 @@ class TerminalSession(Base):
     bytes_in: Mapped[int] = mapped_column(Integer, default=0)
     bytes_out: Mapped[int] = mapped_column(Integer, default=0)
     recording: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    linux_user: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     def to_dict(self) -> dict[str, Any]:
         def iso(v):
@@ -72,7 +76,7 @@ class TerminalSession(Base):
                 "client_ip": self.client_ip, "started_at": iso(self.started_at),
                 "ended_at": iso(self.ended_at), "end_reason": self.end_reason,
                 "bytes_in": self.bytes_in, "bytes_out": self.bytes_out,
-                "recorded": bool(self.recording)}
+                "recorded": bool(self.recording), "linux_user": self.linux_user}
 
 
 @dataclass
@@ -114,6 +118,9 @@ class Target:
     transport: SSHTransportConfig
     command: str | None  # None = login shell
     title: str
+    # the cluster's shared login when `transport` is a person's own account: the jump host's login
+    shared: SSHTransportConfig | None = None
+    admin_shell: bool = False
     expires: float = field(default_factory=lambda: time.monotonic() + TICKET_S)
 
 
@@ -149,7 +156,8 @@ class TerminalService:
         self._tickets: dict[str, Target] = {}
         self._open: dict[str, tuple[str, str]] = {}  # session id -> (user, cluster)
         self._tasks: set[asyncio.Task] = set()
-        # (transport config) -> SSHTransport; replaced in tests
+        self.accounts = TerminalAccounts(db, config, data_dir)
+        # (transport config, shared config or None) -> SSHTransport; replaced in tests
         self._shell_factory = shell_factory or self._ssh
         with db.session() as s:  # an API restart ends whatever was open
             for t in s.scalars(select(TerminalSession).where(TerminalSession.ended_at.is_(None))):
@@ -169,16 +177,43 @@ class TerminalService:
         cfg = self.config.clusters.get(name)
         if cfg is None or cfg.transport.type != "ssh":
             return False
-        if self.settings.scope == "all":
+        if self.settings.scope == "all" or self.accounts.personal(name):
             return True
         rec = self.registry.record(name)
         return cfg.provider == "cyclecloud" and rec is not None and bool(rec.cloud)
 
+    def _is_admin(self, user: str) -> bool:
+        u = self.auth.get_user(user)
+        return u is not None and u.role == "admin"
+
+    def can_be_personal(self, name: str) -> bool:
+        """Clusters Simkivo created have no personal accounts yet; a site's own clusters may."""
+        cfg = self.config.clusters.get(name)
+        rec = self.registry.record(name)
+        return cfg is not None and cfg.transport.type == "ssh" and not (rec and rec.cloud)
+
+    def set_personal(self, user: str, name: str, personal: bool) -> None:
+        if personal and not self.can_be_personal(name):
+            raise TerminalError(422, "personal terminal accounts need a cluster reached over SSH "
+                                     "that was not created by Simkivo")
+        self.accounts.set_personal(user, name, personal)
+
+    def _account(self, user: str, cluster: str) -> dict[str, Any]:
+        acc = self.accounts.get(user, cluster)
+        return {"personal": self.accounts.personal(cluster),
+                "linux_user": acc.linux_user if acc else None,
+                "verified": bool(acc and acc.verified_at)}
+
     def info(self, user: str) -> dict[str, Any]:
         ok = self.allowed(user)
-        return {"enabled": ok,
-                "clusters": [n for n in self.config.clusters
-                             if self.eligible(n) and self._may_use(user, n)] if ok else [],
+        clusters = [n for n in self.config.clusters
+                    if self.eligible(n) and self._may_use(user, n)] if ok else []
+        admin = ok and self._is_admin(user)
+        return {"enabled": ok, "clusters": clusters,
+                "accounts": {n: self._account(user, n) for n in clusters},
+                "admin_shell": admin,
+                "can_be_personal": [n for n in self.config.clusters
+                                    if self.can_be_personal(n)] if admin else [],
                 # Kubernetes nodes are not for logins; their runs offer the submission host only
                 "no_compute": [n for n, c in self.config.clusters.items() if c.scheduler == "kubernetes"],
                 "record_days": self.settings.record_days,
@@ -191,10 +226,97 @@ class TerminalService:
             out[c] = out.get(c, 0) + 1
         return out
 
+    # -- personal accounts ---------------------------------------------------------------
+
+    def _personal_cluster(self, user: str, cluster: str) -> None:
+        if not self.allowed(user):
+            raise TerminalError(403, "the terminal is not enabled for this login")
+        if not self.eligible(cluster) or not self._may_use(user, cluster):
+            raise TerminalError(404, f"no terminal for cluster {cluster!r}")
+        if not self.accounts.personal(cluster):
+            raise TerminalError(409, f"terminals on {cluster} do not use personal accounts")
+
+    def account(self, user: str, cluster: str) -> dict[str, Any]:
+        self._personal_cluster(user, cluster)
+        return {**self._account(user, cluster),
+                "authorized_keys": self.accounts.authorized_keys_line(user)}
+
+    def register(self, user: str, cluster: str, linux_user: str) -> dict[str, Any]:
+        self._personal_cluster(user, cluster)
+        try:
+            self.accounts.register(user, cluster, linux_user)
+        except ValueError as e:
+            raise TerminalError(422, str(e)) from e
+        return self.account(user, cluster)
+
+    async def test_account(self, user: str, cluster: str) -> dict[str, Any]:
+        """Log in as the registered account and check that it is the one named."""
+        self._personal_cluster(user, cluster)
+        cfg = self.accounts.transport(user, cluster)
+        if cfg is None:
+            raise TerminalError(409, "register your account on this cluster first")
+        transport = self._shell_factory(cfg, self.config.clusters[cluster].transport)
+        try:
+            r = await asyncio.wait_for(
+                transport.run('echo "simkivo:$(id -un):$(id -u)"', check=False), 30)
+        except TimeoutError as e:
+            raise TerminalError(409, f"{cfg.host} did not answer in 30 seconds") from e
+        except TransportError as e:
+            hint = (". Add the line shown to ~/.ssh/authorized_keys of that account, and check the "
+                    "account name" if "ermission denied" in str(e) else "")
+            raise TerminalError(409, f"{str(e)[:250]}{hint}") from e
+        finally:
+            with contextlib.suppress(Exception):
+                await transport.close()
+        m = re.search(r"^simkivo:(.+):(\d+)\s*$", r.stdout, re.MULTILINE)
+        if m is None:
+            raise TerminalError(409, "logged in, but the account runs no commands: "
+                                     f"{(r.stderr or r.stdout).strip()[:200]}")
+        name, uid = m[1], int(m[2])
+        if uid == 0 or name != cfg.user:
+            raise TerminalError(409, f"the login gave the account {name!r} (uid {uid}), not {cfg.user!r}")
+        try:
+            self.accounts.verified(user, cluster, cfg.user, uid)
+        except ValueError as e:
+            raise TerminalError(409, str(e)) from e
+        return self.account(user, cluster)
+
+    async def _let_read(self, cluster: str, linux_user: str, workdir: str) -> str | None:
+        """Give the person's account read access to a run's directory; why not, if it failed."""
+        cmd = grant_read_command(linux_user, workdir, self.config.clusters[cluster].workdir_root)
+        try:
+            r = await asyncio.wait_for(
+                self.runner.cluster(cluster).transport.run(cmd, check=False), 60)
+        except TimeoutError:
+            return "giving your account access to it took too long"
+        except Exception as e:  # noqa: BLE001 - the terminal still opens, in the home directory
+            log.warning("read access to %s on %s failed: %s", workdir, cluster, e)
+            return "your account could not be given access to it"
+        if r.returncode == 0:
+            return None
+        log.warning("read access to %s on %s for %s failed (%s): %s", workdir, cluster, linux_user,
+                    r.returncode, r.stderr.strip()[:300])
+        return {3: "the login node has no setfacl, so your account cannot be given access to it",
+                4: "it is gone"}.get(r.returncode, "its file system refused access for your account")
+
+    def _ended(self, t: Target) -> str | None:
+        """Why a ticket or an open terminal is no longer allowed (access may change meanwhile)."""
+        if self.accounts.personal(t.cluster) != (t.shared is not None or t.admin_shell):
+            return "the cluster's terminal accounts were changed"
+        if not self.allowed(t.user) or not self.eligible(t.cluster) or not self._may_use(t.user, t.cluster):
+            return "access to the cluster ended"
+        if t.admin_shell:
+            return None if self._is_admin(t.user) else "you are no longer an administrator"
+        if t.shared is not None:
+            acc = self.accounts.get(t.user, t.cluster)
+            if acc is None or acc.verified_at is None or acc.linux_user != t.transport.user:
+                return "your account on the cluster was changed"
+        return None
+
     # -- tickets -------------------------------------------------------------------------
 
     async def ticket(self, user: str, cluster: str, run_id: str | None = None,
-                     node: str = "scheduler") -> dict[str, Any]:
+                     node: str = "scheduler", admin_shell: bool = False) -> dict[str, Any]:
         if not self.allowed(user):
             raise TerminalError(403, "the terminal is not enabled for this login")
         if not self.eligible(cluster) or not self._may_use(user, cluster):
@@ -203,30 +325,51 @@ class TerminalService:
         cfg = self.config.clusters[cluster]
         if cfg.provider != "onprem":
             await self._ensure_up(cluster)
-        target = cfg.transport
+        target, shared = cfg.transport, None
         command, title = None, cluster
+        if self.accounts.personal(cluster):
+            if admin_shell:
+                if not self._is_admin(user):
+                    raise TerminalError(403, "only administrators may open the shared account")
+                title += " (administrator shell)"
+            else:
+                acc = self.accounts.get(user, cluster)
+                mine = self.accounts.transport(user, cluster)
+                if acc is None or acc.verified_at is None or mine is None:
+                    raise TerminalError(409, f"terminals on {cluster} open as your own account: "
+                                             "register and test it on the Clusters page first")
+                target, shared = mine, cfg.transport
+        else:
+            admin_shell = False  # every terminal here is the shared account
         if run_id:
             run = self.runner.db.get(run_id) if run_id else None
             if run is None or run.owner_id != user or run.cluster != cluster:
                 raise TerminalError(404, "run not found")
-            title = f"{cluster} · {run.label or run.id}"
+            title += f" · {run.label or run.id}"
             if run.workdir:
+                why = await self._let_read(cluster, target.user, run.workdir) if shared else None
                 wd = shlex.quote(run.workdir)
-                command = (f"cd {wd} 2>/dev/null || echo 'simkivo: the job directory "
-                           f"{run.workdir} is gone; starting in your home directory'; "
-                           'exec "${SHELL:-/bin/bash}" -l')
+                note = shlex.quote(f"simkivo: cannot open the job directory {run.workdir}: "
+                                   f"{why or 'it is gone'}; starting in your home directory")
+                command = f'cd {wd} 2>/dev/null || echo {note}; exec "${{SHELL:-/bin/bash}}" -l'
             if node == "compute":
                 if run.state != JobState.RUNNING.value or not run.job_id:
                     raise TerminalError(409, "the run is not running: its compute nodes are gone")
                 if cfg.scheduler == "kubernetes":
                     raise TerminalError(422, "compute nodes of a Kubernetes cluster have no login")
-                target, node = await self._compute_node(cluster, run.job_id)
+                if shared is None:
+                    target, node = await self._compute_node(cluster, run.job_id)
+                else:
+                    # as the person would: ssh from the login node, under the site's own rules
+                    node = await self._compute_name(cluster, run.job_id)
+                    command = f"exec ssh -t -- {shlex.quote(node)} {shlex.quote(command or '')}".rstrip()
                 title += f" · {node}"
         elif node != "scheduler":
             raise TerminalError(422, "a compute node needs a running run")
         token = secrets.token_urlsafe(32)
         self._expire()
-        self._tickets[token] = Target(user, cluster, run_id, node, target, command, title)
+        self._tickets[token] = Target(user, cluster, run_id, node, target, command, title,
+                                     shared=shared, admin_shell=admin_shell)
         return {"ticket": token, "title": title, "node": node, "host": target.host,
                 "user": target.user}
 
@@ -253,11 +396,15 @@ class TerminalService:
             raise TerminalError(409, f"{cluster} is not running ({state}): start it on the "
                                      "Clusters page first")
 
-    async def _compute_node(self, cluster: str, job_id: str) -> tuple[SSHTransportConfig, str]:
-        c = self.runner.cluster(cluster)
-        name = await c.adapter.head_node(job_id)
+    async def _compute_name(self, cluster: str, job_id: str) -> str:
+        name = await self.runner.cluster(cluster).adapter.head_node(job_id)
         if not name:
             raise TerminalError(409, "the job has no compute node yet")
+        return name
+
+    async def _compute_node(self, cluster: str, job_id: str) -> tuple[SSHTransportConfig, str]:
+        c = self.runner.cluster(cluster)
+        name = await self._compute_name(cluster, job_id)
         r = await c.transport.run(f"getent hosts {shlex.quote(name)} | awk '{{print $1}}' | head -1",
                                   check=False)
         ip = r.stdout.strip()
@@ -271,10 +418,11 @@ class TerminalService:
     # -- the WebSocket -------------------------------------------------------------------
 
     @staticmethod
-    def _ssh(t: SSHTransportConfig) -> SSHTransport:
+    def _ssh(t: SSHTransportConfig, shared: SSHTransportConfig | None = None) -> SSHTransport:
         return SSHTransport(host=t.host, user=t.user, port=t.port, key_file=t.key_file,
                             jump_host=t.jump_host, known_hosts=t.known_hosts,
-                            strict_host_key=t.strict_host_key)
+                            strict_host_key=t.strict_host_key,
+                            jump_login=(shared.user, shared.key_file) if shared else None)
 
     async def serve(self, ws: WebSocket, cookie_name: str) -> None:
         token = ws.cookies.get(cookie_name)
@@ -282,7 +430,7 @@ class TerminalService:
         origin, host = ws.headers.get("origin", ""), ws.headers.get("host", "")
         ticket = self._tickets.pop(ws.query_params.get("ticket", ""), None)
         if (user is None or ticket is None or ticket.user != user or ticket.expires < time.monotonic()
-                or not origin or urlsplit(origin).netloc != host):
+                or not origin or urlsplit(origin).netloc != host or self._ended(ticket)):
             await ws.close(code=4403, reason="not allowed")
             return
         try:
@@ -300,14 +448,15 @@ class TerminalService:
         with self.db.session() as s:
             rec = TerminalSession(owner_id=user, cluster=ticket.cluster, run_id=ticket.run_id,
                                   node=ticket.node, host=ticket.transport.host,
+                                  linux_user=ticket.transport.user,
                                   client_ip=ws.headers.get("x-forwarded-for")
                                   or (ws.client.host if ws.client else None))
             s.add(rec)
             s.commit()
             sid = rec.id
         self._open[sid] = (user, ticket.cluster)
-        log.info("terminal %s opened: %s on %s (%s, run %s)", sid, user, ticket.cluster,
-                 ticket.node, ticket.run_id)
+        log.info("terminal %s opened: %s as %s on %s (%s, run %s)", sid, user,
+                 ticket.transport.user, ticket.cluster, ticket.node, ticket.run_id)
         recorder = None
         if self.settings.record_days > 0:
             path = self.dir / f"{sid}.cast"
@@ -323,11 +472,11 @@ class TerminalService:
                                            "detail": f"{ticket.transport.user}@{ticket.transport.host}"
                                            + (f" via {ticket.transport.jump_host.rpartition('@')[2]}"
                                               if ticket.transport.jump_host else "")}))
-            transport = self._shell_factory(ticket.transport)
+            transport = self._shell_factory(ticket.transport, ticket.shared)
             shell = await transport.open_shell(cols, rows, ticket.command)
             await ws.send_text(json.dumps({"type": "status", "state": "connected",
                                            "detail": ticket.title, "session": sid}))
-            reason = await self._pump(ws, shell, recorder, user, token, ticket.cluster, stats)
+            reason = await self._pump(ws, shell, recorder, token, ticket, stats)
         except TransportError as e:
             reason = f"connection failed: {e}"[:100]
             with contextlib.suppress(Exception):
@@ -351,7 +500,7 @@ class TerminalService:
                 await ws.send_text(json.dumps({"type": "status", "state": "closed", "detail": reason}))
                 await ws.close()
 
-    async def _pump(self, ws: WebSocket, shell, recorder, user, token, cluster, stats) -> str:
+    async def _pump(self, ws: WebSocket, shell, recorder, token, ticket: Target, stats) -> str:
         loop = asyncio.get_running_loop()
         started = last_input = loop.time()
         ended: asyncio.Future[str] = loop.create_future()
@@ -411,10 +560,12 @@ class TerminalService:
                                                    "detail": "closes in 2 minutes without input"}))
                 elif idle < self.settings.idle_s - 120:
                     warned = False
-                if self.auth.verify(token) != user:  # logged out, password changed, deleted
+                if self.auth.verify(token) != ticket.user:  # logged out, password changed, deleted
                     return end("the login ended")
+                if (why := self._ended(ticket)) is not None:
+                    return end(why)
                 if self.autostop is not None:  # an open terminal keeps the cluster up
-                    self.autostop.touch(cluster)
+                    self.autostop.touch(ticket.cluster)
 
         tasks = [asyncio.create_task(c()) for c in (from_shell, from_browser, guard)]
         try:

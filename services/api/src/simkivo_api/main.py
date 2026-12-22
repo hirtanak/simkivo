@@ -269,6 +269,15 @@ class TerminalTicket(BaseModel):
     cluster: str
     run_id: str | None = None
     node: str = Field("scheduler", pattern="^(scheduler|compute)$")
+    admin_shell: bool = False  # administrators: the shared account of a cluster with personal ones
+
+
+class TerminalAccountIn(BaseModel):
+    linux_user: str = Field(min_length=1, max_length=64)
+
+
+class TerminalAccountsIn(BaseModel):
+    personal: bool
 
 
 class DeploySolvers(BaseModel):
@@ -353,7 +362,6 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         app.state.cluster_access = ClusterPolicy(
             db, lambda u: (x := auth.get_user(u)) is not None and x.role == "admin", auth.groups)
         runner.may_use = app.state.cluster_access.can_use
-        app.state.clusters.on_delete = app.state.cluster_access.forget
         broker.readers = app.state.studies.readers
         chats.groups_of = app.state.auth.groups
         # SIMKIVO_AUTH: password | oidc | both (default: both when OIDC is configured)
@@ -364,6 +372,11 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                                              app.state.auth, data_dir, cloud=app.state.cloud,
                                              autostop=app.state.autostop)
         app.state.terminal.may_use = app.state.cluster_access.can_use
+
+        def forget_cluster(name: str) -> None:
+            app.state.cluster_access.forget(name)
+            app.state.terminal.accounts.forget_cluster(name)
+        app.state.clusters.on_delete = forget_cluster
         app.state.audit = Audit(db)
         app.state.tokens = Tokens(db)
         app.state.data_dir = data_dir
@@ -879,10 +892,55 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
 
     @app.post("/api/terminal/tickets", status_code=201)
     async def terminal_ticket(body: TerminalTicket, request: Request, user: UserDep) -> dict:
+        audit_note(request, target_id=body.cluster, run_id=body.run_id,
+                   admin_shell=body.admin_shell)
         try:
-            return await _term(request).ticket(user, body.cluster, body.run_id, body.node)
+            t = await _term(request).ticket(user, body.cluster, body.run_id, body.node, body.admin_shell)
         except TerminalError as e:
             raise HTTPException(e.status, str(e)) from e
+        audit_note(request, linux_user=t["user"])
+        return t
+
+    @app.get("/api/terminal/accounts/{cluster}")
+    def terminal_account(cluster: str, request: Request, user: UserDep) -> dict:
+        """Your account on a cluster with personal terminal accounts, and the key line for it."""
+        try:
+            return _term(request).account(user, cluster)
+        except TerminalError as e:
+            raise HTTPException(e.status, str(e)) from e
+
+    @app.put("/api/terminal/accounts/{cluster}")
+    def terminal_register(cluster: str, body: TerminalAccountIn, request: Request, user: UserDep) -> dict:
+        audit_note(request, linux_user=body.linux_user)
+        try:
+            return _term(request).register(user, cluster, body.linux_user.strip())
+        except TerminalError as e:
+            raise HTTPException(e.status, str(e)) from e
+
+    @app.post("/api/terminal/accounts/{cluster}/test")
+    async def terminal_test_account(cluster: str, request: Request, user: UserDep) -> dict:
+        """Log in as your registered account; terminals open with it once this succeeds."""
+        try:
+            return await _term(request).test_account(user, cluster)
+        except TerminalError as e:
+            raise HTTPException(e.status, str(e)) from e
+
+    @app.delete("/api/terminal/accounts/{cluster}", status_code=204)
+    def terminal_remove_account(cluster: str, request: Request, user: UserDep) -> None:
+        if not _term(request).accounts.remove(user, cluster):
+            raise HTTPException(404, "no account registered")
+
+    @app.put("/api/clusters/{name}/terminal-accounts")
+    def cluster_terminal_accounts(name: str, body: TerminalAccountsIn, request: Request,
+                                  user: AdminDep) -> dict:
+        """Open the cluster's terminals as each person's own account, or as the shared one."""
+        _need(request, user, name, "admin")
+        audit_note(request, personal=body.personal)
+        try:
+            _term(request).set_personal(user, name, body.personal)
+        except TerminalError as e:
+            raise HTTPException(e.status, str(e)) from e
+        return {"personal": body.personal}
 
     @app.websocket("/api/terminal/ws")
     async def terminal_ws(ws: WebSocket) -> None:

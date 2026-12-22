@@ -20,12 +20,13 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         expat libedit2 postgresql postgresql-contrib python3 libpython3.10 sudo tcl tk libical3 \
         libhwloc15 libcjson1 openssh-server rsync ca-certificates curl hostname \
-        openmpi-bin libopenmpi-dev libapr1 \
+        openmpi-bin libopenmpi-dev libapr1 acl \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /stage/opt/pbs /opt/pbs
 RUN /opt/pbs/libexec/pbs_postinstall \
     && chmod 4755 /opt/pbs/sbin/pbs_iff /opt/pbs/sbin/pbs_rcp \
     && useradd -m -s /bin/bash -u 1000 hpcuser \
+    && useradd -m -s /bin/bash -u 1001 alice && useradd -m -s /bin/bash -u 1002 bob \
     && echo 'export PATH=/opt/pbs/bin:$PATH' > /etc/profile.d/pbs.sh \
     && mkdir -p /run/sshd \
     && sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config

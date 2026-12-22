@@ -136,24 +136,31 @@ export function progressOf(run: Run): { fraction?: number; done?: number } | und
 /** Browser terminal (SIMKIVO_TERMINAL): who may open one and on which clusters. */
 export interface TerminalConfig {
   enabled: boolean; clusters: string[]; no_compute?: string[]; record_days: number; idle_minutes: number; max_hours: number; open: number;
+  accounts?: Record<string, TerminalAccountInfo>;
+  /** administrators: may open the shared account where terminals use personal ones */
+  admin_shell?: boolean;
+  /** administrators: clusters that can be switched to personal accounts */
+  can_be_personal?: string[];
 }
+/** Whether a cluster's terminals open as each person's own account, and yours there. */
+export interface TerminalAccountInfo { personal: boolean; linux_user: string | null; verified: boolean }
 export interface TerminalTicket { ticket: string; title: string; node: string; host: string; user: string }
 export interface TerminalSessionInfo {
   id: string; cluster: string; run_id: string | null; node: string; host: string; client_ip: string | null;
   started_at: string; ended_at: string | null; end_reason: string | null; bytes_in: number; bytes_out: number;
-  recorded: boolean;
+  recorded: boolean; linux_user?: string | null;
 }
 
 /** Opens the terminal of a cluster (or of a run's job directory / compute node) in a new tab. */
-export function openTerminal(cluster: string, runId?: string, node?: "compute"): void {
-  const q = new URLSearchParams({ cluster, ...(runId ? { run: runId } : {}), ...(node ? { node } : {}) });
+export function openTerminal(cluster: string, runId?: string, node?: "compute", adminShell?: boolean): void {
+  const q = new URLSearchParams({ cluster, ...(runId ? { run: runId } : {}), ...(node ? { node } : {}), ...(adminShell ? { admin: "1" } : {}) });
   window.open(`/terminal?${q}`, "_blank", "noopener");
 }
 
-/** The terminal settings for this login (fetched once per page). */
-export function useTerminalConfig(): TerminalConfig | null {
+/** The terminal settings for this login (fetched once per page, and when `version` changes). */
+export function useTerminalConfig(version = 0): TerminalConfig | null {
   const [cfg, setCfg] = useState<TerminalConfig | null>(null);
-  useEffect(() => { api<TerminalConfig>("/terminal/config").then(setCfg).catch(() => setCfg(null)); }, []);
+  useEffect(() => { api<TerminalConfig>("/terminal/config").then(setCfg).catch(() => setCfg(null)); }, [version]);
   return cfg;
 }
 

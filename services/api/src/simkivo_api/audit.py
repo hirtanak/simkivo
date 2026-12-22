@@ -64,6 +64,10 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/cloud/servers/{name}/clusters"): "cloud.cluster_create",
     ("DELETE", "/api/cloud/clusters/{name}"): "cloud.cluster_delete",
     ("POST", "/api/terminal/tickets"): "terminal.open",
+    ("PUT", "/api/terminal/accounts/{cluster}"): "terminal.account_register",
+    ("POST", "/api/terminal/accounts/{cluster}/test"): "terminal.account_test",
+    ("DELETE", "/api/terminal/accounts/{cluster}"): "terminal.account_remove",
+    ("PUT", "/api/clusters/{name}/terminal-accounts"): "cluster.terminal_accounts",
     ("PATCH", "/api/admin/users/{name}"): "user.role",
     ("POST", "/api/tokens"): "token.create",
     # reads recorded all the same: a whole study's data leaves the server

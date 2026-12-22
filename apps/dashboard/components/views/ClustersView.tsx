@@ -5,9 +5,10 @@ import ClusterForm, { SCHEDULER } from "@/components/ClusterForm";
 import Status, { type Tone } from "@/components/Status";
 import SchemaForm from "@/components/SchemaForm";
 import TabComplete, { suggest } from "@/components/TabComplete";
+import TerminalAccount from "@/components/TerminalAccount";
 import {
   api, me, openTerminal, useTerminalConfig, type CloudCheck, type CloudPlan, type CloudProvisionerInfo,
-  type CloudServer, type Cluster, type JsonSchema, type Operation, type TerminalSessionInfo,
+  type CloudServer, type Cluster, type JsonSchema, type Operation, type TerminalConfig, type TerminalSessionInfo,
 } from "@/lib/api";
 import { subscribe } from "@/lib/events";
 import { ago, fmt } from "@/lib/format";
@@ -77,7 +78,8 @@ export default function ClustersView() {
     });
   }, [reload]);
 
-  const term = useTerminalConfig();
+  const [termVersion, setTermVersion] = useState(0);
+  const term = useTerminalConfig(termVersion);
   // adding clusters and everything about cloud servers is for administrators
   const [admin, setAdmin] = useState(false);
   useEffect(() => { me().then((m) => setAdmin(m?.role === "admin")); }, []);
@@ -190,6 +192,7 @@ export default function ClustersView() {
       {!clusters && !error && <p className="muted">Loading…</p>}
       {clusters?.map((c) => (
         <ClusterCard key={`${c.name} ${c.changed_at ?? ""}`} c={c} ops={ops} onChanged={reload} terminal={!!term?.clusters.includes(c.name)}
+                     term={term} onTerminal={() => setTermVersion((v) => v + 1)}
                      onEdit={admin ? () => { setPanel({ kind: "connect", edit: c.name }); window.scrollTo({ top: 0 }); } : undefined}
                      onOperation={(o) => start(o)} />
       ))}
@@ -206,12 +209,13 @@ function TerminalSessions({ recordDays }: { recordDays: number }) {
       <summary><b>Terminal sessions</b> <span className="muted">· recorded, kept {recordDays} days</span></summary>
       {list === null ? <p className="muted">Loading…</p> : list.length === 0 ? <p className="muted">No sessions yet.</p> : (
         <table className="data" style={{ marginTop: 8 }}>
-          <thead><tr><th>Started</th><th>Cluster</th><th>Node</th><th>Run</th><th>Ended</th><th>From</th><th>In / out</th><th /></tr></thead>
+          <thead><tr><th>Started</th><th>Cluster</th><th>Account</th><th>Node</th><th>Run</th><th>Ended</th><th>From</th><th>In / out</th><th /></tr></thead>
           <tbody>
             {list.map((t) => (
               <tr key={t.id}>
                 <td className="secondary">{ago(t.started_at)}</td>
                 <td>{t.cluster}</td>
+                <td className="secondary">{t.linux_user ?? "–"}</td>
                 <td className="secondary">{t.node}</td>
                 <td>{t.run_id ? <a href={`/runs/${t.run_id}`}>{t.run_id}</a> : "–"}</td>
                 <td className="secondary">{t.ended_at ? t.end_reason : "open"}</td>
@@ -510,8 +514,9 @@ function AccessPanel({ cluster, onClose, onSaved }: { cluster: string; onClose: 
   );
 }
 
-function ClusterCard({ c, ops, onChanged, onOperation, onEdit, terminal }: {
+function ClusterCard({ c, ops, onChanged, onOperation, onEdit, terminal, term, onTerminal }: {
   c: Cluster; ops: Operation[]; onEdit?: () => void; onChanged: () => void; onOperation: (o: Promise<Operation>) => void; terminal: boolean;
+  term: TerminalConfig | null; onTerminal: () => void;
 }) {
   const [state, setState] = useState<ProviderState | null>(null);
   const [disks, setDisks] = useState<ClusterDisk[] | null>(null);
@@ -526,6 +531,9 @@ function ClusterCard({ c, ops, onChanged, onOperation, onEdit, terminal }: {
   const cs = c.cloud_status;
   const manage = c.role === "manager" || c.role === "admin";
   const [access, setAccess] = useState(false);
+  const [account, setAccount] = useState(false);
+  const mine = term?.accounts?.[c.name];
+  const canSwitch = !!term?.can_be_personal?.includes(c.name);
   const [broken, setBroken] = useState(false);  // the check itself could not run
 
   useEffect(() => {
@@ -594,8 +602,13 @@ function ClusterCard({ c, ops, onChanged, onOperation, onEdit, terminal }: {
         <div className="row">
           {cloud && manage && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/start`, { method: "POST" }))}>Start</button>}
           {cloud && manage && <button onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/stop`, { method: "POST" }))}>Stop</button>}
-          {terminal && <button title="Open a shell on the scheduler node in a new tab (SSH through the CycleCloud VM; the session is recorded)"
+          {terminal && <button title={mine?.personal && !mine.verified ? "Register and test your account under Terminal account first"
+                                 : "Open a shell on the scheduler node in a new tab (SSH; the session is recorded)"}
+                               disabled={mine?.personal && !mine.verified}
                                onClick={() => openTerminal(c.name)}>Terminal</button>}
+          {terminal && mine?.personal && term?.admin_shell && <button title="Open a shell of the cluster's shared account (administrators only; recorded and in the audit trail)"
+                               onClick={() => openTerminal(c.name, undefined, undefined, true)}>Administrator shell</button>}
+          {(mine?.personal || canSwitch) && <button aria-expanded={account} onClick={() => setAccount(!account)}>Terminal account</button>}
           <button onClick={check} disabled={busy}>{busy ? "Checking…" : "Run check"}</button>
           {manage && <button title="Copy the solver wrappers to the cluster and install OpenCourant there"
             onClick={() => onOperation(api<Operation>(`/clusters/${c.name}/deploy-solvers`,
@@ -619,6 +632,7 @@ function ClusterCard({ c, ops, onChanged, onOperation, onEdit, terminal }: {
             : <span className="error"> · no idle stop</span>}
         </div>
       )}
+      {account && <TerminalAccount cluster={c.name} info={mine} canSwitch={canSwitch} onChanged={onTerminal} />}
       {access && <AccessPanel cluster={c.name} onClose={() => setAccess(false)} onSaved={onChanged} />}
       {error && <pre className="error">{error}</pre>}
       {items && (

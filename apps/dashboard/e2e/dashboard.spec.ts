@@ -213,6 +213,36 @@ test("terminal: buttons open a new tab with a live shell; a stopped cluster offe
   expect(errors).toEqual([]);
 });
 
+test("terminal: a cluster is switched to personal accounts; the terminal opens once yours is tested", async ({ page, context }) => {
+  const api = new MockApi();
+  api.role = "admin";
+  api.terminal = { ...api.terminal, enabled: true, clusters: ["site"], admin_shell: true, can_be_personal: ["site"],
+    accounts: { site: { personal: false, linux_user: null, verified: false } } };
+  api.cloudClusters.push({ name: "site", scheduler: "slurm", provider: "onprem", source: "db", role: "admin",
+    description: "Site cluster", host: "login.example", defaults: {}, price_per_core_hour: null, max_tasks_per_node: 4, cloud_status: null });
+  const errors = await open(page, api, "/clusters");
+  const shell = page.getByRole("button", { name: "Terminal", exact: true });
+  await expect(shell).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Administrator shell" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Terminal account" }).click();
+  await page.getByLabel("Terminals open as each person's own account").click();
+  await expect(page.getByLabel("Terminals open as each person's own account")).toBeChecked();
+  await expect(shell).toBeDisabled();
+  await page.getByLabel("Your login on site").fill("alice");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("restrict,pty ssh-ed25519 AAAAtest simkivo-terminal")).toBeVisible();
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(page.getByText(/Permission denied/)).toBeVisible();
+  await expect(shell).toBeDisabled();
+  api.keyInstalled = true;
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(page.getByText("Tested: terminals open with it")).toBeVisible();
+  await expect(shell).toBeEnabled();
+  const [tab] = await Promise.all([context.waitForEvent("page"), page.getByRole("button", { name: "Administrator shell" }).click()]);
+  await expect(tab).toHaveURL(/admin=1/);
+  expect(errors.filter((e) => !/409/.test(e))).toEqual([]);
+});
+
 test("terminal: no buttons unless the terminal is enabled for the login", async ({ page }) => {
   const api = new MockApi();
   api.cloudClusters.push({ name: "lab-u22", scheduler: "slurm", provider: "cyclecloud", source: "db",

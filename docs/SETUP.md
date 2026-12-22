@@ -308,9 +308,17 @@ Notes:
 **Deploy solvers** on a cluster card copies the solver wrappers again (after updating Simkivo, or for a cluster added by hand) and installs OpenCourant.
 
 **Browser terminal (optional).** With `SIMKIVO_TERMINAL=on` and your login in `SIMKIVO_TERMINAL_USERS` (`local.env`), Azure CycleCloud clusters get a **Terminal** button on their card and on their runs (**Terminal on compute node** while a run is running). It opens a shell in a new browser tab: on the scheduler node, in the run's job directory for a run, over SSH through the CycleCloud VM; nothing new is exposed on the network.
-- Everyone who may use it gets the cluster's admin user, who can `sudo`. On the cluster, sessions cannot be told apart by user.
+- Everyone who may use it gets the cluster's admin user, who can `sudo`. On the cluster, sessions cannot be told apart by user. A cluster of your own can use personal accounts instead (next paragraph).
 - Every session is logged (who, where, when, how it ended) and its input and output are recorded for `SIMKIVO_TERMINAL_RECORD_DAYS` (30) days in `var/terminal/`. You can download your recordings from **Terminal sessions** on the Clusters page (asciicast; play them with `asciinema play`).
-- A terminal closes after 30 minutes without input or 8 hours in total. While it is open, its cluster is not stopped for being idle.
+- A terminal closes after 30 minutes without input or 8 hours in total. While it is open, its cluster is not stopped for being idle. It also closes within 15 seconds when its user loses access to the cluster.
+
+**Terminals as each person's own account (optional).** For a cluster you connected yourself (Slurm, PBS, or the submission host of a Kubernetes cluster), an administrator can switch the terminal to personal Linux accounts: **Terminal account** on its card, then **Terminals open as each person's own account**. Clusters created by Simkivo in Azure do not have this yet.
+1. The accounts are the site's; Simkivo creates none. Each person enters their login under **Terminal account** and adds the line shown to `~/.ssh/authorized_keys` of that account on the cluster. Simkivo makes one key per person and keeps the private half in `var/terminal/keys/`.
+2. **Test connection** logs in and checks that it is the account named. The terminal opens from then on.
+- Runs are still submitted by the shared account. A terminal opened from a run gives its owner read access to that run's directory through an ACL (`setfacl` on the login node, on a file system that supports it); otherwise it opens in the home directory and says why. To change files, copy them.
+- For this, the shared account's home gets search permission (`--x`) for that person: names cannot be listed, but a file in it that everyone may read can be opened by someone who knows its path.
+- **Terminal on compute node** runs `ssh` from the login node as that person, under the site's rules. Many sites admit only people with a job of their own on the node.
+- Administrators also get **Administrator shell**, the shared account. Each use is in the audit trail.
 
 ### 6.3 Start
 

@@ -26,6 +26,7 @@ from sqlalchemy import DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base, ChatSession, Database, Run
+from .terminal_accounts import forget_user
 
 COOKIE = "simkivo_session"
 CSRF_HEADER = "x-simkivo-csrf"
@@ -127,6 +128,7 @@ class Auth:
                 raise KeyError(name)
             s.delete(u)
             s.query(UserGroup).filter(UserGroup.user_id == name).delete()
+            forget_user(s, name)
             s.commit()
 
     def login_oidc(self, ident) -> User:

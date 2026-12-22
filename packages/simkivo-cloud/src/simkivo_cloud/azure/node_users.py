@@ -136,10 +136,36 @@ async def retire(t: Any, user: str) -> None:
     await _change(t, f'UPDATE AuthenticatedUser SET NodeAccessDisabled = true WHERE Name=="{user}"')
 
 
-def end_sessions_command(user: str) -> str:
-    """Run on a node as its admin: wait until the node has closed the account (about a minute),
-    then end the sessions that are still open (closing the account leaves them running)."""
+def closed_command(user: str) -> str:
+    """Run on a node as its admin: wait until the node has closed the account (about a minute)."""
     _user(user)
     return (f"i=0; while s=$(getent passwd {user}) && ! echo \"$s\" | grep -q 'nologin$'; do "
             "i=$((i+1)); [ $i -le 36 ] || { echo 'the node did not close the account' >&2; exit 9; }; "
-            f"sleep 5; done; sudo loginctl terminate-user {user} 2>/dev/null || true")
+            "sleep 5; done")
+
+
+def cancel_jobs_command(user: str) -> str:
+    """Run on the scheduler node as its admin, once the account is closed: cancel the jobs the
+    person submitted, and wait until they are gone. PBS kills a job some 10 s after asking it to
+    end, and asking again starts that wait anew: so ask only every 35 s. Runs belong to the shared
+    account: untouched."""
+    _user(user)
+    # no such account (the node was made after the account was closed): squeue would refuse the name
+    return (f"getent passwd {user} >/dev/null || exit 0; if command -v scancel >/dev/null; then "
+            f'list() {{ squeue -a -h -u {user} -o %i; }}; cancel() {{ sudo "$(command -v scancel)" -u {user}; }}; '
+            "elif command -v qselect >/dev/null; then "
+            f'list() {{ sudo "$(command -v qselect)" -u {user}; }}; '
+            'cancel() { list | xargs -r sudo "$(command -v qdel)"; }; '
+            "else exit 0; fi; i=0; while jobs=$(list) || { echo 'the scheduler does not answer' >&2; exit 8; }; "
+            '[ -n "$jobs" ]; do i=$((i+1)); [ $i -le 24 ] || { echo "jobs still there: $jobs" >&2; exit 8; }; '
+            "[ $((i % 7)) -ne 1 ] || cancel >/dev/null 2>&1; sleep 5; done")
+
+
+def end_processes_command(user: str) -> str:
+    """Run on a node as its admin, once the account is closed: closing it leaves open sessions and
+    background processes running. A crontab would go on starting new ones."""
+    _user(user)
+    return (f"getent passwd {user} >/dev/null || exit 0; sudo crontab -r -u {user} 2>/dev/null; "
+            f"sudo loginctl terminate-user {user} 2>/dev/null; "
+            f"for i in 1 2 3 4 5; do sudo pkill -KILL -u {user}; sleep 1; ps -o stat= -u {user} | grep -qv '^Z' || exit 0; "
+            "done; echo 'processes are still running' >&2; exit 7")

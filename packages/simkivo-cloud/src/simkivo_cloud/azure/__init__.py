@@ -164,7 +164,7 @@ def node_image(c: ClusterSpec) -> tuple[str, bool | None]:
 # RHEL-family nodes have no package, and on the Azure HPC images (detected by HPC-X in /opt) the
 # OS Open MPI's libraries (libucx0) replace the DOCA OFED stack, which breaks InfiniBand and can
 # kill the node's setup.
-PROJECT_VERSION = "1.0.4"
+PROJECT_VERSION = "1.0.5"
 IMAGE_DEFINITION = "ubuntu22-simkivo"  # gallery image with the cluster-init software baked in
 PROJECT_INI = f"""[project]
 name = simkivo
@@ -226,8 +226,21 @@ fi
 """
 
 
+# mpirun starts OpenCourant, also on one node. The HPC images bring their own (HPC-X).
+MPI_INIT = """#!/bin/bash
+# simkivo cluster-init: Open MPI of the OS on plain Ubuntu nodes
+set -euo pipefail
+. /etc/os-release
+[ "$ID" = ubuntu ] || exit 0
+if compgen -G "/opt/hpcx-*" >/dev/null || command -v mpirun >/dev/null; then exit 0; fi
+export DEBIAN_FRONTEND=noninteractive
+dpkg --configure -a
+apt-get update -q
+apt-get install -y -q --no-install-recommends openmpi-bin libopenmpi-dev
+"""
+
 # spec -> its scripts. Every node needs the "base" ones, whatever solvers it gets.
-_BASE_SCRIPTS = {"05-python.sh": PYTHON_INIT, "06-acl.sh": ACL_INIT}
+_BASE_SCRIPTS = {"05-python.sh": PYTHON_INIT, "06-acl.sh": ACL_INIT, "07-openmpi.sh": MPI_INIT}
 PROJECT_SPECS = {"base": _BASE_SCRIPTS, "default": {**_BASE_SCRIPTS, "10-openfoam.sh": OPENFOAM_INIT}}
 
 
@@ -890,13 +903,13 @@ class AzureCycleCloud(CloudProvisioner):
             await progress("project", "done", f"simkivo {PROJECT_VERSION} in the locker")
             await progress("create", "running", name)
             exists = await t.run("sudo /opt/cycle_server/cycle_server execute --format json "
-                                 + shlex.quote(f'SELECT ClusterName FROM Cloud.Cluster WHERE '
-                                               f'ClusterName=="{name}" && IsTemplate!=true'),
-                                 check=False)
+                                 + shlex.quote('SELECT ClusterName, IsTemplate FROM Cloud.Cluster '
+                                               f'WHERE ClusterName=="{name}"'), check=False)
             params = f"/tmp/simkivo_{name}_params.json"
             vcpus = (await self._families(server["region"], {c.compute_vm_size})
                      ).get(c.compute_vm_size, ("", 0))[1]
-            if json.loads(exists.stdout or "[]"):
+            # IsTemplate is undefined on a cluster, so a condition on it in the query matches nothing
+            if any(not r.get("IsTemplate") for r in json.loads(exists.stdout or "[]")):
                 # a retry after an interruption: the cluster is already defined, keep it
                 await progress("create", "done", "already defined; kept")
             else:
@@ -989,10 +1002,10 @@ class AzureCycleCloud(CloudProvisioner):
             "env": {"SIMKIVO_MPIRUN_FLAGS": " ".join(
                 f"--mca {k}_tcp_if_include {server.get('compute_subnet_cidr', ServerSpec().compute_subnet_cidr)}"
                 for k in ("btl", "oob"))},
-            # plain Ubuntu nodes get the OS Open MPI with OpenFOAM; otherwise HPC-X (Open MPI 4.1.9,
+            # plain Ubuntu nodes get the OS Open MPI (and have no modules); otherwise HPC-X (Open MPI 4.1.9,
             # verified with OpenCourant on 2 nodes; the images' mpi/openmpi 5.0.9 misses hwloc 2
             # on AlmaLinux 8)
-            **({} if c.install_openfoam and node_os(c) == "ubuntu22"
+            **({} if node_os(c) == "ubuntu22"
                else {"modules": ["mpi/hpcx"]}),
             "cyclecloud": {"cluster_name": name, "url": server["url"],
                            "ssh": {"type": "ssh", "host": server["public_ip"],
@@ -1109,23 +1122,28 @@ class AzureCycleCloud(CloudProvisioner):
         finally:
             await t.close()
         known_hosts = self.server_dir(server["name"]) / "known_hosts"
-        hosts = [(n.get("Name"), ip) for n in nodes if n.get("State") == "Started"
+        hosts = [(str(n.get("Name")), ip) for n in nodes if n.get("State") == "Started"
                  and (ip := (n.get("Instance") or {}).get("PrivateIp"))]
+        heads = [h for h in hosts if h[0] in ("scheduler", "server")]
         for _, ip in hosts:  # one after the other: they share the known_hosts file
             await self._trust_node(server, ip, known_hosts)
 
-        async def end(ip: str) -> str | None:
+        async def on(ip: str, command: str) -> str | None:
             node = self._node(server, ip)
             try:
-                r = await node.run(node_users.end_sessions_command(user), check=False)
+                r = await node.run(command, check=False)
                 return (r.stderr or r.stdout).strip()[-200:] or "failed" if r.returncode else None
             except Exception as e:  # noqa: BLE001 - reported with the other nodes' results
                 return str(e)[:200]
             finally:
                 await node.close()
-        results = await asyncio.gather(*(end(ip) for _, ip in hosts))
-        if bad := [f"{name}: {why}" for (name, _), why in zip(hosts, results, strict=True) if why]:
-            raise CloudError(f"sessions of {user} may still be open on " + "; ".join(bad))
+        # closed everywhere, then no jobs, then no processes: nothing left can start the next
+        for command, where in ((node_users.closed_command(user), hosts),
+                               (node_users.cancel_jobs_command(user), heads),
+                               (node_users.end_processes_command(user), hosts)):
+            results = await asyncio.gather(*(on(ip, command) for _, ip in where))
+            if bad := [f"{name}: {why}" for (name, _), why in zip(where, results, strict=True) if why]:
+                raise CloudError(f"{user} may still have sessions or jobs on " + "; ".join(bad))
 
     async def retire_account(self, server: dict[str, Any], user: str) -> None:
         await self._use(server.get("subscription_id"))

@@ -315,10 +315,11 @@ Notes:
 **Terminals as each person's own account (optional).** An administrator chooses per cluster: **Terminal account** on its card, then **Terminals open as each person's own account**.
 
 On a cluster Simkivo created in Azure, each person presses **Set up my account** once. Simkivo makes them an account without `sudo` on that cluster's nodes (CycleCloud's node users; home in `/shared/home`), named after their login. It takes a minute or two, and the cluster must be running.
-- When someone loses access to the cluster, is deleted, or presses **Remove**, or the cluster is switched back, Simkivo closes their account on its nodes and ends their open sessions, usually within three minutes. Their files stay, and jobs they submitted keep running. If the CycleCloud VM is stopped, Simkivo tries again until it is running.
+- When someone loses access to the cluster, is deleted, or presses **Remove**, or the cluster is switched back, Simkivo closes their account on its nodes, ends their open sessions and background processes, removes their crontab and cancels the jobs they submitted themselves, usually within three minutes. Their files stay, and their Simkivo runs go on (those belong to the shared account). If the CycleCloud VM is stopped, Simkivo tries again until it is running.
 - Closing an account blocks its shell, but SSH keys in its home stay. Someone who added a key of their own and can reach the node's private address could still forward ports through it. The nodes have no public address.
 - Switching the whole terminal off (`SIMKIVO_TERMINAL`) closes no accounts.
 - **Terminal on compute node** goes straight to the node as that person.
+- Slurm there has no default partition: name one, such as `sbatch -p htc job.sh` (`sinfo` lists them).
 
 On a cluster you connected yourself (Slurm, PBS, or the submission host of a Kubernetes cluster), the accounts are the site's:
 1. Simkivo creates none. Each person enters their login under **Terminal account** and adds the line shown to `~/.ssh/authorized_keys` of that account on the cluster. Simkivo makes one key per person and keeps the private half in `var/terminal/keys/`.

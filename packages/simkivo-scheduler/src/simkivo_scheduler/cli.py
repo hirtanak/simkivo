@@ -99,7 +99,7 @@ async def _run(a: argparse.Namespace) -> int:
         elif a.cmd == "test-job":
             return _print_items(await run_test_job(cluster, a.nodes, a.timeout, on_state=_print_state), a.json)
         elif a.cmd == "deploy-solvers":
-            await deploy_solvers(cluster, Path(a.source), opencourant=a.opencourant)
+            await deploy_solvers(cluster, Path(a.source), opencourant=a.opencourant, calculix=a.calculix)
         elif a.cmd == "cluster-status":
             print(json.dumps(await cluster.provider.detail(), default=str))
         elif a.cmd == "cluster-start":
@@ -191,6 +191,8 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--source", default="solvers", help="local solvers/ directory")
     d.add_argument("--opencourant", action="store_true",
                    help="also download and install OpenCourant on the cluster")
+    d.add_argument("--calculix", action="store_true",
+                   help="also install CalculiX with Python, numpy and scipy (conda-forge) on the cluster")
     for name, help_ in (("cluster-status", "cloud cluster state (provider)"),
                         ("cluster-start", "start a stopped cloud cluster and wait"),
                         ("cluster-stop", "stop a cloud cluster's compute fleet")):

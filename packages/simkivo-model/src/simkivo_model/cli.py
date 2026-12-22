@@ -22,8 +22,10 @@ from .openfoam_case import ExternalAeroSetup, write_case
 from .products import (
     ahmed,
     bench_beam,
+    bench_beam_section,
     bench_channel,
     bench_cylinder,
+    bench_truss,
     crashbox,
     motorbike_les,
     motorbike_screen,
@@ -35,12 +37,16 @@ PRODUCTS = {"crashbox": crashbox.CrashBoxParams, "ahmed": ahmed.AhmedParams,
             "motorbike-les": motorbike_les.LesParams,
             "motorbike-splash": motorbike_splash.SplashParams,
             "bench-beam": bench_beam.BeamParams, "bench-channel": bench_channel.ChannelParams,
-            "bench-cylinder": bench_cylinder.CylinderParams}
+            "bench-cylinder": bench_cylinder.CylinderParams,
+            "bench-beam-section": bench_beam_section.SectionParams, "bench-truss": bench_truss.TrussParams}
 
 # LLM-bench products: (module, params, options); built with --params / --options JSON
 BENCH = {"bench-beam": (bench_beam, bench_beam.BeamParams, bench_beam.BeamOptions),
          "bench-channel": (bench_channel, bench_channel.ChannelParams, bench_channel.ChannelOptions),
-         "bench-cylinder": (bench_cylinder, bench_cylinder.CylinderParams, bench_cylinder.CylinderOptions)}
+         "bench-cylinder": (bench_cylinder, bench_cylinder.CylinderParams, bench_cylinder.CylinderOptions),
+         "bench-beam-section": (bench_beam_section, bench_beam_section.SectionParams,
+                                bench_beam_section.SectionOptions),
+         "bench-truss": (bench_truss, bench_truss.TrussParams, bench_truss.TrussOptions)}
 
 # Per-part force coefficients reported for every motorBike case (patch regexes)
 MOTORBIKE_PARTS = {"rider": "motorBike_rider-.*", "helmet": "motorBike_rider-(helmet|visor).*"}

@@ -8,6 +8,7 @@ Solver wrappers that the job scripts call on the clusters. Job scripts find them
 |---|---|---|---|---|
 | Crash (explicit) | **OpenCourant**, community continuation of OpenRadioss | `latest-20261011` (commit `cb760c2`) | AGPL-3.0 | GitHub Releases (`OpenCourant_linux64.zip` / `linuxa64.zip`), checked by SHA-256 |
 | CFD | **OpenFOAM** (openfoam.com) | v2606 | GPL-3.0 | e.g. apt `openfoam2606-default` from dl.openfoam.com |
+| Structure (truss sizing) | **CalculiX** `ccx`, with Python 3.12, numpy and scipy for the optimiser of the `truss_sizing` product | 2.24 | GPL-2.0-or-later | conda-forge, installed with micromamba `2.10.0-0` (checked by SHA-256) by `calculix/install.sh` |
 
 ## OpenCourant
 
@@ -19,10 +20,12 @@ Solver wrappers that the job scripts call on the clusters. Job scripts find them
 ```bash
 simkivo deploy-solvers CLUSTER                 # copy openfoam/ and opencourant/ to solvers_root
 simkivo deploy-solvers CLUSTER --opencourant   # also download and unpack OpenCourant on the cluster
+simkivo deploy-solvers CLUSTER --calculix      # also install CalculiX + Python (conda-forge, ~400 MB, no root)
 simkivo check CLUSTER                          # connection, scheduler, queue, workdir, solvers, MPI
 ```
 
 - `opencourant/install.sh` downloads the official release for the CPU architecture (x86_64 or aarch64) and checks the SHA-256 that GitHub publishes. Run it on the login node: compute nodes often have no Internet access.
+- `calculix/install.sh` puts a self-contained conda environment in `$SIMKIVO_SOLVERS/dist/calculix-2.24` (ccx, python, numpy, scipy). Kubernetes jobs reach it through the shared volume, so the solver image needs nothing extra.
 - `SIMKIVO_MPIRUN_FLAGS`: unset means `--oversubscribe` (for the small dev containers). Set it to `""` on real clusters (`env` in `clusters.yaml`).
 - `OPENFOAM_ROOT`: OpenFOAM installation (default `/usr/lib/openfoam/openfoam2606`).
 

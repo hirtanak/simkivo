@@ -8,6 +8,7 @@
 |---|---|---|---|---|
 | Crash（陽解法） | **OpenCourant**（OpenRadioss のコミュニティ継続版） | `latest-20261011`（commit `cb760c2`） | AGPL-3.0 | GitHub Releases（`OpenCourant_linux64.zip` / `linuxa64.zip`、sha256 で検証） |
 | CFD | **OpenFOAM**（openfoam.com） | v2606 | GPL-3.0 | apt `openfoam2606-default`（dl.openfoam.com, jammy arm64/amd64） |
+| 構造（トラスの寸法最適化） | **CalculiX** `ccx`。製品 `truss_sizing` の最適化に使う Python 3.12、numpy、scipy を同梱 | 2.24 | GPL-2.0-or-later | conda-forge。`calculix/install.sh` が micromamba `2.10.0-0`（sha256 で検証）で入れる |
 
 ## OpenRadioss について（2026-12 時点）
 
@@ -22,10 +23,12 @@
 ```bash
 simkivo deploy-solvers onprem-hpc                 # openfoam/ と opencourant/ のラッパーを solvers_root にコピー
 simkivo deploy-solvers onprem-hpc --opencourant   # さらに OpenCourant をクラスタ上でダウンロードして展開
+simkivo deploy-solvers onprem-hpc --calculix      # さらに CalculiX と Python を入れる（conda-forge、約 400 MB、root 不要）
 simkivo check onprem-hpc                          # 接続・スケジューラ・キュー・作業領域・ソルバー・MPI を診断
 ```
 
 - `opencourant/install.sh` は CPU アーキテクチャ（x86_64 / aarch64）に合う公式リリースを取得し、GitHub が公開している sha256 で検証する。計算ノードがインターネットに出られないことが多いので、ログインノードで実行する。
+- `calculix/install.sh` は、`$SIMKIVO_SOLVERS/dist/calculix-2.24` に自己完結した conda 環境（ccx、python、numpy、scipy）を作る。Kubernetes のジョブは共有ボリュームから使うので、ソルバーのイメージに追加は要らない。
 - `SIMKIVO_MPIRUN_FLAGS`：未設定なら `--oversubscribe`（開発用コンテナ向け）。実クラスタでは `""` にする（`clusters.yaml` の `env`）。
 - OpenFOAM の場所は `OPENFOAM_ROOT`（既定 `/usr/lib/openfoam/openfoam2606`）。
 

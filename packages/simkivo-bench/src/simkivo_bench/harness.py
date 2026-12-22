@@ -19,6 +19,7 @@ from simkivo_api.chat import ChatService, ChatTool, Toolbox
 from simkivo_api.db import ChatSession, ChatStore, Database, LlmUsage
 from simkivo_api.events import Broker
 from simkivo_api.runner import Runner
+from simkivo_api.studies import Studies
 from simkivo_llm import ToolSpec
 from simkivo_scheduler import load_config
 from sqlalchemy import select
@@ -208,6 +209,25 @@ def _called(chat: ChatSession, name: str) -> bool:
                for c in m.get("tool_calls") or [])
 
 
+def _studies(env: BenchEnv, owner: str) -> list[dict[str, Any]]:
+    """The studies the model made: its formulation (objectives, constraints, budget) and trials."""
+    try:
+        svc = Studies(env.db, env.runner)
+        out = []
+        for st in svc.list(owner):
+            d = svc.summary(owner, st, detail=True)
+            out.append({"id": st.id, "product": st.product, "objectives": d["objectives"],
+                        "objectives_set": d["objectives_set"], "constraints": d["constraints"],
+                        "budget": {k: d["budget"].get(k) for k in ("max_cost_usd", "max_runs", "custom")},
+                        "trials": [{"seq": t["seq"], "kind": t["kind"], "runs": t["runs"],
+                                    "spec": {k: v for k, v in t["spec"].items() if k in (
+                                        "n", "ranges", "designs", "q", "seed", "top_k", "shrink",
+                                        "base_run_id")}} for t in d["trials"]]})
+        return out
+    except Exception as e:  # noqa: BLE001 - a record without studies beats a lost trial
+        return [{"error": f"{type(e).__name__}: {e}"}]
+
+
 async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
                     limits: Limits | None = None) -> dict[str, Any]:
     """Run one trial to its end and return the raw record (checks are applied separately)."""
@@ -301,6 +321,7 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
     final = env.store.get(chat.id)
     runs = env.db.list(owner, None, 500)
     calls = env.llm_calls(chat.id)
+    studies = _studies(env, owner)
     infra = infra_error(error) if end_reason in ("error", "harness error") else None
     return {
         "key": spec.key, "status": f"infra:{infra}" if infra else "done",
@@ -312,9 +333,12 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
         "usage": final.usage or {}, "llm_calls": calls, "reports": state.reports, "approvals": state.approvals,
         "judge": state.judge, "user_turns": state.user_turns, "change_sent": state.change_sent,
         "nudges": state.nudges,
+        "studies": studies,
         "runs": [{"id": r.id, "product": r.product, "state": r.state, "params": r.params,
                   "options": r.options, "ntasks": r.ntasks, "kpis": r.kpis or {},
+                  "study_id": r.study_id, "trial_id": r.trial_id,
                   "created_at": r.created_at.timestamp() if r.created_at else None,
+                  "finished_at": r.finished_at.timestamp() if r.finished_at else None,
                   "error": (r.error or "")[-400:] or None} for r in reversed(runs)],
         "transcript": [{k: v for k, v in m.items() if k not in ("raw",)} for m in final.messages],
     }

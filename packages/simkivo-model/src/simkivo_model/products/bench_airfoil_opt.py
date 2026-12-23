@@ -30,6 +30,8 @@ from pydantic import BaseModel, Field
 from . import airfoil_mesh
 
 TUTORIAL = "https://raw.githubusercontent.com/su2code/Tutorials/master/design/Turbulent_2D_Constrained_RAE2822/"
+CONSTRAINT_WEIGHT = 0.01
+BUMP_BOUND = 0.01  # chords: the largest Hicks-Henne amplitude
 SOURCES = {"mesh_RAE2822_turb.su2": "60fc63b5cab8eb1aeb3a3fe661a0f0c6a210fadb907f031f02efdb054883f11f",
            "turb_SA_RAE2822.cfg": "1f637101ec83f1d3569235005277d25582eb89b25f716b234d797ecfbc3004b0"}
 
@@ -97,8 +99,12 @@ def write_case(out: Path, p: AirfoilOptParams, o: AirfoilOptOptions) -> dict:
     (out / "opt" / "opt.cfg").write_text(_set(
         base, FIXED_CL_MODE="YES", RESTART_SOL="YES", ITER=o.design_flow_iterations,
         CONV_FIELD="DRAG", OPT_ITERATIONS=p.design_iterations,
-        OPT_CONSTRAINT=f"( MOMENT_Z < {moment_z_max:.6f} ) * 0.001; "
-                       f"( AIRFOIL_AREA > {area0 * p.area_ratio_min:.6f} ) * 0.001") + "\n")
+        # the tutorial's unbounded bumps (+-1e10) and constraint weight 0.001 never met the moment
+        # limit; weight 1 overshot (drag 520+ counts, a crash). Bumps within +-0.01 chord and
+        # weight 0.01 meet it with the drag down to 0.67 of the original (UM890, 2026-12-23)
+        OPT_CONSTRAINT=f"( MOMENT_Z < {moment_z_max:.6f} ) * {CONSTRAINT_WEIGHT}; "
+                       f"( AIRFOIL_AREA > {area0 * p.area_ratio_min:.6f} ) * {CONSTRAINT_WEIGHT}",
+        OPT_BOUND_UPPER=BUMP_BOUND, OPT_BOUND_LOWER=-BUMP_BOUND) + "\n")
     (out / "opt" / mesh).write_bytes((out / mesh).read_bytes())
     job = {"opt_mesh": mesh, "verify_level": o.verify_level, "aoa_start": 2.7, "target_cl": p.target_cl,
            "cl_tolerance": 0.002, "moment_z_max": moment_z_max, "moment_tolerance": 0.0005,

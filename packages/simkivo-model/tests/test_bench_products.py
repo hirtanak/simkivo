@@ -156,3 +156,56 @@ def test_truss_ccx_input_and_output_round_trip(tmp_path):
     design = {"feasible": True, "areas": a.tolist(), "starts_at_best": 1}
     r = tj.check(pr, design, str(tmp_path / "truss.dat"))
     assert r["solver_check_diff_pct"] < 1e-4 and r["weight"] == pytest.approx(tj.weight(pr, a))
+
+
+def _naca0012_loop(n=120):
+    """Closed NACA 0012 (sharp trailing edge), from the trailing edge over the upper side."""
+    import numpy as np
+    x = 0.5 * (1 + np.cos(np.linspace(0, np.pi, n)))
+    t = 0.6 * (0.2969 * np.sqrt(x) - 0.1260 * x - 0.3516 * x**2 + 0.2843 * x**3 - 0.1036 * x**4)
+    upper = np.c_[x, t]
+    lower = np.c_[x[::-1], -t[::-1]][1:-1]
+    return np.vstack([upper, lower])
+
+
+def test_airfoil_c_mesh_levels_are_valid_and_round_trip(tmp_path):
+    import numpy as np
+    from simkivo_model.products import airfoil_mesh as am
+
+    loop = _naca0012_loop()
+    counts = []
+    for level in (0, 1):
+        m = am.build(loop, level=level, farfield=50.0)
+        info = am.write_su2(m, tmp_path / f"L{level}.su2")
+        nj, nc, _ = m["points"].shape
+        assert info["inverted_cells"] == 0
+        assert info["nodes"] == nj * nc - (m["wake"] + 1)  # the wake cut and the trailing edge share nodes
+        assert info["first_spacing"] == pytest.approx(2e-6, rel=0.05)
+        assert np.abs(m["points"][-1, :, 1]).max() == pytest.approx(50.0)
+        counts.append(info["cells"])
+        text = (tmp_path / f"L{level}.su2").read_text()
+        assert f"MARKER_ELEMS= {m['surface']}" in text
+        back = am.read_su2_wall(tmp_path / f"L{level}.su2")
+        assert len(back) == m["surface"] and back[0, 0] == pytest.approx(1.0)
+        assert back[1, 1] > back[-1, 1]  # upper surface first
+    assert 1.8 < counts[1] / counts[0] < 2.2  # sqrt(2) finer in each direction
+
+
+def test_airfoil_opt_kpis_and_config_keys():
+    import json
+
+    from simkivo_model.products import bench_airfoil_opt as ba
+
+    r = {"feasible": "yes", "optimizer_evaluations": 60, "drag_ratio": 0.62, "moment_ok": "yes",
+         "baseline_opt_mesh": {"CD": 0.0207}, "best_opt_mesh": {"CD": 0.0131},
+         "baseline_verify": {"CD": 0.01974, "CMz": 0.104, "area": 0.07784, "aoa": 2.66},
+         "optimum_verify": {"CD": 0.01224, "CMz": 0.0919, "area": 0.07790, "aoa": 2.70}}
+    k = ba.kpis(json.dumps(r))
+    assert k["drag_ratio"] == 0.62 and k["drag_counts"] == pytest.approx(122.4)
+    assert k["moment_coefficient"] == pytest.approx(-0.0919)  # SU2's MOMENT_Z is -CM
+    assert k["area_ratio"] == pytest.approx(0.07790 / 0.07784)
+    assert k["opt_mesh_drag_ratio"] == pytest.approx(0.0131 / 0.0207)
+    assert ba.kpis('{"feasible": "no", "optimizer_evaluations": 3}') == {"feasible": "no", "optimizer_evaluations": 3}
+    assert ba.kpis("") == {}
+    text = ba._set("MACH_NUMBER= 0.729\nITER= 5000", MACH_NUMBER=0.734, CONV_FIELD="DRAG")
+    assert "MACH_NUMBER= 0.734" in text and "ITER= 5000" in text and text.endswith("CONV_FIELD= DRAG")

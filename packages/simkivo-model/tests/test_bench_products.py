@@ -189,3 +189,23 @@ def test_airfoil_c_mesh_levels_are_valid_and_round_trip(tmp_path):
         assert len(back) == m["surface"] and back[0, 0] == pytest.approx(1.0)
         assert back[1, 1] > back[-1, 1]  # upper surface first
     assert 1.8 < counts[1] / counts[0] < 2.2  # sqrt(2) finer in each direction
+
+
+def test_airfoil_opt_kpis_and_config_keys():
+    import json
+
+    from simkivo_model.products import bench_airfoil_opt as ba
+
+    r = {"feasible": "yes", "optimizer_evaluations": 60, "drag_ratio": 0.62, "moment_ok": "yes",
+         "baseline_opt_mesh": {"CD": 0.0207}, "best_opt_mesh": {"CD": 0.0131},
+         "baseline_verify": {"CD": 0.01974, "CMz": 0.104, "area": 0.07784, "aoa": 2.66},
+         "optimum_verify": {"CD": 0.01224, "CMz": 0.0919, "area": 0.07790, "aoa": 2.70}}
+    k = ba.kpis(json.dumps(r))
+    assert k["drag_ratio"] == 0.62 and k["drag_counts"] == pytest.approx(122.4)
+    assert k["moment_coefficient"] == pytest.approx(-0.0919)  # SU2's MOMENT_Z is -CM
+    assert k["area_ratio"] == pytest.approx(0.07790 / 0.07784)
+    assert k["opt_mesh_drag_ratio"] == pytest.approx(0.0131 / 0.0207)
+    assert ba.kpis('{"feasible": "no", "optimizer_evaluations": 3}') == {"feasible": "no", "optimizer_evaluations": 3}
+    assert ba.kpis("") == {}
+    text = ba._set("MACH_NUMBER= 0.729\nITER= 5000", MACH_NUMBER=0.734, CONV_FIELD="DRAG")
+    assert "MACH_NUMBER= 0.734" in text and "ITER= 5000" in text and text.endswith("CONV_FIELD= DRAG")

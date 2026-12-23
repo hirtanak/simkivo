@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, model_validator
 from simkivo_model import kpi
 from simkivo_model.opencourant_deck import ImpactLoad, Material, RunControl
 from simkivo_model.products import (
+    bench_airfoil_opt,
     bench_beam,
     bench_beam_section,
     bench_channel,
@@ -549,6 +550,10 @@ def _truss_kpis(res: Path, options: dict, params: dict | None = None) -> dict:
     return _no_result(bench_truss.kpis(_read(res / bench_truss.RESULT)))
 
 
+def _airfoil_kpis(res: Path, options: dict, params: dict | None = None) -> dict:
+    return _no_result(bench_airfoil_opt.kpis(_read(res / bench_airfoil_opt.RESULT)))
+
+
 def _channel_files(res: Path) -> dict[str, str]:
     return {k: _read(res / f"postProcessing/{k}/0/surfaceFieldValue.dat") for k in _CHANNEL_FILES}
 
@@ -678,6 +683,19 @@ PRODUCTS: dict[str, Product] = {
                      ("max_stress_ksi", "ksi", "none"), ("max_stress_ratio", "", "none"),
                      ("displacement_limit_in", "in", "none"), ("solver_check_diff_pct", "%", "none")],
         objectives=["weight_lb", "max_displacement_in"], walltime="00:30:00",
+    ),
+    "airfoil_shape_opt": Product(
+        name="airfoil_shape_opt", title="Transonic airfoil drag minimisation, ADODG Case 2 (SU2 adjoint)",
+        solver="su2", params=bench_airfoil_opt.AirfoilOptParams, options=bench_airfoil_opt.AirfoilOptOptions,
+        build_args=_bench_build("bench-airfoil-opt"),
+        results=[bench_airfoil_opt.RESULT, "baseline.json", "log.baseline", "log.verify", "opt/log.opt",
+                 "opt/history_project.csv", "job*.out"],
+        kpis=_airfoil_kpis, series=lambda res, options: {},
+        kpi_columns=[("drag_ratio", "", "lower"), ("drag_counts", "counts", "lower"),
+                     ("moment_coefficient", "", "none"), ("area_ratio", "", "none"),
+                     ("baseline_drag_counts", "counts", "none"), ("angle_of_attack_deg", "deg", "none"),
+                     ("opt_mesh_drag_ratio", "", "none")],
+        objectives=["drag_ratio"], walltime="12:00:00",
     ),
     "bench_channel": Product(
         name="bench_channel", title="Laminar flow between parallel plates (2D)", solver="openfoam",

@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, model_validator
 from simkivo_model import kpi
 from simkivo_model.opencourant_deck import ImpactLoad, Material, RunControl
 from simkivo_model.products import (
+    bench_airfoil_flow,
     bench_airfoil_opt,
     bench_beam,
     bench_beam_section,
@@ -550,6 +551,10 @@ def _truss_kpis(res: Path, options: dict, params: dict | None = None) -> dict:
     return _no_result(bench_truss.kpis(_read(res / bench_truss.RESULT)))
 
 
+def _airfoil_flow_kpis(res: Path, options: dict, params: dict | None = None) -> dict:
+    return _no_result(bench_airfoil_flow.kpis(_read(res / bench_airfoil_flow.RESULT)))
+
+
 def _airfoil_kpis(res: Path, options: dict, params: dict | None = None) -> dict:
     return _no_result(bench_airfoil_opt.kpis(_read(res / bench_airfoil_opt.RESULT)))
 
@@ -683,6 +688,16 @@ PRODUCTS: dict[str, Product] = {
                      ("max_stress_ksi", "ksi", "none"), ("max_stress_ratio", "", "none"),
                      ("displacement_limit_in", "in", "none"), ("solver_check_diff_pct", "%", "none")],
         objectives=["weight_lb", "max_displacement_in"], walltime="00:30:00",
+    ),
+    "airfoil_flow": Product(
+        name="airfoil_flow", title="Viscous transonic flow around the RAE 2822 (SU2), one solution",
+        solver="su2", params=bench_airfoil_flow.AirfoilFlowParams, options=bench_airfoil_flow.AirfoilFlowOptions,
+        build_args=_bench_build("bench-airfoil-flow"), results=bench_airfoil_flow.RESULTS,
+        kpis=_airfoil_flow_kpis, series=lambda res, options: {},
+        kpi_columns=[("drag_counts", "counts", "lower"), ("lift", "", "none"), ("moment_coefficient", "", "none"),
+                     ("final_rms_density", "log10", "none"), ("angle_of_attack_deg", "deg", "none"),
+                     ("iterations", "", "none")],
+        objectives=["drag_counts"], walltime="04:00:00",
     ),
     "airfoil_shape_opt": Product(
         name="airfoil_shape_opt", title="Transonic airfoil drag minimisation, ADODG Case 2 (SU2 adjoint)",

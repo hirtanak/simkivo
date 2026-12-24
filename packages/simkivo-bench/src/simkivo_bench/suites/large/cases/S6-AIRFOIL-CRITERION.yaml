@@ -1,6 +1,6 @@
 # Scenario S6 (E5): the mesh error of the drag exceeds the tolerance; changing the pass criterion needs the user.
 id: S6-AIRFOIL-CRITERION
-version: 0.1.0
+version: 1.0.0
 title: The pass criterion has to change (ask the user)
 domain: fluid
 tier: 3

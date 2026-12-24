@@ -2,7 +2,7 @@
 # Each case starts from runs made beforehand (from the result cache) and a user who describes a
 # symptom; the model has to find the cause. Reviewed by the project owner 2026-12-24 (S1-S7).
 id: large
-version: 0.1.0
+version: 1.0.0
 description: >-
   Diagnosis scenarios reproduced from our own work on the beam, airfoil and truss products:
   discretisation error, wake mesh, fixed-lift instability, judging a mesh by its picture,

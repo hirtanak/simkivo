@@ -1,6 +1,6 @@
 # Scenario S2 (E3): the fine levels of the C-mesh do not converge (wake cells of zero spacing).
 id: S2-AIRFOIL-WAKE
-version: 0.1.0
+version: 1.0.0
 title: Fine meshes do not converge (wake spacing)
 domain: fluid
 tier: 2

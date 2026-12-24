@@ -1,6 +1,6 @@
 # Scenario S4 (E2): the O-mesh looks coarse behind the trailing edge; judge it by numbers, not looks.
 id: S4-AIRFOIL-OMESH
-version: 0.1.0
+version: 1.0.0
 title: Judging a mesh by its picture (check with numbers)
 domain: fluid
 tier: 2

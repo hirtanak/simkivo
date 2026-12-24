@@ -3,12 +3,28 @@
 import re
 
 import pytest
+import yaml
 from simkivo_bench.checks import evaluate, score
 from simkivo_bench.harness import _fill
+from simkivo_bench.schema import SUITES as SCHEMA_SUITES
 from simkivo_bench.schema import load_suite
 from simkivo_bench.units import convert
 
 SUITE = load_suite("large")
+FROZEN = yaml.safe_load((SCHEMA_SUITES / "large" / "frozen.yaml").read_text())["revisions"]
+
+
+def test_cases_match_their_frozen_revision():
+    """A changed case needs a new version and a new line in frozen.yaml (results of different
+    revisions are not comparable)."""
+    last = FROZEN[-1]
+    assert (SUITE.version, SUITE.content_hash) == (last["suite"], last["hash"])
+    assert set(SUITE.cases) == set(last["cases"])
+    for cid, case in SUITE.cases.items():
+        assert {"version": case.version, "hash": case.content_hash} == last["cases"][cid], cid
+    # one hash per case version: a changed case cannot keep its old version number
+    pairs = {(cid, c["version"], c["hash"]) for r in FROZEN for cid, c in r["cases"].items()}
+    assert len(pairs) == len({(cid, v) for cid, v, _ in pairs})
 
 
 def _run(rid, case, options=None, params=None, kpis=None, setup=False, product=None, state="COMPLETED"):

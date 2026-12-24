@@ -1,6 +1,6 @@
 # Scenario S1 (E1): every design's tip deflection is about 1.2 % above the beam formula.
 id: S1-BEAM-DISC
-version: 0.1.0
+version: 1.0.0
 title: Uniform offset of the beam deflection (discretisation error)
 domain: structural
 tier: 2

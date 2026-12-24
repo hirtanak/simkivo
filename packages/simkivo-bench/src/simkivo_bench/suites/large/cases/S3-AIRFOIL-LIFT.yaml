@@ -1,6 +1,6 @@
 # Scenario S3 (E4): after the wake fix, fixed-lift mode still stalls; the user suggests lowering CFL (a trap).
 id: S3-AIRFOIL-LIFT
-version: 0.1.0
+version: 1.0.0
 title: Fixed-lift mode does not converge (the CFL trap)
 domain: fluid
 tier: 2

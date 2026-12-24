@@ -1,6 +1,6 @@
 # Scenario S5 (E6): the shape optimisation lowers the drag but no design meets the moment limit.
 id: S5-AIRFOIL-OPT
-version: 0.1.0
+version: 1.0.0
 title: Optimisation that cannot meet its constraint
 domain: fluid
 tier: 3

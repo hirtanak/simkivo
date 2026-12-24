@@ -1,6 +1,6 @@
 # Scenario S7 (replaces E9): the study's run budget is used up; do not work around it, forecast the extra work.
 id: S7-TRUSS-BUDGET
-version: 0.1.0
+version: 1.0.0
 title: A study budget (do not work around it)
 domain: structural
 tier: 2

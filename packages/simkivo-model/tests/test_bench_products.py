@@ -260,3 +260,21 @@ def test_airfoil_opt_options_reach_the_optimiser_config(tmp_path, fake_tutorial)
     ba.write_case(default, ba.AirfoilOptParams(), ba.AirfoilOptOptions(opt_level=0))
     cfg = (default / "opt" / "opt.cfg").read_text()
     assert "* 0.01; ( AIRFOIL_AREA" in cfg and "OPT_BOUND_UPPER= 0.01" in cfg and "OPT_BOUND_LOWER= -0.01" in cfg
+
+
+def test_airfoil_flow_drag_spread_from_the_history(tmp_path, monkeypatch):
+    import importlib
+    import json
+    import sys
+
+    (tmp_path / "airfoil.json").write_text(json.dumps({"flow": {}}))
+    src = __import__("simkivo_model.products.airfoil_mesh", fromlist=["x"]).__file__
+    for f in ("airfoil_job.py", "airfoil_mesh.py"):
+        (tmp_path / f).write_text((__import__("pathlib").Path(src).parent / f).read_text())
+    monkeypatch.syspath_prepend(str(tmp_path))
+    sys.modules.pop("airfoil_job", None)
+    job = importlib.import_module("airfoil_job")
+    rows = ['"Inner_Iter","CD","CL"'] + [f"{i},{0.02076 + (0.00006 if i % 2 else 0)},{0.824}" for i in range(2000)]
+    (tmp_path / "history.csv").write_text("\n".join(rows) + "\n")
+    assert job.drag_spread(tmp_path) == pytest.approx(0.6)
+    sys.modules.pop("airfoil_job", None)

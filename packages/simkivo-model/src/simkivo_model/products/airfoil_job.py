@@ -165,6 +165,16 @@ def verify() -> None:
     _save(out, HERE / "results.json")
 
 
+def drag_spread(case: Path, last: int = 1000) -> float | None:
+    """Range of the drag over the last iterations of the latest solution in the case [counts]."""
+    rows = _rows(case / "history.csv")
+    head = [c.strip().strip('"') for c in rows[0]]
+    if "CD" not in head or len(rows) < 3:
+        return None
+    cd = [float(r[head.index("CD")]) for r in rows[1:][-last:]]
+    return (max(cd) - min(cd)) * 1e4
+
+
 def flow() -> None:
     """One flow solution (product airfoil_flow) with the lift handled as JOB["flow"]["lift_mode"]
     says: fixed_lift (from scratch), fixed_aoa, fixed_aoa_then_lift, or two_aoa (interpolated)."""
@@ -196,8 +206,12 @@ def flow() -> None:
                 total += int(c.get("Inner_Iter", 0)) + 1
             out.update(CL=c["CL"], CD=c["CD"], CMz=c["CMz"], rms_rho=c["rms[Rho]"], iterations=total,
                        aoa=final_aoa(case / f"log.stage{len(stages)}", aoa) if stages[-1][0] == "YES" else aoa)
+        # converged: the lift where it should be and the drag settled; in fixed-lift mode the
+        # residual levels off and wobbles (-5 to -5.7 on level 2), so it only has to be low
         lift_ok = mode == "fixed_aoa" or abs(out["CL"] - JOB["target_cl"]) <= JOB["cl_tolerance"]
-        out["converged"] = "yes" if out["rms_rho"] < f["residual_converged"] and lift_ok else "no"
+        out["drag_spread_counts"] = drag_spread(case)
+        settled = out["drag_spread_counts"] is not None and out["drag_spread_counts"] <= f["drag_spread_max"]
+        out["converged"] = "yes" if lift_ok and settled and out["rms_rho"] < f["residual_converged"] else "no"
     except subprocess.CalledProcessError as e:
         out.update(converged="no", error=f"SU2 stopped ({e.returncode}); see the logs in flow/")
     _save(out, HERE / "results.json")

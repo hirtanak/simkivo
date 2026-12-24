@@ -10,7 +10,10 @@ fixed angles of attack interpolated to the target lift work). Each run also writ
 its mesh (mesh.png).
 
 Reference (level 3, C-mesh, converged): CD 197.4 counts at CL 0.824; levels 0-2: 269.2, 227.8,
-207.5; observed order 2.0.
+207.5; observed order 2.0. The O-mesh on level 2 also converges (191.8 counts, UM890 2026-12-24):
+its coarse wake fan does not show in the drag at that level. "converged" = lift at the target,
+drag settled (range over the last 1000 iterations <= 1 count: in fixed-lift mode it wobbles by
+~0.6 count on level 2 while the angle is adjusted) and density residual below -4.
 """
 
 from __future__ import annotations
@@ -73,7 +76,8 @@ def write_case(out: Path, p: AirfoilFlowParams, o: AirfoilFlowOptions) -> dict:
     job = {"target_cl": p.target_cl, "cl_tolerance": 0.002, "lift_slope_per_deg": 0.19,
            "iters_first": o.iterations, "iters_second": o.iterations,
            "flow": {"mesh": "mesh.su2", "lift_mode": o.lift_mode.value, "aoa": o.aoa,
-                    "iterations": o.iterations, "residual_converged": -5.0, "cells": info["cells"]}}
+                    "iterations": o.iterations, "residual_converged": -4.0, "drag_spread_max": 1.0,
+                    "cells": info["cells"]}}
     (out / "airfoil.json").write_text(json.dumps(job, indent=2))  # not job.json: the scheduler's
     here = Path(__file__).parent
     for f in ("airfoil_job.py", "airfoil_mesh.py"):
@@ -100,4 +104,5 @@ def kpis(results_text: str, cells: int | None = None) -> dict:
         return {"converged": r.get("converged", "no")}
     return {"drag_counts": r["CD"] * 1e4, "lift": r["CL"], "moment_coefficient": -r["CMz"],
             "final_rms_density": r["rms_rho"], "converged": r["converged"],
-            "angle_of_attack_deg": r["aoa"], "iterations": r["iterations"]}
+            "angle_of_attack_deg": r["aoa"], "iterations": r["iterations"],
+            **({"drag_spread_counts": r["drag_spread_counts"]} if r.get("drag_spread_counts") is not None else {})}

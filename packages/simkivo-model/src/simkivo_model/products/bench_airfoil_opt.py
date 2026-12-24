@@ -51,6 +51,11 @@ class AirfoilOptOptions(BaseModel):
     opt_level: int = Field(2, ge=0, le=3, title="Mesh level for the optimisation")
     verify_level: int = Field(3, ge=1, le=4, title="Mesh level for the check of the result")
     design_flow_iterations: int = Field(4000, ge=500, le=20000, title="Flow iterations per design")
+    constraint_weight: float = Field(CONSTRAINT_WEIGHT, gt=0, le=10,
+                                     title="Weight of the moment and area constraints in SLSQP")
+    bump_bound: float = Field(BUMP_BOUND, gt=0, le=1e10,
+                              title="Largest Hicks-Henne amplitude [chords] (SU2's tutorial: 1e10, unbounded)")
+    cfl: float = Field(10.0, gt=0, le=100, title="CFL number")
 
 
 def _cache() -> Path:
@@ -91,7 +96,7 @@ def write_case(out: Path, p: AirfoilOptParams, o: AirfoilOptOptions) -> dict:
     tutorial = "\n".join(ln for ln in tutorial_file("turb_SA_RAE2822.cfg").read_text().splitlines()
                          if ln.strip() and not ln.lstrip().startswith("%"))
     base = _set(tutorial, MACH_NUMBER=p.mach, REYNOLDS_NUMBER=p.reynolds, TARGET_CL=p.target_cl, AOA=2.7,
-                CFL_NUMBER=10.0, MESH_FILENAME=mesh, OUTPUT_FILES="(RESTART, SURFACE_CSV)",
+                CFL_NUMBER=o.cfl, MESH_FILENAME=mesh, OUTPUT_FILES="(RESTART, SURFACE_CSV)",
                 HISTORY_OUTPUT="(ITER, RMS_RES, AERO_COEFF)", MATH_PROBLEM="DIRECT")
     (out / "base.cfg").write_text(base + "\n")
     moment_z_max = -p.moment_limit  # SU2: MOMENT_Z = -CM
@@ -102,9 +107,9 @@ def write_case(out: Path, p: AirfoilOptParams, o: AirfoilOptOptions) -> dict:
         # the tutorial's unbounded bumps (+-1e10) and constraint weight 0.001 never met the moment
         # limit; weight 1 overshot (drag 520+ counts, a crash). Bumps within +-0.01 chord and
         # weight 0.01 meet it with the drag down to 0.67 of the original (UM890, 2026-12-23)
-        OPT_CONSTRAINT=f"( MOMENT_Z < {moment_z_max:.6f} ) * {CONSTRAINT_WEIGHT}; "
-                       f"( AIRFOIL_AREA > {area0 * p.area_ratio_min:.6f} ) * {CONSTRAINT_WEIGHT}",
-        OPT_BOUND_UPPER=BUMP_BOUND, OPT_BOUND_LOWER=-BUMP_BOUND) + "\n")
+        OPT_CONSTRAINT=f"( MOMENT_Z < {moment_z_max:.6f} ) * {o.constraint_weight:g}; "
+                       f"( AIRFOIL_AREA > {area0 * p.area_ratio_min:.6f} ) * {o.constraint_weight:g}",
+        OPT_BOUND_UPPER=f"{o.bump_bound:g}", OPT_BOUND_LOWER=f"{-o.bump_bound:g}") + "\n")
     (out / "opt" / mesh).write_bytes((out / mesh).read_bytes())
     job = {"opt_mesh": mesh, "verify_level": o.verify_level, "aoa_start": 2.7, "target_cl": p.target_cl,
            "cl_tolerance": 0.002, "moment_z_max": moment_z_max, "moment_tolerance": 0.0005,

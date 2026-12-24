@@ -2814,8 +2814,10 @@ dependencies = [
     { name = "cadquery" },
     { name = "gmsh" },
     { name = "jinja2" },
+    { name = "matplotlib" },
     { name = "numpy" },
     { name = "pydantic" },
+    { name = "scipy" },
 ]
 
 [package.metadata]
@@ -2823,8 +2825,10 @@ requires-dist = [
     { name = "cadquery", specifier = ">=2.8" },
     { name = "gmsh", specifier = ">=4.13" },
     { name = "jinja2", specifier = ">=3.1" },
+    { name = "matplotlib", specifier = ">=3.9" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pydantic", specifier = ">=2.8" },
+    { name = "scipy", specifier = ">=1.14" },
 ]
 
 [[package]]

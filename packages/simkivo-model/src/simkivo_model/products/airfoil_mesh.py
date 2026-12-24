@@ -67,7 +67,7 @@ def sizes(level: int, n_surface0: int = 128, n_normal0: int = 48, n_wake0: int =
 
 
 def build(loop: np.ndarray, level: int = 2, first_spacing: float = 2e-6, farfield: float = 100.0,
-          **counts: int) -> dict:
+          wake_spacing: float = WAKE_SPACING, **counts: int) -> dict:
     """The C-mesh: points (nj, nc, 2) by row j (0 = wall and wake cut) and column c (lower wake
     from the outflow, lower surface, upper surface, upper wake to the outflow), and the counts."""
     ns, nj, nw = sizes(level, **counts)
@@ -126,7 +126,7 @@ def build(loop: np.ndarray, level: int = 2, first_spacing: float = 2e-6, farfiel
     # distance behind the trailing edge (cells chords long and 1e-6 thick make the solver stiff)
     behind = np.maximum(base[:, 0] - te[0], 0.0) * (np.arange(len(base)) < nw) \
         + np.maximum(base[:, 0] - te[0], 0.0) * (np.arange(len(base)) > len(base) - 1 - nw)
-    h0 = first_spacing + WAKE_SPACING * behind
+    h0 = first_spacing + wake_spacing * behind
     dist = np.stack([_steps(h, farfield, nj - 1) for h in h0], axis=1)  # (nj, columns)
     reach = np.linalg.norm(target - base, axis=1)
     toward = (target - base) / reach[:, None]
@@ -149,7 +149,90 @@ def build(loop: np.ndarray, level: int = 2, first_spacing: float = 2e-6, farfiel
         straight = base + toward * (dist[j] * scale)[:, None]
         b = ramp(dist[j], *BLEND)
         pts[j] = (1 - b) * marched + b * straight
-    return {"points": pts, "surface": len(wall) - 1, "normal": nj, "wake": nw}
+    return {"points": pts, "surface": len(wall) - 1, "normal": nj, "wake": nw, "kind": "c"}
+
+
+def build_o(loop: np.ndarray, level: int = 2, first_spacing: float = 2e-6, farfield: float = 100.0) -> dict:
+    """An O-mesh for comparison (LLM bench scenario E2): a single grid line leaves the sharp
+    trailing edge, so the wake behind it is covered by a fan of large cells. Same surface
+    sampling and normal growth as the C-mesh; points (nj, ni, 2), periodic in i."""
+    ns, nj, _ = sizes(level)
+    sx, sy = _spline(loop)
+    knots = sx.x
+    s_le = float(knots[np.argmin(sx(knots))])
+    half = ns // 2
+    s = np.r_[_cluster(half, 0.0, s_le)[:-1], _cluster(ns - half, s_le, 1.0)[:-1]]
+    wall = np.c_[sx(s), sy(s)]
+    tang = np.c_[sx(s, 1), sy(s, 1)]
+    tang /= np.linalg.norm(tang, axis=1)[:, None]
+    normal = np.c_[tang[:, 1], -tang[:, 0]]
+    if normal[half, 0] > 0:
+        normal = -normal
+    normal[0] = np.array([1.0, 0.0])  # the trailing-edge corner: along the bisector
+    # far away the lines run radially, at angles monotone in the surface parameter
+    centre = np.array([0.5, 0.0])
+    theta = np.where(s <= s_le, np.pi * s / s_le, np.pi + np.pi * (s - s_le) / (1 - s_le))
+    radial = np.c_[np.cos(theta), np.sin(theta)]
+    radius = np.linalg.norm(wall - centre, axis=1)
+    dist = _steps(first_spacing, farfield, nj - 1)
+    pts = np.empty((nj, ns, 2))
+    for j, d in enumerate(dist):
+        t = np.clip((np.log(max(d, 1e-12)) - np.log(BLEND[0])) / (np.log(BLEND[1]) - np.log(BLEND[0])), 0, 1)
+        b = t * t * (3 - 2 * t)
+        pts[j] = (1 - b) * (wall + normal * d) + b * (centre + radial * (radius + d)[:, None])
+    ring = pts[-1] - centre
+    pts[-1] = centre + ring / np.linalg.norm(ring, axis=1)[:, None] * farfield
+    return {"points": pts, "surface": ns, "normal": nj, "wake": 0, "kind": "o"}
+
+
+def write_su2_o(mesh: dict, path: Path, wall: str = "AIRFOIL", far: str = "FARFIELD") -> dict:
+    """SU2 file of an O-mesh (build_o): quads closing round in i."""
+    pts = mesh["points"]
+    nj, ni, _ = pts.shape
+    def idx(j: int, i: int) -> int:
+        return j * ni + (i % ni)
+    closed = np.concatenate([pts, pts[:, :1]], axis=1)
+    areas = cell_areas(closed)
+    sign = 1 if np.median(areas) > 0 else -1
+    out = ["NDIME= 2", f"NELEM= {(nj - 1) * ni}"]
+    for e, (j, i) in enumerate((j, i) for j in range(nj - 1) for i in range(ni)):
+        q = [idx(j, i), idx(j, i + 1), idx(j + 1, i + 1), idx(j + 1, i)]
+        out.append(f"9 {' '.join(map(str, q if sign > 0 else q[::-1]))} {e}")
+    out.append(f"NPOIN= {nj * ni}")
+    out += [f"{x:.12e} {y:.12e} {k}" for k, (x, y) in enumerate(pts.reshape(-1, 2))]
+    out += ["NMARK= 2", f"MARKER_TAG= {wall}", f"MARKER_ELEMS= {ni}"]
+    out += [f"3 {idx(0, i)} {idx(0, i + 1)}" for i in range(ni)]
+    out += [f"MARKER_TAG= {far}", f"MARKER_ELEMS= {ni}"]
+    out += [f"3 {idx(nj - 1, i)} {idx(nj - 1, i + 1)}" for i in range(ni)]
+    path.write_text("\n".join(out) + "\n")
+    return {"nodes": nj * ni, "cells": (nj - 1) * ni, "surface_points": ni, "normal_points": nj,
+            "wake_points": 0, "inverted_cells": int(np.sum(areas * sign <= 0))}
+
+
+def plot(mesh: dict, path: Path) -> None:
+    """Three views of the mesh as one PNG: around the airfoil, at the trailing edge, the domain."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    pts = mesh["points"]
+    if mesh.get("kind") == "o":  # close the rings for drawing
+        pts = np.concatenate([pts, pts[:, :1]], axis=1)
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.6))
+    views = [((-0.3, 1.5), (-0.5, 0.5), "around the airfoil"),
+             ((0.95, 1.06), (-0.03, 0.03), "trailing edge"),
+             ((-12, 25), (-15, 15), "near field")]
+    for ax, (xl, yl, title) in zip(axes, views, strict=True):
+        for row in pts:
+            ax.plot(row[:, 0], row[:, 1], lw=0.3, color="black")
+        for c in range(pts.shape[1]):
+            ax.plot(pts[:, c, 0], pts[:, c, 1], lw=0.3, color="tab:blue")
+        ax.set_xlim(*xl)
+        ax.set_ylim(*yl)
+        ax.set_aspect("equal")
+        ax.set_title(title)
+    fig.savefig(path, dpi=100, bbox_inches="tight")
+    plt.close(fig)
 
 
 def _node_ids(nj: int, nc: int, nw: int) -> np.ndarray:

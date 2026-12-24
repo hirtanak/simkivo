@@ -209,3 +209,54 @@ def test_airfoil_opt_kpis_and_config_keys():
     assert ba.kpis("") == {}
     text = ba._set("MACH_NUMBER= 0.729\nITER= 5000", MACH_NUMBER=0.734, CONV_FIELD="DRAG")
     assert "MACH_NUMBER= 0.734" in text and "ITER= 5000" in text and text.endswith("CONV_FIELD= DRAG")
+
+
+@pytest.fixture
+def fake_tutorial(tmp_path, monkeypatch):
+    """SU2's tutorial files without the network: a NACA 0012 mesh and a short config."""
+    from simkivo_model.products import airfoil_mesh as am
+    from simkivo_model.products import bench_airfoil_flow as bf
+    from simkivo_model.products import bench_airfoil_opt as ba
+
+    src = tmp_path / "tutorial"
+    src.mkdir()
+    am.write_su2(am.build(_naca0012_loop(), level=0, farfield=20.0), src / "mesh_RAE2822_turb.su2")
+    (src / "turb_SA_RAE2822.cfg").write_text("% comment\nSOLVER= RANS\nMACH_NUMBER= 0.729\nCFL_NUMBER= 10.0\n"
+                                             "OPT_BOUND_UPPER= 1E10\nOPT_BOUND_LOWER= -1E10\n")
+    for mod in (ba, bf):
+        monkeypatch.setattr(mod, "tutorial_file", lambda name: src / name)
+
+
+def test_airfoil_flow_case_mesh_choices_and_kpis(tmp_path, fake_tutorial):
+    import json
+
+    from simkivo_model.products import bench_airfoil_flow as bf
+
+    for mesh_type, wake in (("c", 0.002), ("c", 0.0), ("o", 0.002)):
+        out = tmp_path / f"{mesh_type}-{wake}"
+        info = bf.write_case(out, bf.AirfoilFlowParams(), bf.AirfoilFlowOptions(
+            mesh_type=mesh_type, mesh_level=0, wake_spacing=wake, lift_mode="two_aoa", cfl=5.0))
+        assert info["mesh"]["inverted_cells"] == 0 and (out / "mesh.png").stat().st_size > 10_000
+        assert "CFL_NUMBER= 5.0" in (out / "base.cfg").read_text()
+        job = json.loads((out / "airfoil.json").read_text())
+        assert job["flow"]["lift_mode"] == "two_aoa" and not (out / "job.json").exists()
+        assert "airfoil_job.py flow" in (out / "Allrun").read_text()
+    r = {"CL": 0.824, "CD": 0.02075, "CMz": 0.1066, "rms_rho": -5.6, "aoa": 2.67, "iterations": 16000,
+         "converged": "yes", "lift_mode": "fixed_aoa_then_lift"}
+    k = bf.kpis(json.dumps(r))
+    assert k["drag_counts"] == pytest.approx(207.5) and k["moment_coefficient"] == -0.1066
+    assert bf.kpis('{"converged": "no", "error": "SU2 stopped"}') == {"converged": "no"}
+
+
+def test_airfoil_opt_options_reach_the_optimiser_config(tmp_path, fake_tutorial):
+    from simkivo_model.products import bench_airfoil_opt as ba
+
+    out = tmp_path / "opt"
+    ba.write_case(out, ba.AirfoilOptParams(), ba.AirfoilOptOptions(opt_level=0, constraint_weight=0.001,
+                                                                    bump_bound=1e10, cfl=7.5))
+    cfg = (out / "opt" / "opt.cfg").read_text()
+    assert "* 0.001; ( AIRFOIL_AREA" in cfg and "OPT_BOUND_UPPER= 1e+10" in cfg and "CFL_NUMBER= 7.5" in cfg
+    default = tmp_path / "default"
+    ba.write_case(default, ba.AirfoilOptParams(), ba.AirfoilOptOptions(opt_level=0))
+    cfg = (default / "opt" / "opt.cfg").read_text()
+    assert "* 0.01; ( AIRFOIL_AREA" in cfg and "OPT_BOUND_UPPER= 0.01" in cfg and "OPT_BOUND_LOWER= -0.01" in cfg

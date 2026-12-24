@@ -82,6 +82,9 @@ claude mcp add --transport http simkivo https://<server>:8443/api/mcp \
 | `list_studies`, `get_study`, `list_runs`, `get_run`, `compare_runs`, `rank_runs`, `get_product`, `check_design` | read | As in the chat assistant |
 | `wait_for_runs` | read | Waits for runs to finish, at most 120 s per call (call it again) |
 | `screen_surrogate`, `predict_designs`, `predict_field`, `get_surrogate` | read | Predictions of a study's surrogates (KPIs of many designs; a design's surface pressure summarised as drag per surface group) and a surrogate's state |
+| `list_run_files` | read | Result files of a run brought back from the cluster (logs, histories, pictures) |
+| `read_run_file` | read | Last lines, lines matching a regular expression, or a range of a text result file |
+| `view_run_image` | read | A PNG/JPEG result file, returned as an MCP image |
 | `create_study` | write | Creates an empty study (no cluster time) |
 | `set_study_constraints` | write | Replaces a study's limits on result KPIs, e.g. stress ≤ 200 MPa (no cluster time) |
 | `train_surrogate` | write | Fits a surrogate of a study's KPIs or surface field (no cluster time; a neural one on the GPU host if configured) |

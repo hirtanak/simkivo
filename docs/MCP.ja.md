@@ -83,6 +83,9 @@ claude mcp add --transport http simkivo https://<server>:8443/api/mcp \
 | `screen_surrogate`、`predict_designs`、`predict_field`、`get_surrogate` | read | スタディのサロゲートによる予測（多数の設計の KPI。設計の表面の圧力を、表面のグループごとの抗力にまとめたもの）と、サロゲートの状態 |
 | `train_surrogate` | write | スタディの KPI または表面の場のサロゲートを学習する（クラスタの時間は使わない。ニューラルなものは、設定があれば GPU ホストで） |
 | `wait_for_runs` | read | ランの終了を待つ。1 回の呼び出しで最大 120 秒（続きはもう一度呼ぶ） |
+| `list_run_files` | read | クラスタから取り込んだランの結果ファイル（ログ、履歴、図）の一覧 |
+| `read_run_file` | read | テキストの結果ファイルの末尾、正規表現に合う行、または行の範囲 |
+| `view_run_image` | read | PNG・JPEG の結果ファイルを MCP の画像として返す |
 | `create_study` | write | 空のスタディを作る（クラスタの時間は使わない） |
 | `set_study_constraints` | write | スタディの結果 KPI の制約（応力 ≤ 200 MPa など）を置き換える（クラスタの時間は使わない） |
 | `submit_run`、`submit_study`、`create_trial`、`restart_run`、`cancel_run` | write | 操作を**提案する**。`status: pending_approval`、`approval_id`、承認する画面へのリンク、ダッシュボードと同じプレビューを返す |

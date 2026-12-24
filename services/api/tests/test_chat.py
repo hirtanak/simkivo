@@ -292,3 +292,72 @@ def test_too_many_ranks_come_back_without_an_approval_card(make_client):
         assert c["status"] == "idle"
         assert "use at most 4 ranks" in last_tool(c, "submit_run")["content"]
         assert not fake.submitted
+
+
+def test_run_files_can_be_listed_read_and_looked_at(make_client):
+    import asyncio
+
+    from conftest import USER
+    from simkivo_api.chat import Toolbox, _to_message
+
+    png = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+    llm = ScriptedLLM([
+        call("view_run_image", run_id="RUN", path="plots/mesh.png"),
+        lambda msgs: say(f"pictures {len(msgs[-1].images)} {msgs[-1].images[0].media_type}"
+                         if msgs[-1].images else "no picture"),
+    ])
+    client, _ = make_client(FIXTURES / "crashbox", llm=lambda *a: llm)
+    with client:
+        run = client.post("/api/runs", json={"product": "crashbox", "cluster": "dev", "label": "r"}).json()
+        wait_state(client, run["id"], {"COMPLETED"})
+        runner = client.app.state.runner
+        res = runner.run_dir(run["id"]) / "results"
+        (res / "plots").mkdir(parents=True, exist_ok=True)
+        (res / "log.flow").write_text("\n".join(f"| {i}| -{i / 1000:.3f}| 0.82| 0.0207|" for i in range(1000)))
+        (res / "plots" / "mesh.png").write_bytes(png)
+        (res / "blob.bin").write_bytes(b"\0\1\2" * 100)
+        tb = Toolbox(runner, USER)
+
+        files = asyncio.run(tb.list_run_files(run["id"]))["files"]
+        assert {"path": "log.flow", "bytes": (res / "log.flow").stat().st_size} in files
+        out = asyncio.run(tb.read_run_file(run["id"], "log.flow"))
+        assert out["total_lines"] == 1000 and len(out["lines"]) == 80 and out["lines"][-1].startswith("1000: | 999|")
+        out = asyncio.run(tb.read_run_file(run["id"], "log.flow", grep=r"\| 5\d\d\|", tail=3))
+        assert out["matches"] == 100 and [ln.split(":")[0] for ln in out["lines"]] == ["598", "599", "600"]
+        out = asyncio.run(tb.read_run_file(run["id"], "log.flow", start=10, count=2))
+        assert out["lines"] == ["10: | 9| -0.009| 0.82| 0.0207|", "11: | 10| -0.010| 0.82| 0.0207|"]
+        for bad in ("../../simkivo.db", "/etc/hosts", "nope.txt"):
+            try:
+                asyncio.run(tb.read_run_file(run["id"], bad))
+                raise AssertionError(f"{bad} was read")
+            except ValueError as e:
+                assert "not a result file" in str(e)
+        try:
+            asyncio.run(tb.read_run_file(run["id"], "blob.bin"))
+            raise AssertionError("binary read")
+        except ValueError as e:
+            assert "not a text file" in str(e)
+
+        # a picture: the chat keeps a reference, the model receives the bytes
+        global_steps = llm.steps
+        global_steps[0].tool_calls[0].arguments["run_id"] = run["id"]
+        chat = client.post("/api/chats").json()
+        client.post(f"/api/chats/{chat['id']}/messages", json={"text": "show me the mesh"})
+        c = wait_chat(client, chat["id"], {"idle", "error"})
+        tool_msg = last_tool(c, "view_run_image")
+        assert tool_msg["images"] == [{"run_id": run["id"], "path": "plots/mesh.png", "media_type": "image/png"}]
+        assert "_images" not in tool_msg["content"]
+        assert c["messages"][-1]["content"] == "pictures 1 image/png"
+        assert _to_message(tool_msg, client.app.state.chats._image).images[0].data == png
+        assert _to_message(tool_msg).images == []  # without a loader nothing is read
+
+
+def test_the_diagnosis_hint_is_in_product_chats_and_can_be_turned_off(make_client):
+    from simkivo_api.chat import DIAGNOSIS_HINT, system_prompt
+
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        runner = client.app.state.runner
+        assert DIAGNOSIS_HINT in system_prompt(runner)
+        assert DIAGNOSIS_HINT not in system_prompt(runner, hint=False)
+        assert client.app.state.chats.diagnosis_hint is True

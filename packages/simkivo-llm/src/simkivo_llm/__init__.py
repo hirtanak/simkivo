@@ -1,6 +1,7 @@
 from .agent import AgentResult, Tool, argument_errors, run_tools
 from .base import (
     ChatResponse,
+    Image,
     LLMError,
     LLMProvider,
     Message,
@@ -26,6 +27,7 @@ __all__ = [
     "MODES",
     "AgentResult",
     "ChatResponse",
+    "Image",
     "LLMError",
     "LLMProvider",
     "Message",

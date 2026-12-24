@@ -12,16 +12,19 @@ import json
 import logging
 import math
 import os
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from pydantic import ValidationError
 from simkivo_llm import (
+    Image,
     LLMError,
     LLMProvider,
     Message,
@@ -49,6 +52,14 @@ log = logging.getLogger(__name__)
 llm_log = logging.getLogger("simkivo.llm")  # llm.jsonl: one record per LLM call
 MAX_STEPS = 12
 MCP = "mcp"  # provider of the chats that hold MCP clients' requests for approval (no LLM)
+# reading a run's result files from the chat
+MAX_LISTED_FILES = 300
+MAX_READ_BYTES = 20_000_000
+MAX_LINES = 400
+MAX_READ_CHARS = 16_000  # per reply: a solver log line is ~100 characters
+MAX_IMAGE_BYTES = 3_000_000
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+IMAGES_KEY = "_images"  # a tool result's pictures, stored in the chat as references only
 WAIT_LIMIT_S = 900
 EMPTY_RETRIES = 2
 CONTINUE = ("(Your last answer was empty. Continue with the task: call the next tool, or answer "
@@ -219,6 +230,29 @@ class Toolbox:
                      self.list_runs),
             ChatTool(ToolSpec("get_run", "One run in full: state, parameters, options, KPIs, error.",
                               _obj({"run_id": {"type": "string"}}, ["run_id"])), self.get_run),
+            ChatTool(ToolSpec(
+                "list_run_files",
+                "The result files of a finished run that were brought back from the cluster (logs, "
+                "histories, results, pictures), with their sizes. Read them with read_run_file.",
+                _obj({"run_id": {"type": "string"}}, ["run_id"])), self.list_run_files),
+            ChatTool(ToolSpec(
+                "read_run_file",
+                "Read a text result file of a run (a solver log, a convergence history, a results file): "
+                "the last lines by default, or lines matching a regular expression, or a range of lines.",
+                _obj({"run_id": {"type": "string"},
+                      "path": {"type": "string", "description": "as list_run_files shows it"},
+                      "tail": {"type": "integer", "minimum": 1, "maximum": 400,
+                               "description": "last N lines (default 80)"},
+                      "grep": {"type": "string", "description": "regular expression; matching lines only"},
+                      "start": {"type": "integer", "minimum": 1, "description": "first line of a range"},
+                      "count": {"type": "integer", "minimum": 1, "maximum": 400}},
+                     ["run_id", "path"])), self.read_run_file),
+            ChatTool(ToolSpec(
+                "view_run_image",
+                "Look at a picture among a run's result files (e.g. a mesh plot, PNG or JPEG). Models "
+                "that read images see it; others get only its name and size.",
+                _obj({"run_id": {"type": "string"}, "path": {"type": "string"}}, ["run_id", "path"])),
+                     self.view_run_image),
             ChatTool(ToolSpec(
                 "compare_runs",
                 "KPIs of runs side by side with the % change of each run against the baseline run.",
@@ -459,6 +493,72 @@ class Toolbox:
 
     async def get_run(self, run_id: str) -> dict:
         return _run_brief(self._run(run_id), full=True)
+
+    def _results_dir(self, run_id: str) -> Path:
+        run = self._run(run_id)
+        return self.runner.run_dir(run.id) / "results"
+
+    def _result_file(self, run_id: str, path: str) -> Path:
+        """A file inside the run's results; refuses anything that leads out of them."""
+        root = self._results_dir(run_id).resolve()
+        target = (root / path).resolve()
+        if not target.is_relative_to(root) or not target.is_file():
+            raise ValueError(f"{path!r} is not a result file of this run; use list_run_files")
+        return target
+
+    async def list_run_files(self, run_id: str) -> dict:
+        root = self._results_dir(run_id)
+        if not root.is_dir():
+            return {"run_id": run_id, "files": [], "note": "no results brought back yet"}
+        files = sorted(p for p in root.rglob("*") if p.is_file() and not p.name.startswith("_simkivo"))
+        return {"run_id": run_id, "files": [{"path": str(p.relative_to(root)), "bytes": p.stat().st_size}
+                                            for p in files[:MAX_LISTED_FILES]],
+                **({"more": len(files) - MAX_LISTED_FILES} if len(files) > MAX_LISTED_FILES else {})}
+
+    async def read_run_file(self, run_id: str, path: str, tail: int | None = None, grep: str | None = None,
+                            start: int | None = None, count: int | None = None) -> dict:
+        f = self._result_file(run_id, path)
+        if f.stat().st_size > MAX_READ_BYTES:
+            raise ValueError(f"{path} is {f.stat().st_size} bytes; the limit is {MAX_READ_BYTES}")
+        raw = f.read_bytes()
+        if b"\0" in raw[:4096]:
+            raise ValueError(f"{path} is not a text file")
+        lines = raw.decode(errors="replace").splitlines()
+        if grep:
+            try:
+                pat = re.compile(grep)
+            except re.error as e:
+                raise ValueError(f"grep is not a valid regular expression: {e}") from None
+            hits = [(i + 1, ln) for i, ln in enumerate(lines) if pat.search(ln)]
+            shown = hits[-(tail or MAX_LINES):]
+            out = {"matches": len(hits), "lines": [f"{n}: {ln}" for n, ln in shown]}
+        elif start:
+            first = start - 1
+            out = {"lines": [f"{first + i + 1}: {ln}" for i, ln in enumerate(lines[first:first + (count or MAX_LINES)])]}
+        else:
+            n = min(tail or 80, MAX_LINES)
+            out = {"lines": [f"{len(lines) - n + i + 1}: {ln}" for i, ln in enumerate(lines[-n:])] if lines else []}
+        text = "\n".join(out["lines"])
+        if len(text) > MAX_READ_CHARS:  # keep the reply small: drop lines from the top
+            keep, size = [], 0
+            for ln in reversed(out["lines"]):
+                size += len(ln) + 1
+                if size > MAX_READ_CHARS:
+                    break
+                keep.append(ln)
+            out["lines"], out["truncated"] = keep[::-1], True
+        return {"run_id": run_id, "path": path, "total_lines": len(lines), **out}
+
+    async def view_run_image(self, run_id: str, path: str) -> dict:
+        f = self._result_file(run_id, path)
+        kind = IMAGE_TYPES.get(f.suffix.lower())
+        if kind is None:
+            raise ValueError(f"{path} is not a PNG or JPEG picture")
+        if f.stat().st_size > MAX_IMAGE_BYTES:
+            raise ValueError(f"{path} is {f.stat().st_size} bytes; the limit is {MAX_IMAGE_BYTES}")
+        run = self._run(run_id)
+        return {"run_id": run_id, "path": path, "bytes": f.stat().st_size,
+                IMAGES_KEY: [{"run_id": run.id, "path": path, "media_type": kind}]}
 
     async def compare_runs(self, baseline_run_id: str, run_ids: list[str]) -> dict:
         base = self._run(baseline_run_id)
@@ -894,7 +994,15 @@ turn started: call get_study for current numbers. Trials so far:
 """
 
 
-def system_prompt(runner: Runner, study: str = "", owner: str | None = None) -> str:
+# how to diagnose a failure: the product's chats get it, the LLM bench leaves it out (it measures
+# whether a model finds this on its own; ChatService.diagnosis_hint)
+DIAGNOSIS_HINT = """- Before changing settings because a run failed or its result looks wrong, read what happened:
+  list_run_files and read_run_file show the solver logs and histories (use grep for residuals or
+  errors), view_run_image the pictures a product writes (e.g. a mesh plot).
+"""
+
+
+def system_prompt(runner: Runner, study: str = "", owner: str | None = None, hint: bool = True) -> str:
     products = "\n".join(f"- {p.name}: {p.title} (solver {p.solver}); KPIs: "
                          + ", ".join(f"{k} [{u or '-'}] " + (f"{b} is better" if b != "none"
                                                              else "diagnostic")
@@ -936,7 +1044,7 @@ How to work:
   are study constraints: pass them to create_study or set_study_constraints in the KPI's unit, so
   the best design, rank_runs, the Pareto set, refine and suggest only count designs that meet
   them. A design that breaks a constraint is never the answer, however good its objectives.
-- A run that failed at its wall-clock limit (failure "walltime" in get_run) can continue with
+{DIAGNOSIS_HINT if hint else ""}- A run that failed at its wall-clock limit (failure "walltime" in get_run) can continue with
   restart_run mode resume if its product supports it, usually with a longer walltime; any other
   failed run is retried with mode retry. Explain the failure (error, failure) first.
 - submit_run, submit_study, create_trial, restart_run and cancel_run show the user an approval card with the
@@ -976,12 +1084,13 @@ def _ids(content: str) -> dict:
 
 # --- agent -------------------------------------------------------------------------------
 
-def _to_message(m: dict) -> Message:
+def _to_message(m: dict, image: Callable[[dict], Image | None] | None = None) -> Message:
+    pictures = [im for ref in m.get("images") or [] if image and (im := image(ref))]
     return Message(
         role=m["role"], content=m.get("content", ""),
         tool_calls=[ToolCall(c["id"], c["name"], c["arguments"]) for c in m.get("tool_calls") or []],
         tool_call_id=m.get("tool_call_id"), name=m.get("name"),
-        raw=m.get("raw"), raw_provider=m.get("raw_provider"))
+        raw=m.get("raw"), raw_provider=m.get("raw_provider"), images=pictures)
 
 
 class ChatService:
@@ -989,6 +1098,7 @@ class ChatService:
                  provider_factory: Callable[..., LLMProvider] = default_provider) -> None:
         self.store, self.runner, self.broker = store, runner, broker
         self.groups_of = lambda _user: set()  # set by the app: shared studies via groups
+        self.diagnosis_hint = True  # the LLM bench turns it off
         self._provider_factory = provider_factory
         self._providers: dict[tuple[str, str], LLMProvider] = {}
         self._tasks: dict[str, asyncio.Task] = {}
@@ -1117,6 +1227,7 @@ class ChatService:
 
     async def _execute(self, chat: ChatSession, toolbox: Toolbox, call: ToolCall) -> ChatSession:
         tool = toolbox.tools.get(call.name)
+        images: list[dict] | None = None
         self._emit(chat.id, kind="tool_start", call={"id": call.id, "name": call.name,
                                                      "arguments": call.arguments})
         if tool is None:
@@ -1126,6 +1237,8 @@ class ChatService:
         else:
             try:
                 out = await tool.handler(**call.arguments)
+                if isinstance(out, dict) and IMAGES_KEY in out:  # pictures: kept as references
+                    images = out.pop(IMAGES_KEY)
                 content = json.dumps(out, ensure_ascii=False, default=str)
             except ValidationError as e:
                 content = "error: invalid parameters: " + "; ".join(
@@ -1140,7 +1253,19 @@ class ChatService:
                               arguments=call.arguments,
                               **({"error": content[:500]} if failed else {"result": _ids(content)}))
         return self._append(chat, {"role": "tool", "tool_call_id": call.id, "name": call.name,
-                                   "content": content})
+                                   "content": content, **({"images": images} if images else {})})
+
+    def _image(self, ref: dict) -> Image | None:
+        """A picture a tool returned, read from the run's results when the history is sent (the
+        chat stores only the reference); None when the file is gone."""
+        try:
+            root = (self.runner.run_dir(ref["run_id"]) / "results").resolve()
+            f = (root / ref["path"]).resolve()
+            if not f.is_relative_to(root) or not f.is_file():
+                return None
+            return Image(ref["media_type"], f.read_bytes())
+        except (KeyError, OSError):
+            return None
 
     # MCP: requests for approval -------------------------------------------------------------
 
@@ -1223,12 +1348,13 @@ class ChatService:
         chat = self.store.get(chat_id)
         toolbox, suffix = self._toolbox(chat)
         specs = [t.spec for t in toolbox.tools.values()]
-        system = system_prompt(self.runner, study_context(toolbox), chat.owner_id) + suffix
+        system = system_prompt(self.runner, study_context(toolbox), chat.owner_id,
+                               self.diagnosis_hint) + suffix
         try:
             for _ in range(MAX_STEPS):
                 chat = self._set_status(self.store.get(chat_id), "thinking")
                 provider = self.provider_for(chat.provider, chat.model or None)
-                messages = [_to_message(m) for m in chat.messages]
+                messages = [_to_message(m, self._image) for m in chat.messages]
                 started = time.monotonic()
                 resp = await provider.chat(messages, tools=specs, system=system)
                 self._record_usage(chat, provider, resp, started, messages)

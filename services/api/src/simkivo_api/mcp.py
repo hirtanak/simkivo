@@ -13,6 +13,7 @@ the user approves it in the dashboard; the client follows the request with get_a
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -23,7 +24,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
-from .chat import WAIT_LIMIT_S, Toolbox
+from .chat import IMAGES_KEY, WAIT_LIMIT_S, Toolbox
 from .runner import _public
 
 log = logging.getLogger(__name__)
@@ -32,7 +33,7 @@ PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 MCP_WAIT_LIMIT_S = min(120, WAIT_LIMIT_S)
 READ_TOOLS = ("get_product", "list_runs", "get_run", "compare_runs", "check_design", "rank_runs",
               "list_studies", "get_study", "wait_for_runs", "screen_surrogate", "predict_designs",
-              "predict_field", "get_surrogate")
+              "predict_field", "get_surrogate", "list_run_files", "read_run_file", "view_run_image")
 WRITE_TOOLS = ("create_study", "set_study_constraints", "train_surrogate")  # no cluster time: run at once with the write scope
 APPROVAL_NOTE = (" From MCP this does not run: it puts an approval card to the user in the Simkivo "
                  "dashboard and returns an approval_id; follow it with get_approval.")
@@ -148,8 +149,11 @@ class McpSession:
                           outcome="failed" if is_error else "ok", arguments=_clip(args),
                           **({"status": status} if status else {}),
                           **({"error": str(out.get("error"))[:500]} if is_error else {}))
+        refs = out.pop(IMAGES_KEY, []) if isinstance(out, dict) else []
+        pictures = [{"type": "image", "data": base64.b64encode(im.data).decode(), "mimeType": im.media_type}
+                    for ref in refs if (im := self.chats._image(ref))]
         structured = out if isinstance(out, dict) else {"items": out}
-        return {"content": [{"type": "text", "text": _text(out)}], "structuredContent": structured,
+        return {"content": [{"type": "text", "text": _text(out)}, *pictures], "structuredContent": structured,
                 "isError": is_error}
 
     async def _call(self, name: str, args: dict) -> Any:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -49,7 +50,7 @@ class OllamaProvider(LLMProvider):
         msgs: list[dict[str, Any]] = []
         if system:
             msgs.append({"role": "system", "content": system})
-        msgs.extend(_to_ollama(m) for m in messages)
+        msgs.extend(_with_pictures(messages))
         opts = {"num_ctx": self.num_ctx} if self.num_ctx else {}
         if self.max_tokens:
             opts["num_predict"] = self.max_tokens
@@ -145,6 +146,25 @@ class OllamaProvider(LLMProvider):
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+
+def _with_pictures(messages: list[Message]) -> list[dict[str, Any]]:
+    """Ollama messages; a tool result's pictures follow the tool messages of that turn as a user
+    message with `images` (vision models read them, others ignore them)."""
+    out: list[dict[str, Any]] = []
+    pending: list[str] = []
+    names: list[str] = []
+    for m in messages:
+        if m.role != "tool" and pending:
+            out.append({"role": "user", "content": f"(pictures returned by {', '.join(names)})", "images": pending})
+            pending, names = [], []
+        out.append(_to_ollama(m))
+        if m.images:
+            pending += [base64.b64encode(im.data).decode() for im in m.images]
+            names.append(m.name or "a tool")
+    if pending:
+        out.append({"role": "user", "content": f"(pictures returned by {', '.join(names)})", "images": pending})
+    return out
 
 
 def _to_ollama(m: Message) -> dict[str, Any]:

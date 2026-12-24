@@ -8,6 +8,7 @@ streaming quirks.
 
 from __future__ import annotations
 
+import base64
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -37,7 +38,7 @@ class OpenAICompatProvider(LLMProvider):
         msgs: list[dict[str, Any]] = []
         if system:
             msgs.append({"role": "system", "content": system})
-        msgs.extend(_to_openai(m) for m in messages)
+        msgs.extend(_with_pictures(messages))
         payload: dict[str, Any] = {"model": self.model, "messages": msgs, "stream": False}
         if self.max_tokens:
             payload["max_tokens"] = self.max_tokens
@@ -98,6 +99,25 @@ class OpenAICompatProvider(LLMProvider):
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+
+def _with_pictures(messages: list[Message]) -> list[dict[str, Any]]:
+    """Chat Completions messages; a tool result's pictures follow the tool messages of that turn
+    as a user message (tool messages carry text only)."""
+    out: list[dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []
+    for m in messages:
+        if m.role != "tool" and pending:
+            out.append({"role": "user", "content": pending})
+            pending = []
+        out.append(_to_openai(m))
+        for im in m.images:
+            url = f"data:{im.media_type};base64,{base64.b64encode(im.data).decode()}"
+            pending += [{"type": "text", "text": f"(picture returned by {m.name})"},
+                        {"type": "image_url", "image_url": {"url": url}}]
+    if pending:
+        out.append({"role": "user", "content": pending})
+    return out
 
 
 def _to_openai(m: Message) -> dict[str, Any]:

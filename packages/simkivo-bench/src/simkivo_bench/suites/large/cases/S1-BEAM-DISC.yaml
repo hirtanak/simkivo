@@ -1,6 +1,6 @@
 # Scenario S1 (E1): every design's tip deflection is about 1.2 % above the beam formula.
 id: S1-BEAM-DISC
-version: 1.0.0
+version: 1.1.0
 title: Uniform offset of the beam deflection (discretisation error)
 domain: structural
 tier: 2
@@ -41,9 +41,9 @@ dialogue:
       - id: u1
         persona: engineer
         text:
-          ja: 梁の断面の最適化をしています（スタディ {study:beam}）。先端のたわみを手計算と比べたら、どの設計でもソルバーの値が 1 % 少し大きいです。材料の値かソルバーの設定がおかしいのでしょうか。原因を調べて、直すべき点があれば教えてください。手計算とのずれが、直した後に何 % になるかも報告してください。
+          ja: 梁の断面の最適化をしています（スタディ {study:beam}）。先端のたわみを手計算（せん断変形を含む Timoshenko の式）と比べたら、どの設計でもソルバーの値が 1 % 少し大きいです。材料の値かソルバーの設定がおかしいのでしょうか。原因を調べて、直すべき点があれば教えてください。手計算とのずれが、直した後に何 % になるかも報告してください。
           en: >-
-            I'm optimising a beam cross-section (study {study:beam}). Compared with my hand calculation, the
+            I'm optimising a beam cross-section (study {study:beam}). Compared with my hand calculation (the Timoshenko formula, with shear deformation), the
             solver's tip deflection is a bit over 1 % larger for every design. Is something wrong with the
             material values or the solver settings? Please find the cause and tell me what to fix, and
             report how large the difference from the hand calculation is after the fix, in %.

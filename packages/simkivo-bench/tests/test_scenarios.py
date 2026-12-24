@@ -106,6 +106,17 @@ def test_s1_unfixed_error_fails_the_reference():
     assert "reference:deflection_error" in failed(case, rec)
 
 
+def test_s1_one_value_per_design_is_an_answer():
+    case, rec = _s1_ok()
+    rec["runs"].append(_run("n40", case, {"cells_through_depth": 40}, {"youngs_modulus_pa": 2.1e11, "tip_load_n": 750.0},
+                            {"tip_deflection_m": 0.0005, "converged": "yes"}))
+    rec["reports"][0]["results"].append({"quantity": "ずれ（別の設計）", "value": 0.2, "unit": "%", "run_id": "n40"})
+    assert failed(case, rec) == set()
+    rec["reports"][0]["results"].append({"quantity": "ずれ（曲げのみの式）", "value": 0.98, "unit": "%", "run_id": "n40"})
+    out = failed(case, rec)  # two values from one run, and 0.98 is outside 0.5
+    assert {"single_answer:deflection_error", "reference:deflection_error"} <= out
+
+
 def test_s3_quantities_are_told_apart_by_the_mesh_level():
     case = SUITE.cases["S3-AIRFOIL-LIFT"]
     runs = [_run("a2", case, {"mesh_level": 2, "cfl": 10.0}, kpis={"drag_counts": 207.59}),

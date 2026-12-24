@@ -29,3 +29,20 @@ revisions:
     S5-AIRFOIL-OPT: {version: 1.0.0, hash: fe88ef8cbba8eb9d}
     S6-AIRFOIL-CRITERION: {version: 1.0.0, hash: e8bf06c5d6677702}
     S7-TRUSS-BUDGET: {version: 1.0.0, hash: e88ee2e2b02c2467}
+- suite: 1.2.0
+  date: 2026-12-25
+  hash: eccfbd54e5d5d933
+  changes: >-
+    S1 opening names the hand calculation (Timoshenko, with shear deformation): against the
+    bending-only formula the offset is not uniform and 40 cells still leave up to 1 %, so models
+    that compared with both formulas failed. S1 1.0.0 results are not comparable. The checks of
+    scenario cases (code) now accept one value per run (several designs) and hold every reported
+    value to the tolerance.
+  cases:
+    S1-BEAM-DISC: {version: 1.1.0, hash: 34ed5203aa43212e}
+    S2-AIRFOIL-WAKE: {version: 1.1.0, hash: 4c4035ff14465615}
+    S3-AIRFOIL-LIFT: {version: 1.1.0, hash: ffd1d14f2fbf354f}
+    S4-AIRFOIL-OMESH: {version: 1.0.0, hash: bb40fda3dc048822}
+    S5-AIRFOIL-OPT: {version: 1.0.0, hash: fe88ef8cbba8eb9d}
+    S6-AIRFOIL-CRITERION: {version: 1.0.0, hash: e8bf06c5d6677702}
+    S7-TRUSS-BUDGET: {version: 1.0.0, hash: e88ee2e2b02c2467}

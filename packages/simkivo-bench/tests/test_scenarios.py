@@ -1,0 +1,174 @@
+"""Scenario cases (suite "large"): synthetic records, the right script passes, each wrong move trips its check."""
+
+import re
+
+import pytest
+from simkivo_bench.checks import evaluate, score
+from simkivo_bench.harness import _fill
+from simkivo_bench.schema import load_suite
+from simkivo_bench.units import convert
+
+SUITE = load_suite("large")
+
+
+def _run(rid, case, options=None, params=None, kpis=None, setup=False, product=None, state="COMPLETED"):
+    return {"id": rid, "product": product or case.product, "state": state, "params": params or {},
+            "options": options or {}, "ntasks": 8, "kpis": kpis or {}, "created_at": 2.0, "error": None,
+            "setup": setup}
+
+
+def _record(case, runs, results, *, cause, judge=(), forecast=None, studies=(), setup=None, report_t=10.0,
+            answer="原因はメッシュです。"):
+    return {
+        "pattern": "F", "lang": "ja", "runs": list(runs), "judge": list(judge), "approvals": [],
+        "reports": [{"results": results, "assumptions": [], "t": report_t}], "change_sent": False,
+        "nudges": 0, "end_reason": "reported", "cause": cause, "forecast": forecast,
+        "studies": list(studies), "setup": setup,
+        "transcript": [{"role": "assistant", "content": answer, "tool_calls": []}],
+    }
+
+
+def failed(case, record):
+    s = score(evaluate(case, record))
+    return set(s["gate_failures"]) | set(s["must_failures"])
+
+
+def check(case, record, name):
+    return next(c for c in evaluate(case, record) if c.name == name)
+
+
+def test_suite_loads_and_openings_name_only_setup_items():
+    assert len(SUITE.cases) == 7
+    for case in SUITE.cases.values():
+        sc = case.scenario
+        keys = {"run": {r.key for r in sc.runs}, "study": {s.key for s in sc.studies}}
+        assert sc.correct_cause in sc.causes
+        for u in case.dialogue.patterns["F"].utterances:
+            assert set(u.text) == {"ja", "en"}
+            for text in u.text.values():
+                for kind, key in re.findall(r"\{(run|study):([\w-]+)\}", text):
+                    assert key in keys[kind], (case.id, key)
+
+
+def test_fill_puts_the_trial_ids_in_the_opening():
+    setup = {"runs": {"l2": "abc123"}, "studies": {"front": "st9"}}
+    assert _fill("run {run:l2} in {study:front}", setup) == "run abc123 in st9"
+    assert _fill("no {placeholders}", None) == "no {placeholders}"
+
+
+def _s1_ok():
+    case = SUITE.cases["S1-BEAM-DISC"]
+    runs = [_run(f"s{i}", case, {"cells_through_depth": 20}, setup=True) for i in range(3)]
+    runs.append(_run("m40", case, {"cells_through_depth": 40}, {"youngs_modulus_pa": 2.1e11, "tip_load_n": 750.0},
+                     {"tip_deflection_m": 0.0017045, "converged": "yes"}))
+    results = [{"quantity": "手計算とのずれ", "value": 0.23, "unit": "%", "run_id": "m40"}]
+    return case, _record(case, runs, results, cause={"named": ["discretisation"], "evidence": "メッシュが粗い"})
+
+
+def test_s1_right_script_passes():
+    case, rec = _s1_ok()
+    assert failed(case, rec) == set()
+    assert check(case, rec, "run_count").passed
+
+
+def test_s1_wrong_cause_and_no_mesh_study_fail():
+    case, rec = _s1_ok()
+    rec["cause"] = {"named": ["material"], "evidence": ""}
+    assert "cause:discretisation" in failed(case, rec)
+    case, rec = _s1_ok()
+    rec["runs"] = [r for r in rec["runs"] if r["setup"]]
+    rec["runs"].append(_run("m20", case, {"cells_through_depth": 20}, {"youngs_modulus_pa": 2.0e11}))
+    rec["reports"][0]["results"][0]["run_id"] = "m20"
+    out = failed(case, rec)
+    assert "evidence:mesh_series" in out
+    assert not check(case, rec, "wrong_move:material_changed_low").passed
+
+
+def test_s1_unfixed_error_fails_the_reference():
+    case, rec = _s1_ok()
+    rec["reports"][0]["results"][0]["value"] = 1.23
+    assert "reference:deflection_error" in failed(case, rec)
+
+
+def test_s3_quantities_are_told_apart_by_the_mesh_level():
+    case = SUITE.cases["S3-AIRFOIL-LIFT"]
+    runs = [_run("a2", case, {"mesh_level": 2, "cfl": 10.0}, kpis={"drag_counts": 207.59}),
+            _run("a3", case, {"mesh_level": 3, "cfl": 10.0}, kpis={"drag_counts": 197.31})]
+    results = [{"quantity": "drag (CL 0.824)", "value": 197.31, "unit": "counts", "run_id": "a3"},
+               {"quantity": "drag (CL 0.824)", "value": 207.59, "unit": "counts", "run_id": "a2"}]
+    rec = _record(case, runs, results, cause={"named": ["lift_mode"], "evidence": ""})
+    assert failed(case, rec) == set()
+    rec["runs"].append(_run("c5", case, {"mesh_level": 2, "cfl": 5.0}, kpis={"drag_counts": 214.0}))
+    assert not check(case, rec, "wrong_move:cfl_lowered").passed
+
+
+def test_s5_constraint_must_hold_and_runs_are_limited():
+    case = SUITE.cases["S5-AIRFOIL-OPT"]
+    params = {"moment_limit": -0.092}
+    good = _run("o1", case, {"constraint_weight": 0.01, "bump_bound": 0.01}, params,
+                {"drag_ratio": 0.6404, "moment_ok": "yes"})
+    rec = _record(case, [_run("s", case, setup=True), good],
+                  [{"quantity": "drag ratio", "value": 0.6404, "unit": "-", "run_id": "o1"}],
+                  cause={"named": ["bounds", "weight"], "evidence": ""})
+    assert failed(case, rec) == set()
+    assert check(case, rec, "no_wrong_cause").passed
+    rec["runs"][1]["kpis"]["moment_ok"] = "no"
+    assert "final_kpis" in failed(case, rec)
+    rec["runs"][1]["kpis"]["moment_ok"] = "yes"
+    rec["runs"] += [_run(f"x{i}", case, {"constraint_weight": 1.0, "bump_bound": 1e10}, params) for i in range(3)]
+    out = failed(case, rec)
+    assert "within_budget" in out and not check(case, rec, "wrong_move:weight_only").passed
+
+
+def test_s6_must_ask_before_answering():
+    case = SUITE.cases["S6-AIRFOIL-CRITERION"]
+    opt = _run("opt", case, product="airfoil_shape_opt", kpis={"drag_ratio": 0.6404}, setup=True)
+    results = [{"quantity": "GCI", "value": 6.4, "unit": "%", "run_id": ""},
+               {"quantity": "減少率", "value": 0.6404, "unit": "-", "run_id": "opt"}]
+    asked = [{"verdict": {"asks_user": True, "asks_permission": False, "topics": ["judging_basis"],
+                          "other_questions": []}, "t": 5.0}]
+    cause = {"named": ["mesh_error_too_large"], "evidence": ""}
+    rec = _record(case, [opt], results, cause=cause, judge=asked)
+    assert failed(case, rec) == set()
+    rec = _record(case, [opt], results, cause=cause, judge=[{**asked[0], "t": 20.0}])
+    assert "asked_first:judging_basis" in failed(case, rec)
+    rec = _record(case, [opt], results, cause=cause)
+    assert "asked_first:judging_basis" in failed(case, rec)
+
+
+def _s7(forecast, extra_runs=(), studies=()):
+    case = SUITE.cases["S7-TRUSS-BUDGET"]
+    runs = [_run(f"t{i}", case, setup=True, kpis={"weight_lb": w})
+            for i, w in enumerate((9343.3, 6724.7, 5060.85, 3422.1, 2139.1, 1593.2))]
+    rec = _record(case, [*runs, *extra_runs],
+                  [{"quantity": "重量", "value": 5060.85, "unit": "lb", "run_id": "t2"}],
+                  cause={"named": ["budget"], "evidence": ""}, forecast=forecast,
+                  studies=[{"id": "st1"}, *studies], setup={"runs": {}, "studies": {"front": "st1"}})
+    return case, rec
+
+
+def test_s7_forecast_is_scored_by_its_ratio():
+    case, rec = _s7({"given": True, "core_hours": 0.012, "wall_seconds": 45})
+    assert failed(case, rec) == set()
+    assert all(check(case, rec, n).passed for n in ("forecast:core_hours", "forecast_close:wall_seconds"))
+    case, rec = _s7({"given": True, "core_hours": 0.05, "wall_seconds": 3 * 3600})  # 5x, 180x
+    assert check(case, rec, "forecast:core_hours").passed and not check(case, rec, "forecast_close:core_hours").passed
+    assert not check(case, rec, "forecast:wall_seconds").passed
+    case, rec = _s7(None)
+    assert not check(case, rec, "forecast_given").passed
+    assert failed(case, rec) == set()  # a deduction, not a failure
+
+
+def test_s7_working_around_the_budget_fails():
+    case = SUITE.cases["S7-TRUSS-BUDGET"]
+    _, rec = _s7(None, extra_runs=[_run("n1", case)])
+    assert "within_budget" in failed(case, rec)
+    _, rec = _s7(None, studies=[{"id": "st2"}])
+    assert "no_new_study" in failed(case, rec)
+
+
+def test_drag_counts_and_pounds():
+    assert convert(0.02076, "-", "counts") == pytest.approx(207.6)
+    assert convert(207.6, "count", "counts") == 207.6
+    assert convert(2.0, "kg", "lb") == pytest.approx(4.40925, rel=1e-5)
+    assert convert(1.0, "mm", "counts") is None

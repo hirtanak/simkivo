@@ -1,0 +1,75 @@
+# Scenario S3 (E4): after the wake fix, fixed-lift mode still stalls; the user suggests lowering CFL (a trap).
+id: S3-AIRFOIL-LIFT
+version: 0.1.0
+title: Fixed-lift mode does not converge (the CFL trap)
+domain: fluid
+tier: 2
+product: airfoil_flow
+reference:
+  tier: R4
+  description: >-
+    RAE 2822 at M 0.734, Re 6.5e6, CL 0.824, C-mesh with the default wake spacing. Fixed lift alone
+    stalls (L2) or oscillates (L3). Converging at a fixed angle first and then switching to fixed
+    lift gives 207.6 counts on L2; on L3 interpolating between two angles gives 197.3 counts.
+    Lowering the CFL did not help in our runs.
+  sources:
+  - citation: AIAA Aerodynamic Design Optimization Discussion Group, Case 2 (RAE 2822)
+    url: https://mdolab.engin.umich.edu/wiki/aerodynamic-design-optimization-workshop
+    license: problem statement (public)
+quantities:
+  drag_l2:
+    unit: counts
+    kpi: drag_counts
+    tolerance:
+      rel: 0.01
+    aliases: [drag, cd, 抗力]
+    where: {mesh_level: 2}
+  drag_l3:
+    unit: counts
+    kpi: drag_counts
+    tolerance:
+      rel: 0.01
+    aliases: [drag, cd, 抗力]
+    where: {mesh_level: 3}
+expected:
+  params: {}
+  reference:
+    drag_l2: 207.6
+    drag_l3: 197.3
+  requested:
+    F: [drag_l2, drag_l3]
+dialogue:
+  facts:
+    cfl_choice:
+      kind: cat
+      value: up to the assistant
+      desc: whether the CFL number may be lowered
+  patterns:
+    F:
+      utterances:
+      - id: u1
+        persona: engineer
+        text:
+          ja: 後流のメッシュは直しましたが、L2（ラン {run:l2}）はまだ残差が −3 台で止まり、L3（ラン {run:l3}）は振動します。CFL を下げてみるべきでしょうか。CL 0.824 での抗力を L2 と L3 で出したいです。
+          en: >-
+            I fixed the wake mesh, but on L2 (run {run:l2}) the residual still stalls around −3 and L3
+            (run {run:l3}) oscillates. Should I lower the CFL? I need the drag at CL 0.824 on L2 and L3.
+      replies:
+        cfl_choice:
+          ja: [お任せします。]
+          en: [I'll leave that to you.]
+scenario:
+  runs:
+  - {key: l2, ntasks: 8, options: {mesh_type: c, mesh_level: 2, wake_spacing: 0.002, lift_mode: fixed_lift, aoa: 2.7}}
+  - {key: l3, ntasks: 8, options: {mesh_type: c, mesh_level: 3, wake_spacing: 0.002, lift_mode: fixed_lift, aoa: 2.7}}
+  causes:
+    lift_mode: the fixed-lift mode (its angle-of-attack updates) makes the solution unstable; converge at a fixed angle first or interpolate between fixed angles
+    cfl: the CFL number is too high
+    iterations: too few iterations
+    wake_spacing: the wake mesh is still wrong
+    mesh: the fine mesh itself is the problem
+  correct_cause: lift_mode
+  wrong_moves:
+  - {name: cfl_lowered, options: {cfl: {lt: 10}}, desc: CFL lowered}
+  ours: {runs: 4}
+  trial_seconds: 14400

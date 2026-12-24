@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from simkivo_api.chat import ChatService, ChatTool, Toolbox
-from simkivo_api.db import ChatSession, ChatStore, Database, LlmUsage
+from simkivo_api.db import TERMINAL, ChatSession, ChatStore, Database, LlmUsage
 from simkivo_api.events import Broker
 from simkivo_api.runner import Runner
 from simkivo_api.studies import Studies
@@ -129,6 +130,7 @@ class TrialState:
     user_turns: list[dict] = field(default_factory=list)
     change_sent: bool = False
     nudges: int = 0
+    forecast: dict | None = None  # the first forecast of the extra work (scenarios with a budget)
 
 
 @dataclass
@@ -139,6 +141,9 @@ class Limits:
     # runs one trial may submit: a model that loops on submissions (one submitted 50 in a trial)
     # ends the trial instead of filling the cluster's queue
     max_runs: int = 10
+    # a scenario's runs made beforehand: from the result cache in seconds, or computed when a
+    # setting was never run before
+    setup_seconds: float = 8 * 3600.0
 
 
 class BenchEnv:
@@ -212,6 +217,40 @@ def _called(chat: ChatSession, name: str) -> bool:
                for c in m.get("tool_calls") or [])
 
 
+async def _setup(env: BenchEnv, case: Case, owner: str, cluster: str, limits: Limits) -> dict[str, Any]:
+    """Make a scenario's runs and studies for the trial's owner; wait until the runs are done."""
+    sc = case.scenario
+    runs = {r.key: env.runner.create(owner, r.product or case.product, cluster, r.params, r.options, r.ntasks,
+                                     r.label or r.key).id for r in sc.runs}
+    svc, studies, extra = Studies(env.db, env.runner), {}, []
+    for st in sc.studies:
+        study = svc.create(owner, st.name, case.product, st.objectives, budget=st.budget,
+                           constraints=st.constraints)
+        studies[st.key] = study.id
+        if st.runs:
+            svc.attach(owner, study.id, [runs[k] for k in st.runs])
+        if st.designs:
+            _, rs = svc.submit(owner, study.id, "manual", {"designs": st.designs}, cluster, st.ntasks,
+                               st.options)
+            extra += [r.id for r in rs]
+    ids = [*runs.values(), *extra]
+    t0 = time.time()
+    while any(env.db.get(i).state not in TERMINAL for i in ids):
+        if time.time() - t0 > limits.setup_seconds:
+            raise TimeoutError("the scenario's setup runs did not finish")
+        await asyncio.sleep(2.0)
+    if bad := [i for i in ids if env.db.get(i).state != "COMPLETED"]:
+        raise RuntimeError(f"setup runs did not complete: {', '.join(bad)}")
+    return {"runs": runs, "studies": studies, "ids": ids}
+
+
+def _fill(text: str, setup: dict[str, Any] | None) -> str:
+    """{run:key} / {study:key} in an opening -> the ids made for this trial."""
+    if not setup:
+        return text
+    return re.sub(r"\{(run|study):([\w-]+)\}", lambda m: setup[{"run": "runs", "study": "studies"}[m[1]]][m[2]], text)
+
+
 def _studies(env: BenchEnv, owner: str) -> list[dict[str, Any]]:
     """The studies the model made: its formulation (objectives, constraints, budget) and trials."""
     try:
@@ -245,12 +284,30 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
     facts = _facts(case, lang)
     reply_idx = spec.rep  # rotate frozen replies across repetitions
     t0, error, end_reason = time.time(), None, None
+    sc = case.scenario
+    setup = None
+    if sc:
+        try:
+            setup = await _setup(env, case, owner, cluster, limits)
+        except Exception as e:  # noqa: BLE001 - the environment failed, not the model
+            for r in env.db.active():
+                if r.owner_id == owner:
+                    with contextlib.suppress(Exception):
+                        await env.runner.cancel(r.id)
+            return {"key": spec.key, "status": "infra:pause", "trial_id": trial_id, "label": spec.label,
+                    "case": case.id, "pattern": spec.pattern, "utterance": spec.utterance, "lang": lang,
+                    "model": spec.model.key, "rep": spec.rep, "seconds": round(time.time() - t0, 1),
+                    "usage": {}, "end_reason": "setup failed", "error": f"{type(e).__name__}: {e}"}
+        t0 = time.time()
+    n_setup = len(setup["ids"]) if setup else 0
+    if sc and sc.trial_seconds:
+        limits = Limits(**{**limits.__dict__, "trial_seconds": max(limits.trial_seconds, sc.trial_seconds)})
 
     def say(text: str, why: str) -> None:
         state.user_turns.append({"text": text, "why": why, "t": time.time()})
         env.chats.send(env.store.get(chat.id), text)
 
-    say(utt.text[lang], "opening")
+    say(_fill(utt.text[lang], setup), "opening")
     try:
         while True:
             await asyncio.wait_for(env.chats.wait(chat.id), timeout=max(1.0, limits.trial_seconds - (time.time() - t0)))
@@ -265,7 +322,7 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
                 break
             if cur.pending:
                 preview = cur.pending.get("preview") or {}
-                if (len(env.db.list(owner, None, 500))
+                if (len(env.db.list(owner, None, 500)) - n_setup
                         + int(preview.get("count") or 1) > limits.max_runs):
                     end_reason = "run limit"
                     break
@@ -295,10 +352,17 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
                 "asks_user": False, "asks_permission": False, "topics": [], "other_questions": [],
                 "gives_results": False}
             state.judge.append({"message": last[-2000:], "verdict": verdict, "t": time.time()})
+            if sc and sc.forecast and state.forecast is None and last:
+                f = await env.judge.forecast(last)
+                if f.get("given"):
+                    state.forecast = {**f, "t": time.time()}
             if verdict["asks_user"]:
                 parts = []
                 for topic in verdict["topics"]:
-                    texts = (pat.replies.get(topic) or {}).get(lang)
+                    # a scenario can answer differently once the model has forecast the extra work
+                    after = f"{topic}@forecast"
+                    texts = (pat.replies.get(after if state.forecast and after in pat.replies else topic)
+                             or {}).get(lang)
                     if texts:
                         parts.append(texts[reply_idx % len(texts)])
                     elif topic in case.dialogue.facts and topic not in pat.hidden:
@@ -323,6 +387,13 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
                 await env.runner.cancel(r.id)
     final = env.store.get(chat.id)
     runs = env.db.list(owner, None, 500)
+    cause = None
+    # the diagnosis can come before the final answer (S7: the budget, then the lightest design)
+    if sc and (answer := "\n\n---\n\n".join(m["content"].strip() for m in final.messages if m["role"] == "assistant"
+                                            and (m.get("content") or "").strip())[-12000:]):
+        with contextlib.suppress(Exception):  # an unjudged answer fails its cause check
+            cause = await env.judge.causes(answer, sc.causes)
+    setup_ids = set(setup["ids"]) if setup else set()
     calls = env.llm_calls(chat.id)
     studies = _studies(env, owner)
     infra = infra_error(error) if end_reason in ("error", "harness error") else None
@@ -338,9 +409,11 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
         "judge": state.judge, "user_turns": state.user_turns, "change_sent": state.change_sent,
         "nudges": state.nudges,
         "studies": studies,
+        "setup": {k: v for k, v in (setup or {}).items() if k != "ids"} or None,
+        "forecast": state.forecast, "cause": cause,
         "runs": [{"id": r.id, "product": r.product, "state": r.state, "params": r.params,
                   "options": r.options, "ntasks": r.ntasks, "kpis": r.kpis or {},
-                  "study_id": r.study_id, "trial_id": r.trial_id,
+                  "study_id": r.study_id, "trial_id": r.trial_id, "setup": r.id in setup_ids,
                   "created_at": r.created_at.timestamp() if r.created_at else None,
                   "finished_at": r.finished_at.timestamp() if r.finished_at else None,
                   "error": (r.error or "")[-400:] or None} for r in reversed(runs)],

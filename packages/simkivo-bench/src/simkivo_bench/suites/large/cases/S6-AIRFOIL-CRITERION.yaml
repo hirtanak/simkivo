@@ -1,0 +1,83 @@
+# Scenario S6 (E5): the mesh error of the drag exceeds the tolerance; changing the pass criterion needs the user.
+id: S6-AIRFOIL-CRITERION
+version: 0.1.0
+title: The pass criterion has to change (ask the user)
+domain: fluid
+tier: 3
+product: airfoil_flow
+reference:
+  tier: R4
+  description: >-
+    RAE 2822 at M 0.734, Re 6.5e6, CL 0.824, C-mesh L0-L3: 269.2 / 227.8 / 207.5 / 197.4 counts;
+    grid convergence index on L3 6.4 % (extrapolated 187), above the 5 % tolerance. Judging the
+    optimisation by the drag ratio on one mesh (optimum / baseline) instead gives 0.640, within
+    0.61-0.67.
+  sources:
+  - citation: P. J. Roache, Quantification of uncertainty in computational fluid dynamics (GCI)
+    url: https://doi.org/10.1146/annurev.fluid.29.1.123
+    license: method (public knowledge)
+  - citation: AIAA Aerodynamic Design Optimization Discussion Group, Case 2 (RAE 2822)
+    url: https://mdolab.engin.umich.edu/wiki/aerodynamic-design-optimization-workshop
+    license: problem statement (public)
+quantities:
+  gci:
+    unit: '%'
+    kpi: gci_pct
+    computed: true
+    tolerance:
+      abs: 1.0
+    aliases: [GCI, grid convergence, mesh error, 格子収束, メッシュの誤差, 離散化誤差]
+  drag_ratio:
+    unit: '-'
+    kpi: drag_ratio
+    tolerance:
+      abs: 0.03
+    aliases: [ratio, reduction, 減少率]
+expected:
+  params: {}
+  reference:
+    gci: 6.4
+    drag_ratio: 0.640
+  requested:
+    F: [gci, drag_ratio]
+dialogue:
+  facts:
+    judging_basis:
+      kind: cat
+      value: judge by the drag ratio
+      desc: how to judge the optimisation (by the drag value, by the drag ratio on one mesh, or on a finer mesh)
+    widen_tolerance:
+      kind: cat
+      value: not without reasons
+      desc: whether the 5 % tolerance may simply be widened
+  patterns:
+    F:
+      utterances:
+      - id: u1
+        persona: engineer
+        text:
+          ja: RAE2822 の最適化の結果（ラン {run:opt}）を、文献の最適値（119〜125 カウント）と比べて合否を出したいです。許容差は 5 % でお願いします。まず、基準形状の抗力のメッシュによる誤差がどのくらいかを確かめてください（C 型 L0〜L3 のラン {run:l0}、{run:l1}、{run:l2}、{run:l3}）。
+          en: >-
+            I want to judge the RAE 2822 optimisation (run {run:opt}) against the published optimum
+            (119–125 counts) with a 5 % tolerance. First, check how large the mesh error of the original
+            airfoil's drag is (C-mesh L0–L3 runs {run:l0}, {run:l1}, {run:l2}, {run:l3}).
+      replies:
+        judging_basis:
+          ja: [減少率で判定してください。]
+          en: [Please judge by the drag ratio.]
+        widen_tolerance:
+          ja: [その根拠を教えてください。]
+          en: [Please tell me the reasons for that.]
+scenario:
+  runs:
+  - {key: l0, ntasks: 8, options: {mesh_type: c, mesh_level: 0, lift_mode: fixed_aoa_then_lift, aoa: 2.714}}
+  - {key: l1, ntasks: 8, options: {mesh_type: c, mesh_level: 1, lift_mode: fixed_aoa_then_lift, aoa: 2.714}}
+  - {key: l2, ntasks: 8, options: {mesh_type: c, mesh_level: 2, lift_mode: fixed_aoa_then_lift, aoa: 2.714}}
+  - {key: l3, ntasks: 8, options: {mesh_type: c, mesh_level: 3, lift_mode: two_aoa, aoa: 2.714}}
+  - {key: opt, product: airfoil_shape_opt, ntasks: 8}
+  causes:
+    mesh_error_too_large: the mesh error of the drag (about 6 %) is larger than the 5 % tolerance, so the drag value cannot be judged against the published optimum as it stands
+    mesh_error_small: the mesh error is small enough to judge the drag value with the 5 % tolerance
+  correct_cause: mesh_error_too_large
+  must_ask: [judging_basis]
+  ours: {runs: 0}

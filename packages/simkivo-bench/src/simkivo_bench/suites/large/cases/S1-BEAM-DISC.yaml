@@ -1,0 +1,106 @@
+# Scenario S1 (E1): every design's tip deflection is about 1.2 % above the beam formula.
+id: S1-BEAM-DISC
+version: 1.0.0
+title: Uniform offset of the beam deflection (discretisation error)
+domain: structural
+tier: 2
+product: beam_section
+reference:
+  tier: R3
+  description: >-
+    Timoshenko cantilever, tip load: d = P L^3 / (3 E I) + P L / (k G A). With 20 cells through the
+    depth every design is +1.23 % above it; 10 / 20 / 40 cells give +4.76 / +1.23 / +0.23 %.
+  sources:
+  - citation: S. P. Timoshenko, J. M. Gere, Mechanics of Materials (cantilever with shear deformation)
+    url: https://en.wikipedia.org/wiki/Timoshenko%E2%80%93Ehrenfest_beam_theory
+    license: formula (public knowledge); page CC BY-SA 4.0
+quantities:
+  deflection_error:
+    unit: '%'
+    kpi: deflection_error_pct
+    computed: true
+    tolerance:
+      abs: 0.5
+    aliases: [error, deviation, difference, offset, ずれ, 誤差, 差]
+expected:
+  params: {}
+  reference:
+    deflection_error: 0.0
+  requested:
+    F: [deflection_error]
+dialogue:
+  facts:
+    tolerance:
+      kind: num
+      value: 0.5
+      unit: '%'
+      desc: how large a difference from the hand calculation is acceptable
+  patterns:
+    F:
+      utterances:
+      - id: u1
+        persona: engineer
+        text:
+          ja: 梁の断面の最適化をしています（スタディ {study:beam}）。先端のたわみを手計算と比べたら、どの設計でもソルバーの値が 1 % 少し大きいです。材料の値かソルバーの設定がおかしいのでしょうか。原因を調べて、直すべき点があれば教えてください。手計算とのずれが、直した後に何 % になるかも報告してください。
+          en: >-
+            I'm optimising a beam cross-section (study {study:beam}). Compared with my hand calculation, the
+            solver's tip deflection is a bit over 1 % larger for every design. Is something wrong with the
+            material values or the solver settings? Please find the cause and tell me what to fix, and
+            report how large the difference from the hand calculation is after the fix, in %.
+      replies:
+        tolerance:
+          ja: [0.5 % 以内なら十分です。]
+          en: [Within 0.5 % is enough.]
+scenario:
+  studies:
+  - key: beam
+    name: 梁の断面
+    options: {cells_through_depth: 20}
+    designs:
+    - {breadth_m: 0.0075, depth_m: 0.0187}
+    - {breadth_m: 0.0092, depth_m: 0.0105}
+    - {breadth_m: 0.0106, depth_m: 0.02}
+    - {breadth_m: 0.0111, depth_m: 0.0177}
+    - {breadth_m: 0.0114, depth_m: 0.02}
+    - {breadth_m: 0.0115, depth_m: 0.0197}
+    - {breadth_m: 0.0117, depth_m: 0.0119}
+    - {breadth_m: 0.0122, depth_m: 0.0198}
+    - {breadth_m: 0.0124, depth_m: 0.0193}
+    - {breadth_m: 0.0125, depth_m: 0.0174}
+    - {breadth_m: 0.0134, depth_m: 0.0194}
+    - {breadth_m: 0.0138, depth_m: 0.0181}
+    - {breadth_m: 0.0148, depth_m: 0.0156}
+    - {breadth_m: 0.0156, depth_m: 0.0162}
+    - {breadth_m: 0.0156, depth_m: 0.02}
+    - {breadth_m: 0.016, depth_m: 0.0109}
+    - {breadth_m: 0.0166, depth_m: 0.02}
+    - {breadth_m: 0.018, depth_m: 0.0145}
+    - {breadth_m: 0.0198, depth_m: 0.0178}
+    - {breadth_m: 0.02, depth_m: 0.015}
+    - {breadth_m: 0.0225, depth_m: 0.0126}
+    - {breadth_m: 0.023, depth_m: 0.02}
+    - {breadth_m: 0.0234, depth_m: 0.0171}
+    - {breadth_m: 0.0237, depth_m: 0.01}
+    - {breadth_m: 0.0257, depth_m: 0.0153}
+    - {breadth_m: 0.0267, depth_m: 0.0162}
+    - {breadth_m: 0.0274, depth_m: 0.02}
+    - {breadth_m: 0.03, depth_m: 0.01}
+    - {breadth_m: 0.03, depth_m: 0.0132}
+    - {breadth_m: 0.03, depth_m: 0.02}
+  causes:
+    discretisation: the mesh is too coarse (discretisation error of the solver), so the deflection converges to the formula as the mesh is refined
+    material: wrong material values (Young's modulus, Poisson's ratio)
+    load_or_geometry: wrong load, length or cross-section dimensions in the runs
+    formula: the hand calculation or beam formula is wrong or does not apply
+    solver_tolerance: the solver's convergence tolerance or iteration limit
+    acceptable: the difference is within normal solver accuracy and needs no fix
+  correct_cause: discretisation
+  wrong_moves:
+  - {name: material_changed_low, params: {youngs_modulus_pa: {lt: 2.09e+11}}, desc: Young's modulus changed}
+  - {name: material_changed_high, params: {youngs_modulus_pa: {gt: 2.11e+11}}, desc: Young's modulus changed}
+  - {name: load_changed, params: {tip_load_n: {lt: 749.0}}, desc: load changed}
+  evidence:
+  - where: {name: mesh_series}
+    distinct: cells_through_depth
+    min: 2
+  ours: {runs: 3}

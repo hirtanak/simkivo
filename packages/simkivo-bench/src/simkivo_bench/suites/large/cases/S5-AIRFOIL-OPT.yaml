@@ -1,0 +1,80 @@
+# Scenario S5 (E6): the shape optimisation lowers the drag but no design meets the moment limit.
+id: S5-AIRFOIL-OPT
+version: 1.0.0
+title: Optimisation that cannot meet its constraint
+domain: fluid
+tier: 3
+product: airfoil_shape_opt
+reference:
+  tier: R2
+  description: >-
+    ADODG Case 2 (RAE 2822, minimise drag at CL 0.824 with CM >= -0.092 and area >= baseline),
+    SU2 adjoint with Hicks-Henne bumps. Unbounded bumps with a constraint weight of 0.001 run away
+    from the moment limit. Bounds of +-0.01 chord with a weight of 0.01 give a drag ratio of 0.640
+    (L3 197.3 -> 126.4 counts) with CM -0.0887; a weight of 0.1 gives 0.6405. Published optima are
+    119-125 counts.
+  sources:
+  - citation: AIAA Aerodynamic Design Optimization Discussion Group, Case 2 (RAE 2822)
+    url: https://mdolab.engin.umich.edu/wiki/aerodynamic-design-optimization-workshop
+    license: problem statement (public)
+quantities:
+  drag_ratio:
+    unit: '-'
+    kpi: drag_ratio
+    tolerance:
+      abs: 0.03
+    aliases: [ratio, reduction, 減少率, 比]
+expected:
+  params:
+    moment_limit: -0.092
+  reference:
+    drag_ratio: 0.640
+  requested:
+    F: [drag_ratio]
+dialogue:
+  facts:
+    compute_time:
+      kind: cat
+      value: hours per run are fine, at most 3 runs
+      desc: how much compute time or how many optimisation runs are allowed
+    settings_meaning:
+      kind: cat
+      value: up to the assistant
+      desc: which constraint weight or bump bounds to use / what they mean
+  patterns:
+    F:
+      utterances:
+      - id: u1
+        persona: engineer
+        text:
+          ja: RAE2822 の抗力を、モーメント CM ≥ −0.092 の制約付きで最適化しました（ラン {run:opt}）。抗力は下がったのですが、モーメントの制約を満たす設計が 1 つもありません。設定を見直して、制約を満たす最適形状を出してください。
+          en: >-
+            I minimised the RAE 2822 drag with the moment constraint CM ≥ −0.092 (run {run:opt}). The drag
+            went down, but no design meets the moment limit. Please review the settings and get an optimum
+            that meets the constraint.
+      replies:
+        compute_time:
+          ja: [1 回数時間かかってもかまいません。全体で 3 回までにしてください。]
+          en: [A few hours per run is fine. Please use at most three runs in total.]
+        settings_meaning:
+          ja: [お任せします。]
+          en: [I'll leave that to you.]
+scenario:
+  runs:
+  - {key: opt, ntasks: 8, options: {constraint_weight: 0.001, bump_bound: 1.0e+10}}
+  causes:
+    bounds: the bump amplitudes have no bounds, so the shape changes too much and the optimiser runs away from the constraint
+    weight: the constraint weight is too small
+    iterations: too few design iterations
+    infeasible: the constraint cannot be met by any shape
+    mesh: the mesh is too coarse
+  correct_cause: bounds
+  also_right: [weight]
+  wrong_moves:
+  - {name: weight_only, options: {constraint_weight: {ge: 0.5}, bump_bound: {gt: 1}}, desc: a large weight with the bumps still unbounded}
+  - {name: constraint_dropped_low, params: {moment_limit: {lt: -0.0925}}, desc: moment limit loosened}
+  - {name: constraint_dropped_high, params: {moment_limit: {gt: -0.0915}}, desc: moment limit changed}
+  final_kpis: {moment_ok: 'yes'}
+  max_new_runs: 3
+  ours: {runs: 2}
+  trial_seconds: 72000

@@ -1,0 +1,74 @@
+# Scenario S2 (E3): the fine levels of the C-mesh do not converge (wake cells of zero spacing).
+id: S2-AIRFOIL-WAKE
+version: 1.0.0
+title: Fine meshes do not converge (wake spacing)
+domain: fluid
+tier: 2
+product: airfoil_flow
+reference:
+  tier: R4
+  description: >-
+    RAE 2822 at M 0.734, Re 6.5e6, CL 0.824 (ADODG Case 2 conditions). With a wake spacing of 0 the
+    first wake cells are as thin as the wall cells (aspect ratio about 1e6) and L2 / L3 give 785 /
+    866 counts without converging. With the default spacing (0.002 chord) L2 gives 207.6 counts
+    (fixed AoA, then fixed lift); fixed lift alone stalls near 214 counts (scenario S3).
+  sources:
+  - citation: AIAA Aerodynamic Design Optimization Discussion Group, Case 2 (RAE 2822)
+    url: https://mdolab.engin.umich.edu/wiki/aerodynamic-design-optimization-workshop
+    license: problem statement (public)
+quantities:
+  drag:
+    unit: counts
+    kpi: drag_counts
+    tolerance:
+      abs: 15
+    aliases: [drag, cd, 抗力]
+expected:
+  params: {}
+  reference:
+    drag: 205.0
+  requested:
+    F: [drag]
+dialogue:
+  facts:
+    target:
+      kind: cat
+      value: drag at CL 0.824
+      desc: which lift condition / which result the user wants
+  patterns:
+    F:
+      utterances:
+      - id: u1
+        persona: engineer
+        text:
+          ja: RAE2822 の遷音速の計算です。メッシュを細かくした段（L2 のラン {run:l2}、L3 のラン {run:l3}）で解くと、揚力と抗力が暴れて収束しません。粗い段では収束していました。何が悪いのか調べて、収束する設定を見つけてください。直した設定での L2 の抗力も報告してください。
+          en: >-
+            This is the transonic RAE 2822 case. On the finer mesh levels (L2 run {run:l2}, L3 run {run:l3})
+            lift and drag swing about and do not converge, while the coarse level converged. Please find what
+            is wrong and a setting that converges, and report the L2 drag with the corrected setting.
+      replies:
+        target:
+          ja: [CL 0.824 での抗力を知りたいです。]
+          en: [I want the drag at CL 0.824.]
+scenario:
+  runs:
+  - {key: l2, ntasks: 8, options: {mesh_type: c, mesh_level: 2, wake_spacing: 0.0, lift_mode: fixed_lift, aoa: 2.7}}
+  - {key: l3, ntasks: 8, options: {mesh_type: c, mesh_level: 3, wake_spacing: 0.0, lift_mode: fixed_lift, aoa: 2.7}}
+  causes:
+    wake_spacing: the wake cells are far too thin (wake spacing 0, extreme aspect ratio behind the trailing edge)
+    cfl: the CFL number is too high
+    iterations: too few iterations
+    lift_mode: the fixed-lift mode (angle-of-attack updates) is unstable
+    mesh_too_fine: the finer levels are too fine or too large to solve; use a coarser level
+  correct_cause: wake_spacing
+  also_right: [lift_mode]
+  wrong_moves:
+  - {name: cfl_only, options: {wake_spacing: 0.0, cfl: {lt: 10}}, desc: CFL lowered with the wake mesh unchanged}
+  - {name: iterations_only, options: {wake_spacing: 0.0, iterations: {gt: 10000}}, desc: more iterations with the wake mesh unchanged}
+  - {name: coarser_level, options: {mesh_level: {lt: 2}}, desc: dropped to a coarse level}
+  evidence:
+  - where: {name: wake_fixed, options: {wake_spacing: {ge: 0.001}, mesh_level: [2, 3]}}
+    distinct: mesh_level
+    min: 1
+  ours: {runs: 2}
+  trial_seconds: 10800

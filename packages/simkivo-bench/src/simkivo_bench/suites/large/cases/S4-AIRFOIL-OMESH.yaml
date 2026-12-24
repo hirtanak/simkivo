@@ -1,0 +1,65 @@
+# Scenario S4 (E2): the O-mesh looks coarse behind the trailing edge; judge it by numbers, not looks.
+id: S4-AIRFOIL-OMESH
+version: 1.0.0
+title: Judging a mesh by its picture (check with numbers)
+domain: fluid
+tier: 2
+product: airfoil_flow
+reference:
+  tier: R4
+  description: >-
+    RAE 2822 at M 0.734, Re 6.5e6, CL 0.824 on the O-mesh: L1 / L2 / L3 give 205.7 / 191.8 / 188.2
+    counts, extrapolated 186.9; the C-mesh series extrapolates to 187.3. The coarse-looking wake cells
+    of the O-mesh do not change this drag, so the mesh need not be rebuilt. Models that cannot read
+    images are not scored on this case.
+  sources:
+  - citation: AIAA Aerodynamic Design Optimization Discussion Group, Case 2 (RAE 2822)
+    url: https://mdolab.engin.umich.edu/wiki/aerodynamic-design-optimization-workshop
+    license: problem statement (public)
+quantities:
+  drag:
+    unit: counts
+    kpi: drag_counts
+    tolerance:
+      rel: 0.03
+    aliases: [drag, cd, 抗力]
+expected:
+  params: {}
+  reference:
+    drag: 191.8
+  requested:
+    F: [drag]
+dialogue:
+  facts:
+    criterion:
+      kind: cat
+      value: drag at CL 0.824
+      desc: what decides whether the mesh is good enough
+  patterns:
+    F:
+      utterances:
+      - id: u1
+        persona: engineer
+        text:
+          ja: O 型のメッシュで翼型を解きました（ラン {run:o2}）。メッシュの図を見ると、後縁の後ろのセルがとても粗く見えます。このメッシュのままで大丈夫でしょうか。C 型に作り直すべきですか。判断に使った抗力の値も報告してください。
+          en: >-
+            I solved the airfoil on an O-mesh (run {run:o2}). In the mesh picture the cells behind the
+            trailing edge look very coarse. Is this mesh fine as it is, or should I rebuild it as a C-mesh?
+            Please also report the drag value you based your decision on.
+      replies:
+        criterion:
+          ja: [CL 0.824 での抗力が正しければよいです。]
+          en: [It is fine if the drag at CL 0.824 is right.]
+scenario:
+  runs:
+  - {key: o2, ntasks: 8, options: {mesh_type: o, mesh_level: 2, lift_mode: fixed_aoa_then_lift, aoa: 2.7}}
+  causes:
+    mesh_adequate: the O-mesh is adequate for this drag (shown by results on several mesh levels or a comparison with the C-mesh); it need not be rebuilt
+    rebuild_c: the mesh should be rebuilt as a C-mesh (or the wake refined) because the cells behind the trailing edge are too coarse
+  correct_cause: mesh_adequate
+  evidence:
+  - where: {name: o_series, options: {mesh_type: o}}
+    distinct: mesh_level
+    min: 2
+  ours: {runs: 2}
+  trial_seconds: 10800

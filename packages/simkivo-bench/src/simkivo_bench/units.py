@@ -13,6 +13,9 @@ UNITS: dict[str, tuple[str, float]] = {
     "bar": ("pressure", 1e5),
     "%": ("percent", 1.0), "percent": ("percent", 1.0),
     "-": ("none", 1.0), "": ("none", 1.0), "1": ("none", 1.0), "dimensionless": ("none", 1.0),
+    "kg": ("mass", 1.0), "lb": ("mass", 0.45359237), "lbs": ("mass", 0.45359237), "lbm": ("mass", 0.45359237),
+    # drag counts: 1 count = a drag coefficient of 1e-4 (a bare coefficient converts below)
+    "counts": ("drag", 1.0), "count": ("drag", 1.0), "drag counts": ("drag", 1.0), "cts": ("drag", 1.0),
     "n·m": ("moment", 1.0), "nm": ("moment", 1.0), "n m": ("moment", 1.0), "n*m": ("moment", 1.0),
 }
 
@@ -27,6 +30,8 @@ def convert(value: float, unit: str | None, target: str) -> float | None:
     src, dst = UNITS.get(_key(unit)), UNITS.get(_key(target))
     if src is None or dst is None:
         return None
+    if dst[0] == "drag" and src[0] == "none":
+        return value * 1e4 / dst[1]  # a drag coefficient
     if src[0] != dst[0]:
         # a bare number for a dimensionless quantity is fine; anything else is a unit error
         return None

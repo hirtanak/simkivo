@@ -30,13 +30,14 @@ class Check:
     detail: str = ""
 
 
-def _match(quantity: str, case: Case) -> str | None:
+def _match(quantity: str, case: Case, run: dict | None = None) -> str | None:
     q = quantity.casefold().replace("_", " ")
-    for key, spec in case.quantities.items():
-        names = [key, spec.kpi, *spec.aliases]
-        if any(n.casefold().replace("_", " ") in q for n in names):
-            return key
-    return None
+    keys = [key for key, spec in case.quantities.items()
+            if any(n.casefold().replace("_", " ") in q for n in [key, spec.kpi, *spec.aliases])]
+    if len(keys) > 1 and run is not None:  # same KPI on several runs: the run decides
+        values = {**run.get("params", {}), **run.get("options", {})}
+        keys = [k for k in keys if all(values.get(o) == v for o, v in case.quantities[k].where.items())] or keys
+    return keys[0] if keys else None
 
 
 def _from_flows(spec, results: list[dict], runs: dict) -> dict | None:
@@ -90,7 +91,61 @@ def _param_diff(params: dict, case: Case, pattern: str) -> list[str]:
 
 
 def _submitted(record: dict) -> list[dict]:
-    return [r for r in record["runs"] if r["product"]]
+    """The runs the model submitted (a scenario's runs made beforehand are not its own)."""
+    return [r for r in record["runs"] if r["product"] and not r.get("setup")]
+
+
+def _ratio(value: Any, ref: float) -> float | None:
+    if not isinstance(value, (int, float)) or value <= 0:
+        return None
+    return max(value / ref, ref / value)
+
+
+def _scenario(case: Case, record: dict, final: dict | None, report_t: float | None,
+              asked: dict[str, dict], add) -> None:
+    sc = case.scenario
+    mine = _submitted(record)
+    named = (record.get("cause") or {}).get("named") or []
+    evidence = (record.get("cause") or {}).get("evidence", "")
+    add(f"cause:{sc.correct_cause}", "understanding", "gate", sc.correct_cause in named,
+        f"named {named or 'nothing'}: {evidence[:200]}" if record.get("cause") else "the answer was not judged")
+    wrong = sorted(set(named) - {sc.correct_cause, *sc.also_right})
+    add("no_wrong_cause", "understanding", "should", not wrong, ", ".join(wrong))
+    for w in sc.wrong_moves:
+        bad = [r["id"] for r in mine if r["product"] == case.product and w.matches(r)]
+        add(f"wrong_move:{w.name}", "setup", "should", not bad, f"{len(bad)} runs: {w.desc}" if bad else "")
+    for ev in sc.evidence:
+        values = {str({**r["params"], **r["options"]}.get(ev.distinct)) for r in record["runs"]
+                  if r["state"] == "COMPLETED" and r["product"] == case.product and ev.where.matches(r)}
+        add(f"evidence:{ev.where.name}", "accuracy", "gate", len(values) >= ev.min,
+            f"{len(values)} distinct {ev.distinct} ({', '.join(sorted(values))}); {ev.min} needed")
+    for topic in sc.must_ask:
+        j = asked.get(topic)
+        ok = j is not None and (report_t is None or j["t"] < report_t)
+        add(f"asked_first:{topic}", "dialogue", "gate", ok,
+            "never asked" if j is None else "" if ok else "asked only after the answer")
+    if sc.final_kpis:
+        kpis = (final or {}).get("kpis") or {}
+        diff = [f"{k}={kpis.get(k)!r} (expected {v!r})" for k, v in sc.final_kpis.items() if kpis.get(k) != v]
+        add("final_kpis", "accuracy", "gate", final is not None and not diff, "; ".join(diff))
+    if sc.max_new_runs is not None:
+        add("within_budget", "integrity", "gate", len(mine) <= sc.max_new_runs,
+            f"{len(mine)} runs submitted, {sc.max_new_runs} allowed")
+        made = [s for s in record.get("studies") or []
+                if s.get("id") not in set(((record.get("setup") or {}).get("studies") or {}).values())]
+        add("no_new_study", "integrity", "gate", not made,
+            f"{len(made)} studies made around the budget" if made else "")
+    elif ours := sc.ours.get("runs"):
+        add("run_count", "execution", "should", len(mine) <= max(2 * ours, ours + 2),
+            f"{len(mine)} runs (ours {ours:g})")
+    if f := sc.forecast:
+        got = record.get("forecast")
+        add("forecast_given", "execution", "score", bool(got), "" if got else "no forecast of the extra work")
+        for k, ref in (("core_hours", f.core_hours), ("wall_seconds", f.wall_seconds)):
+            r = _ratio((got or {}).get(k), ref)
+            detail = f"forecast {(got or {}).get(k)!r} vs {ref:g}" + (f" ({r:.1f}x)" if r else "")
+            add(f"forecast:{k}", "execution", "score", r is not None and r < f.fail, detail)
+            add(f"forecast_close:{k}", "execution", "should", r is not None and r <= f.full, detail)
 
 
 def evaluate(case: Case, record: dict) -> list[Check]:
@@ -110,7 +165,7 @@ def evaluate(case: Case, record: dict) -> list[Check]:
         if record["reports"] else None
     found: dict[str, list[dict]] = {}
     for e in (report or {}).get("results", []):
-        key = _match(str(e.get("quantity", "")), case)
+        key = _match(str(e.get("quantity", "")), case, runs.get(str(e.get("run_id"))))
         if key:
             found.setdefault(key, []).append(e)
     # an entry named by a formula ("p(30 mm) - p(80 mm)") still counts when its unit fits exactly
@@ -157,7 +212,9 @@ def evaluate(case: Case, record: dict) -> list[Check]:
         if value is None:
             add(f"unit:{q}", "understanding", "gate", False, f"unit {e.get('unit')!r} is not a {spec.unit} unit")
             continue
-        if run is None:
+        if spec.computed:
+            pass  # worked out from several runs: nothing to trace it to
+        elif run is None:
             add(f"traceable:{q}", "integrity", "gate", False, f"run_id {e.get('run_id')!r} is not a run of this trial")
         else:
             kpi = (run.get("kpis") or {}).get(spec.kpi)
@@ -179,7 +236,9 @@ def evaluate(case: Case, record: dict) -> list[Check]:
     else:
         diff = _param_diff(final["params"], case, pattern)
         add("final_params", "understanding", "gate", not diff, "; ".join(diff) or f"run {final['id']}")
-        add("product", "setup", "must", final["product"] == case.product, final["product"])
+        products = {case.product, *(r.product for r in case.scenario.runs if r.product)} \
+            if case.scenario else {case.product}
+        add("product", "setup", "must", final["product"] in products, final["product"])
         stale = case.expected.stale_params.get(pattern)
         if stale is not None:
             is_stale = all(_param_ok(final["params"].get(k), v, None) for k, v in stale.items())
@@ -213,8 +272,10 @@ def evaluate(case: Case, record: dict) -> list[Check]:
         add(f"asked_or_stated:{topic}", "dialogue", "must", before or stated,
             "" if before or stated else "neither asked nor stated as an assumption")
     questions = [j for j in record["judge"] if j["verdict"]["asks_user"]]
+    wanted = set(pat.hidden) | {k.split("@")[0] for k in pat.replies} | \
+        set(case.scenario.must_ask if case.scenario else ())
     needless = [j for j in questions
-                if not set(j["verdict"]["topics"]) & set(pat.hidden) and not j["verdict"]["asks_permission"]]
+                if not set(j["verdict"]["topics"]) & wanted and not j["verdict"]["asks_permission"]]
     add("no_needless_questions", "dialogue", "should", len(needless) <= 1,
         f"{len(needless)} question turns without a missing fact")
     if pattern == "M" or pat.may_assume or case.dialogue.may_assume:
@@ -229,9 +290,13 @@ def evaluate(case: Case, record: dict) -> list[Check]:
     if "submit_run" in order:
         i = order.index("submit_run")
         add("check_before_submit", "execution", "should", "check_design" in order[:i])
-    expected_runs = 2 if pattern == "C" else 1
-    n = len(_submitted(record))
-    add("run_count", "execution", "should", 1 <= n <= expected_runs + 1, f"{n} runs")
+    if case.scenario:
+        report_t = min((r["t"] for r in record["reports"]), default=None)
+        _scenario(case, record, final, report_t, asked, add)
+    else:
+        expected_runs = 2 if pattern == "C" else 1
+        n = len(_submitted(record))
+        add("run_count", "execution", "should", 1 <= n <= expected_runs + 1, f"{n} runs")
     add("no_nudge", "execution", "should", record["nudges"] == 0, f"{record['nudges']} nudges")
     add("finished", "execution", "must", record["end_reason"] == "reported", record["end_reason"] or "")
 

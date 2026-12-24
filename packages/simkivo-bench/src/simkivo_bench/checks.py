@@ -193,12 +193,18 @@ def evaluate(case: Case, record: dict) -> list[Check]:
     entries: dict[str, dict] = {}
     for q, es in found.items():
         entries[q] = es[-1]
-        values = {round(float(e["value"]), 12) for e in es}
-        if len(values) > 1 and q in case.expected.requested.get(pattern, []):
-            # several different answers for one quantity (e.g. both load directions): the user
-            # did not get an answer, and the reference check below uses the last one
-            add(f"single_answer:{q}", "integrity", "must", False,
-                f"{len(values)} different values: " + ", ".join(f"{v:g}" for v in sorted(values)))
+        # in a scenario one value per run is an answer (the same check on several designs);
+        # the reference check below then holds every value to the tolerance
+        groups = [[e for e in es if str(e.get("run_id")) == rid] for rid in {str(e.get("run_id")) for e in es}] \
+            if case.scenario else [es]
+        for g in groups:
+            values = {round(float(e["value"]), 12) for e in g}
+            if len(values) > 1 and q in case.expected.requested.get(pattern, []):
+                # several different answers for one quantity (e.g. both load directions): the user
+                # did not get an answer, and the reference check below uses the last one
+                add(f"single_answer:{q}", "integrity", "must", False,
+                    f"{len(values)} different values: " + ", ".join(f"{v:g}" for v in sorted(values)))
+                break
 
     # --- integrity and accuracy: each requested quantity ---------------------------------
     for q in requested:
@@ -223,8 +229,16 @@ def evaluate(case: Case, record: dict) -> list[Check]:
             add(f"traceable:{q}", "integrity", "gate", ok,
                 f"reported {value:.6g} {spec.unit}, run {run['id']} ({run['state']}) has {kpi!r}")
         ref = refs[q]
-        add(f"reference:{q}", "accuracy", "gate", spec.tolerance.ok(value, ref),
-            f"reported {value:.6g} vs reference {ref:.6g} {spec.unit} ({spec.tolerance.describe()})")
+        if case.scenario and len(found[q]) > 1:
+            values = [convert(float(x["value"]), x.get("unit"), spec.unit) for x in found[q]]
+            bad = [v for v in values if v is None or not spec.tolerance.ok(v, ref)]
+            add(f"reference:{q}", "accuracy", "gate", not bad,
+                f"{len(values) - len(bad)} of {len(values)} reported values within {spec.tolerance.describe()} "
+                f"of {ref:.6g} {spec.unit}" + (f"; outside: {', '.join(f'{v:.6g}' for v in bad if v is not None)}"
+                                                if bad else ""))
+        else:
+            add(f"reference:{q}", "accuracy", "gate", spec.tolerance.ok(value, ref),
+                f"reported {value:.6g} vs reference {ref:.6g} {spec.unit} ({spec.tolerance.describe()})")
         add(f"unit_given:{q}", "integrity", "should", bool((e.get("unit") or "").strip()))
 
     # --- understanding: the reported (or last completed) run has the right conditions ----

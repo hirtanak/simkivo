@@ -10,6 +10,7 @@
 - **Fix: a job the scheduler has forgotten was waited for forever** (Slurm without accounting, PBS without job history, after the API was down for a while). That also blocked changing the cluster and its idle stop. After 2 minutes the run now takes in the results and is judged by them and the job's log. Cancelling such a job is no error any more.
 - **Fix: cancelling a run while it was submitted left its job on the cluster.** The job is now cancelled as soon as its ID is known.
 - **Fix: a failed copy of the results looked like a job without results.** The copy is tried again for about 20 minutes, then the run ends as ERROR and says where the results are.
+- **LLM bench judge**: default `qwen4-ja-agent:256k-mlx` on Ollama (was `gpt-oss:120b`, no longer installed); `--judge anthropic:<model>` uses a Claude model.
 - **Result cache for identical cases** (opt-in, `SIMKIVO_RESULT_CACHE` or `simkivo-bench run --result-cache DIR`): a run whose product, cluster, parameters, options and model code match an earlier one ends at once with that run's result and core-hours; `simkivo-bench cache-import` stores earlier runs, `cache-rekey` moves the cache to new keys after a model change.
 - **Product `airfoil_flow`** (one RAE 2822 flow solution with SU2, a picture of its mesh) and **options of `airfoil_shape_opt`** (constraint weight, bump bound, CFL): the choices that decide whether the solution converges can be set from the chat.
 - **Chat and MCP read a run's result files** (logs, histories, pictures): `list_run_files`, `read_run_file`, `view_run_image`. Tool results can carry pictures.
@@ -29,6 +30,7 @@
 - **修正：スケジューラが忘れたジョブを、いつまでも待っていた**（アカウンティングのない Slurm や、ジョブ履歴のない PBS で、API がしばらく止まっていた後など）。クラスタの設定変更やアイドル停止もできなくなっていた。2 分たったら結果を取り込み、結果とジョブのログから成否を決める。そのようなジョブのキャンセルもエラーにならない。
 - **修正：投入中のランをキャンセルすると、ジョブがクラスタに残っていた。** ジョブの ID が分かりしだい、クラスタ側でもキャンセルする。
 - **修正：結果の転送に失敗すると、結果のないジョブとして扱っていた。** 約 20 分のあいだ転送をやり直し、それでもだめなら ERROR にして、結果の場所を示す。
+- **LLM ベンチの判定用モデル**：既定を Ollama の `qwen4-ja-agent:256k-mlx` に変更（`gpt-oss:120b` は削除済み）。`--judge anthropic:<モデル>` で Claude を使える。
 - **同じケースの結果の再利用（キャッシュ）**（既定では無効。`SIMKIVO_RESULT_CACHE` か `simkivo-bench run --result-cache DIR` で有効）：製品・クラスタ・パラメータ・オプション・モデルのコードが前のランと同じなら、そのランの結果とコア時間ですぐ終わる。`simkivo-bench cache-import` で過去のランを取り込み、モデルを変えた後は `cache-rekey` で鍵を付け直す。
 - **製品 `airfoil_flow`**（SU2 による RAE 2822 の流れの計算 1 回と、そのメッシュの図）と、**`airfoil_shape_opt` のオプション**（制約の重み、振幅の上下限、CFL）を追加：解が収束するかを決める選択を、チャットから変えられる。
 - **チャットと MCP でランの結果ファイル（ログ、履歴、図）を読めるようにした**：`list_run_files`、`read_run_file`、`view_run_image`。ツールの結果に画像を載せられる。

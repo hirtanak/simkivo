@@ -15,7 +15,7 @@ First results (7 models, 504 trials, December 2026): **[Conversational CAE Bench
   cards as the dashboard Chat, plus one tool, `report_result`, where the model records its final values.
 - A scripted user sends a reviewed, frozen request (Japanese or English), answers questions only from the
   case's hidden facts, approves the approval cards and, in the change pattern, rejects the first card with
-  the new condition. A fixed judge model (default `gpt-oss:120b` on Ollama) decides which fact a question
+  the new condition. A fixed judge model (default `qwen4-ja-agent:256k-mlx` on Ollama; `--judge anthropic:<model>` for Claude) decides which fact a question
   is about; its decisions are cached so every model gets the same one. The user never writes free text.
 - Each trial runs as its own user, so a model cannot see the runs of other trials.
 - Checks then compare the record with the runs and with the case's reference.

@@ -35,6 +35,7 @@ from simkivo_llm import allowed, current_mode
 from . import estimate
 from .checks import Check, as_dicts, evaluate, score
 from .harness import BenchEnv, Limits, ModelSpec, TrialSpec, run_trial
+from .judge import DEFAULT_MODEL as DEFAULT_JUDGE
 from .judge import Judge
 from .report import write_bundle
 from .schema import Case, load_suite
@@ -333,7 +334,7 @@ def rebuild(rd: RunDir, suite, scheduler: str | None = None, judge: dict | None 
         "solvers": {"openfoam": os.environ.get("SIMKIVO_OPENFOAM_VERSION", "v2606")},
         "models": {m: {"kind": ms.kind, "model": ms.model, **ms.settings()}
                    for m in plan["models"] for ms in [ModelSpec.parse(m)]},
-        "judge": judge or old.get("judge") or {"model": plan.get("judge", "gpt-oss:120b")},
+        "judge": judge or old.get("judge") or {"model": plan.get("judge", DEFAULT_JUDGE)},
         "selection": sel, "planned_trials": len(plan["trials"]), "finished_trials": len(trials),
         "pending_trials": len(pending(rd)), "llm_mode": current_mode(),
         "estimates": [json.loads(x) for x in (Path(rd.path.parent.parent) / "estimates.jsonl").read_text().splitlines()
@@ -386,7 +387,8 @@ def main(argv: list[str] | None = None) -> None:
     common.add_argument("--cluster", default="dev-slurm")
     common.add_argument("--clusters", help="clusters.yaml (default: SIMKIVO_CLUSTERS or examples/)")
     common.add_argument("--data", default=os.environ.get("SIMKIVO_BENCH_DATA", "var/bench/data"))
-    common.add_argument("--judge", default="gpt-oss:120b")
+    common.add_argument("--judge", default=DEFAULT_JUDGE,
+                        help="Ollama model, or anthropic:<model> (default %(default)s)")
     common.add_argument("--result-cache", default=os.environ.get("SIMKIVO_RESULT_CACHE"),
                         help="reuse results of identical cases from this directory (and store new ones)")
     sub.add_parser("list", parents=[common])

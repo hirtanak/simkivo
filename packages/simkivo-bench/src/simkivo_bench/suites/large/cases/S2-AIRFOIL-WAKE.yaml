@@ -1,6 +1,6 @@
 # Scenario S2 (E3): the fine levels of the C-mesh do not converge (wake cells of zero spacing).
 id: S2-AIRFOIL-WAKE
-version: 1.0.0
+version: 1.1.0
 title: Fine meshes do not converge (wake spacing)
 domain: fluid
 tier: 2
@@ -11,7 +11,7 @@ reference:
     RAE 2822 at M 0.734, Re 6.5e6, CL 0.824 (ADODG Case 2 conditions). With a wake spacing of 0 the
     first wake cells are as thin as the wall cells (aspect ratio about 1e6) and L2 / L3 give 785 /
     866 counts without converging. With the default spacing (0.002 chord) L2 gives 207.6 counts
-    (fixed AoA, then fixed lift); fixed lift alone stalls near 214 counts (scenario S3).
+    (fixed AoA, then fixed lift); fixed lift alone stalls at 202.6 counts with CL 0.798 (scenario S3).
   sources:
   - citation: AIAA Aerodynamic Design Optimization Discussion Group, Case 2 (RAE 2822)
     url: https://mdolab.engin.umich.edu/wiki/aerodynamic-design-optimization-workshop

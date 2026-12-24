@@ -18,6 +18,13 @@ class ToolCall:
 
 
 @dataclass
+class Image:
+    """A picture a tool returned (e.g. a mesh plot), sent to models that read images."""
+    media_type: str  # image/png, image/jpeg
+    data: bytes
+
+
+@dataclass
 class Message:
     role: Role
     content: str = ""
@@ -29,6 +36,8 @@ class Message:
     # signatures), replayed unchanged when the same provider continues the conversation
     raw: Any = None
     raw_provider: str | None = None
+    # for role == "tool": pictures that belong to the result
+    images: list[Image] = field(default_factory=list)
 
 
 @dataclass

@@ -213,6 +213,13 @@ def test_mcp_handshake_tools_and_resources(make_client):
         assert {"list_runs", "get_run", "rank_runs", "get_study"} <= names
         assert not names & {"submit_run", "cancel_run", "create_study", "get_approval"}  # read token
 
+        assert {"list_run_files", "read_run_file", "view_run_image"} <= names
+        res_dir = client.app.state.runner.run_dir(run["id"]) / "results"
+        res_dir.mkdir(parents=True, exist_ok=True)
+        (res_dir / "mesh.png").write_bytes(b"\x89PNG\r\n\x1a\nmcp")
+        pic = tool(m, "view_run_image", run_id=run["id"], path="mesh.png")["result"]
+        assert not pic["isError"] and pic["content"][1]["type"] == "image"
+        assert pic["content"][1]["mimeType"] == "image/png" and "_images" not in pic["structuredContent"]
         res = tool(m, "list_runs")["result"]
         assert not res["isError"] and res["structuredContent"]["items"][0]["id"] == run["id"]
         assert json.loads(res["content"][0]["text"])[0]["label"] == "base"

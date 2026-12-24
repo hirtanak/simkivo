@@ -8,6 +8,7 @@ though nothing is stored on OpenAI's side (store=False).
 
 from __future__ import annotations
 
+import base64
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -42,10 +43,17 @@ def pricing_for(model: str) -> Pricing:
 def to_openai(messages: list[Message], provider: str = "openai") -> list[dict[str, Any]]:
     """Neutral messages -> Responses API input items."""
     out: list[dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []  # pictures of tool results, sent after the outputs
     for m in messages:
+        if m.role != "tool" and pending:
+            out.append({"role": "user", "content": pending})
+            pending = []
         if m.role == "tool":
             out.append({"type": "function_call_output", "call_id": m.tool_call_id,
                         "output": m.content or "(empty)"})
+            for im in m.images:
+                pending += [{"type": "input_text", "text": f"(picture returned by {m.name})"},
+                            {"type": "input_image", "image_url": _data_url(im)}]
         elif m.role == "assistant":
             if m.raw is not None and m.raw_provider == provider:
                 out.extend(m.raw)  # replay unchanged (reasoning items, function calls)
@@ -56,7 +64,13 @@ def to_openai(messages: list[Message], provider: str = "openai") -> list[dict[st
                         "arguments": json.dumps(c.arguments, ensure_ascii=False)} for c in m.tool_calls)
         elif m.role == "user":
             out.append({"role": "user", "content": m.content})
+    if pending:
+        out.append({"role": "user", "content": pending})
     return out
+
+
+def _data_url(im: Any) -> str:
+    return f"data:{im.media_type};base64,{base64.b64encode(im.data).decode()}"
 
 
 def _dump(item: Any) -> dict[str, Any]:

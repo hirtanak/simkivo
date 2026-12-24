@@ -12,6 +12,7 @@ On Opus 5.5 / Sonnet 5.5 a declined request is re-run on the fallback model the 
 
 from __future__ import annotations
 
+import base64
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -52,6 +53,11 @@ def to_anthropic(messages: list[Message], provider: str = "anthropic") -> list[d
     for m in messages:
         if m.role == "tool":
             block = {"type": "tool_result", "tool_use_id": m.tool_call_id, "content": m.content or "(empty)"}
+            if m.images:  # pictures go inside the tool result
+                block["content"] = [{"type": "text", "text": m.content or "(empty)"}] + [
+                    {"type": "image", "source": {"type": "base64", "media_type": im.media_type,
+                                                 "data": base64.b64encode(im.data).decode()}}
+                    for im in m.images]
             if m.content.startswith("error:"):
                 block["is_error"] = True
             if out and out[-1]["role"] == "user" and isinstance(out[-1]["content"], list) \

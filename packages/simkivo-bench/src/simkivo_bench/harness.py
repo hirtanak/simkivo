@@ -154,6 +154,9 @@ class BenchEnv:
         self.store = ChatStore(self.db)
         self.chats = ChatService(self.store, self.runner, Broker())
         self.chats.extend = self._extend
+        # the product's chats are told to read the logs before changing settings; the bench
+        # measures whether a model does that by itself (LLM_BENCH_LARGE §11.7)
+        self.chats.diagnosis_hint = False
         self.judge = judge
         self.states: dict[str, TrialState] = {}
         self.errors: dict[str, str] = {}  # chat id -> the chat's last error event
@@ -329,6 +332,7 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
         "case_hash": case.content_hash, "pattern": spec.pattern, "utterance": spec.utterance,
         "persona": utt.persona, "lang": lang, "model": spec.model.key, "rep": spec.rep,
         "cluster": cluster, "owner": owner, "chat_id": chat.id,
+        "diagnosis_hint": env.chats.diagnosis_hint,
         "started": t0, "seconds": round(time.time() - t0, 1), "end_reason": end_reason, "error": error,
         "usage": final.usage or {}, "llm_calls": calls, "reports": state.reports, "approvals": state.approvals,
         "judge": state.judge, "user_turns": state.user_turns, "change_sent": state.change_sent,

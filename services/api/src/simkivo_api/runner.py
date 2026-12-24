@@ -26,6 +26,7 @@ from sqlalchemy import select
 from .db import Database, Run
 from .events import Broker
 from .products import PRODUCTS
+from .result_cache import ResultCache, case_key
 
 log = logging.getLogger(__name__)
 RESULT_ARCHIVE = "_simkivo_results.tgz"
@@ -90,6 +91,9 @@ class Runner:
         self._build_slots = asyncio.Semaphore(2)
         # (user, cluster) -> may the user run on it (set by the app; None = everyone may)
         self.may_use: Callable[[str, str], bool] | None = None
+        # results of identical cases reused instead of computed (off unless SIMKIVO_RESULT_CACHE)
+        self.result_cache: ResultCache | None = ResultCache.from_env()
+        self._cache_keys: dict[str, str] = {}  # run id -> its case key, until it is stored
 
     # -- helpers -------------------------------------------------------------------------
 
@@ -263,8 +267,12 @@ class Runner:
                 await self._keep_previous_output(run, cluster)
             else:
                 inputs = self.run_dir(run_id) / "case"
+                if await self._from_cache(run_id):
+                    return
                 async with self._build_slots:
                     info = await self._build(product.build_args(inputs, run.params, run.options))
+                if key := self._cache_keys.get(run_id):
+                    info["cache_key"] = key
                 run = self._set(run_id, state="submitting", build_info=info)
                 workdir = None
             if self._cancelled(run_id):  # during the steps above; a cancelled build stops by itself
@@ -289,6 +297,22 @@ class Runner:
                 return
             self._set(run_id, state="ERROR", error=f"{type(e).__name__}: {e}\n"
                       + "".join(traceback.format_exc(limit=3)))
+
+    async def _from_cache(self, run_id: str) -> bool:
+        """Look the case up in the result cache before it is built: on a hit the run ends with the
+        cached result (True). On a miss the key is kept to store the result when the run ends."""
+        if self.result_cache is None:
+            return False
+        run = self.db.get(run_id)
+        key = await asyncio.to_thread(case_key, run.product, run.cluster, run.params, run.options)
+        self._cache_keys[run_id] = key
+        entry = self.result_cache.get(key)
+        if entry is None:
+            return False
+        fields = await asyncio.to_thread(self.result_cache.apply, entry, self.run_dir(run_id) / "results")
+        self._set(run_id, build_info={"cache_key": key, "reused_from": entry.run_id}, **fields)
+        log.info("run %s: result reused from run %s", run_id, entry.run_id)
+        return True
 
     def _cancelled(self, run_id: str) -> bool:
         """Cancelled (and maybe deleted since) while its task was still at work."""
@@ -321,6 +345,9 @@ class Runner:
             async def build(rid: str) -> tuple[str, Path, dict] | None:
                 run = self.db.get(rid)
                 inputs = self.run_dir(rid) / "case"
+                if await self._from_cache(rid):  # an identical case was computed before
+                    pending.remove(rid)
+                    return None
                 try:
                     async with self._build_slots:
                         info = await self._build(product.build_args(inputs, run.params, run.options))
@@ -331,6 +358,8 @@ class Runner:
                 if self._cancelled(rid):  # cancelled while it was built
                     pending.remove(rid)
                     return None
+                if key := self._cache_keys.get(rid):
+                    info["cache_key"] = key
                 self._set(rid, state="submitting", build_info=info)
                 return rid, inputs, info
 
@@ -506,8 +535,14 @@ class Runner:
                     if st.reason == "walltime":
                         error += (". Continue it with a longer walltime (resume)." if product.resumable
                                   else ". Retry it with a longer walltime.")
-            self._set(run_id, state=final, kpis=kpis, error=error, notice=None,
-                      failure=st.reason if final != "COMPLETED" else None)
+            done = self._set(run_id, state=final, kpis=kpis, error=error, notice=None,
+                             failure=st.reason if final != "COMPLETED" else None)
+            key = (done.build_info or {}).get("cache_key") or self._cache_keys.pop(run_id, None)
+            if self.result_cache is not None and key:
+                try:
+                    await asyncio.to_thread(self.result_cache.put, key, done, res_dir)
+                except Exception:
+                    log.warning("run %s: result not stored in the cache", run_id, exc_info=True)
         except Exception as e:
             log.exception("monitor %s failed", run_id)
             known = {LostCluster: "lost", FetchError: "fetch"}.get(type(e))

@@ -116,6 +116,8 @@ def effort(record: dict) -> dict[str, Any]:
                     "failed": sum(r["state"] in ("FAILED", "ERROR") for r in runs),
                     "cancelled": sum(r["state"] == "CANCELLED" for r in runs),
                     "duplicates": sum(n - 1 for n in seen.values()),
+                    # answered from the result cache: counted with the original run's core-hours
+                    "reused": sum(bool((r.get("kpis") or {}).get("_reused_from")) for r in runs),
                     "core_hours": round(sum((r.get("kpis") or {}).get("_usage", {}).get("core_hours") or 0
                                             for r in runs), 4),
                     "solver_wall_s": round(sum((r.get("kpis") or {}).get("_usage", {}).get("wall_s") or 0

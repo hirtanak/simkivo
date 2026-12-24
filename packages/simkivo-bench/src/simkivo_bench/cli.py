@@ -387,6 +387,8 @@ def main(argv: list[str] | None = None) -> None:
     common.add_argument("--clusters", help="clusters.yaml (default: SIMKIVO_CLUSTERS or examples/)")
     common.add_argument("--data", default=os.environ.get("SIMKIVO_BENCH_DATA", "var/bench/data"))
     common.add_argument("--judge", default="gpt-oss:120b")
+    common.add_argument("--result-cache", default=os.environ.get("SIMKIVO_RESULT_CACHE"),
+                        help="reuse results of identical cases from this directory (and store new ones)")
     sub.add_parser("list", parents=[common])
     sub.add_parser("oracle", parents=[common])
     r = sub.add_parser("run", parents=[common])
@@ -404,12 +406,22 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--add-langs", help="with --resume: add these languages to the plan")
     r.add_argument("--add-models", help="with --resume: add these models to the plan")
     r.add_argument("--dry-run", action="store_true", help="plan and estimate only")
+    ci = sub.add_parser("cache-import", help="store earlier runs of a Simkivo data directory in the result cache")
+    ci.add_argument("data_dir", help="the data directory (simkivo.db, runs/)")
+    ci.add_argument("--cache", required=True)
+    ci.add_argument("--study", action="append", help="only runs of these studies (repeatable)")
+    ci.add_argument("--states", default="COMPLETED",
+                    help="run states to import (default COMPLETED; FAILED only if the failure is the case's own)")
+    rk = sub.add_parser("cache-rekey", help="store the cached results again under today's keys (after a model change)")
+    rk.add_argument("--cache", required=True)
     st = sub.add_parser("status")
     st.add_argument("dir")
     rp = sub.add_parser("report", help="re-evaluate a run with the current checks and rewrite its report")
     rp.add_argument("dir")
     rp.add_argument("--no-pdf", action="store_true")
     a = ap.parse_args(argv)
+    if getattr(a, "result_cache", None):  # read by the runner when the bench environment starts
+        os.environ["SIMKIVO_RESULT_CACHE"] = a.result_cache
     if a.cmd == "list":
         suite = load_suite(a.suite)
         print(f"suite {suite.id} {suite.version} ({suite.content_hash})")
@@ -424,11 +436,34 @@ def main(argv: list[str] | None = None) -> None:
         asyncio.run(run_bench(a))
     elif a.cmd == "status":
         status(RunDir(Path(a.dir)))
+    elif a.cmd == "cache-import":
+        cache_import(Path(a.data_dir), Path(a.cache), a.study, tuple(a.states.split(",")))
+    elif a.cmd == "cache-rekey":
+        from simkivo_api.result_cache import ResultCache
+        moved = ResultCache(Path(a.cache)).rekey()
+        print(f"{len(moved)} entries stored under new keys (the old ones are kept)")
     else:
         rd = RunDir(Path(a.dir))
         summary = rebuild(rd, load_suite(rd.plan["suite"]["id"]), pdf=not a.no_pdf)
         for m, s in summary.items():
             print(m, {k: s[k] for k in ("trials", "pass_at_1", "critical_rate", "axes")})
+
+
+def cache_import(data_dir: Path, cache_dir: Path, studies: list[str] | None, states: tuple[str, ...]) -> None:
+    from simkivo_api.db import Database
+    from simkivo_api.result_cache import ResultCache
+
+    db = Database(f"sqlite:///{data_dir / 'simkivo.db'}")
+    cache = ResultCache(cache_dir)
+    runs = [r for sid in studies for r in db.list(None, study_id=sid, limit=5000)] if studies \
+        else db.list(None, None, 100000)
+    done = 0
+    for r in runs:
+        key = cache.import_run(r, data_dir / "runs" / r.id / "results", states)
+        if key:
+            done += 1
+            print(f"{r.id} {r.product} {r.state} -> {key}")
+    print(f"{done} of {len(runs)} runs stored in {cache_dir}")
 
 
 if __name__ == "__main__":

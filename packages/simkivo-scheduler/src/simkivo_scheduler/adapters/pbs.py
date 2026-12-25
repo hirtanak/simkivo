@@ -5,7 +5,7 @@ import re
 import shlex
 import time
 
-from ..models import JobSpec, JobState, JobStatus
+from ..models import Capacity, JobSpec, JobState, JobStatus, NodeLoad
 from .base import SchedulerAdapter, safe_name, unknown_job
 
 # OpenPBS job_state letters (qstat -f)
@@ -93,8 +93,29 @@ class PBSAdapter(SchedulerAdapter):
         out = await self.transport.run("qselect -s BEQRTW")
         return sum(1 for ln in out.stdout.splitlines() if ln.strip())
 
+    async def capacity(self) -> Capacity:
+        nodes = parse_pbsnodes((await self.transport.run("pbsnodes -aF json")).stdout)
+        out = await self.transport.run("qselect -s Q")
+        return Capacity(nodes=nodes, pending_jobs=sum(1 for ln in out.stdout.splitlines() if ln.strip()))
+
     async def cancel(self, job_id: str) -> None:
         await self._cancel(f"qdel {shlex.quote(job_id)}", _OVER)
+
+
+_NODE_DOWN = re.compile(r"down|offline|unknown|stale|unresolvable|sleep|provisioning|maintenance")
+
+
+def parse_pbsnodes(text: str) -> list[NodeLoad]:
+    """`pbsnodes -aF json` -> nodes (a node is usable unless down, offline or the like)."""
+    data = json.loads(text[text.index("{"):]) if "{" in text else {}
+    out = []
+    for name, n in (data.get("nodes") or {}).items():
+        state = str(n.get("state", ""))
+        cpus = float((n.get("resources_available") or {}).get("ncpus") or 0)
+        used = float((n.get("resources_assigned") or {}).get("ncpus") or 0)
+        up = not _NODE_DOWN.search(state)
+        out.append(NodeLoad(name=name, up=up, cpus=cpus, free_cpus=max(0.0, cpus - used) if up else 0, state=state))
+    return out
 
 
 def first_exec_host(exec_host: str) -> str | None:

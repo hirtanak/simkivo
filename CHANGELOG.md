@@ -4,6 +4,8 @@
 
 **English**
 
+- **Cluster monitor** (migration 0021): every minute Simkivo reads each cluster's nodes (usable or not), total and free CPUs, the MPI ranks each node can start now, the jobs waiting in its queue (anyone's), its own active runs there and the installed solver packages (every 10 minutes). Slurm `sinfo`, PBS `pbsnodes`, Kubernetes nodes minus the namespace's CPU requests (from the cluster's settings when the account may not list nodes); cloud clusters only while their provider reports them running. Changes (stops answering, answers again, nodes come or go, solvers installed) are kept for 30 days. The Clusters page shows the load with **Read now**; API `GET /api/clusters/load`, `POST /api/clusters/{name}/load`, `GET /api/clusters/{name}/events`; `SIMKIVO_MONITOR_SECONDS` (0 = off). The monitor only informs: it does not change where runs go.
+- `simkivo deploy-solvers` on a read-only solvers directory now says which of OpenCourant, CalculiX and SU2 it did not install.
 - **Security: a cluster's manager can no longer change its connection** (host, login, key, cloud provider). A manager who is not an administrator could switch a cluster to the transport `local` through the API and so run commands on the Simkivo server as its account. Clusters that run on the server itself are now changed by administrators only. If you gave someone the manager role, check the clusters' settings once.
 - **Security: the page after single sign-on** put the address to return to into a script unescaped, so a prepared link could run a script in the dashboard after sign-in, or lead to another site (`/\host`). Only with single sign-on configured; the redirect after a password login had the second problem too.
 - **Fix: a lost connection to the cluster ended runs as ERROR** while their jobs went on. A run is now followed for up to 24 hours without an answer, says so on its page, and goes on when the cluster answers again.
@@ -25,6 +27,8 @@
 
 **日本語**
 
+- **クラスターの監視**（マイグレーション 0021）：1 分ごとに、各クラスターのノード（使えるか）、全 CPU と空き CPU、各ノードがいま始められる MPI ランク数、待ち行列のジョブ数（ほかの利用者の分も含む）、Simkivo のアクティブなラン、配備済みのソルバー（10 分ごと）が読まれる。Slurm は `sinfo`、PBS は `pbsnodes`、Kubernetes はノードから名前空間の CPU の要求を引いて求める（ノードを読む権限がないときはクラスターの設定から）。クラウドのクラスターは、プロバイダーが起動中と報告しているときだけ読まれる。変化（応答しなくなった、戻った、ノードの増減、ソルバーの配備）は 30 日間記録される。クラスター画面に負荷と「Read now」を追加。API は `GET /api/clusters/load`、`POST /api/clusters/{name}/load`、`GET /api/clusters/{name}/events`。`SIMKIVO_MONITOR_SECONDS`（0 で停止）。監視は情報を出すだけで、ランの投入先は変えない。
+- `simkivo deploy-solvers` は、ソルバーのディレクトリが読み取り専用のとき、OpenCourant・CalculiX・SU2 のどれを入れなかったかを表示するようになった。
 - **セキュリティ：クラスタの manager は接続先を変えられなくなった**（ホスト、ログイン、鍵、クラウドのプロバイダ）。これまでは、管理者でない manager が API でクラスタの transport を `local` に変え、Simkivo のサーバーのアカウントでコマンドを実行できた。サーバー自身で動くクラスタの設定は、管理者だけが変えられる。manager の役割を誰かに付けていた場合は、クラスタの設定を一度確認してください。
 - **セキュリティ：シングルサインオンの後のページ**が、戻り先のアドレスをエスケープせずにスクリプトへ入れていた。細工したリンクから、サインイン後のダッシュボードでスクリプトを実行したり、別のサイトへ移動させたり（`/\host`）できた。シングルサインオンを設定している場合だけの問題。別のサイトへの移動は、パスワードでのログイン後にも起きた。
 - **修正：クラスタとの接続が切れると、ジョブは動いているのにランが ERROR で終わっていた。** 応答がなくても 24 時間まではジョブを追い続け、ランの画面にその旨を出し、応答が戻れば続きから進む。

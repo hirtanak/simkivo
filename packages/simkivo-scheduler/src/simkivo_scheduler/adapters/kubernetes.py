@@ -21,7 +21,7 @@ import time
 from typing import Any
 
 from ..config import KubeAccess, KubernetesConfig
-from ..models import JobSpec, JobState, JobStatus, SubmittedJob
+from ..models import Capacity, JobSpec, JobState, JobStatus, NodeLoad, SubmittedJob
 from .base import SchedulerAdapter, _env, safe_name, shell_path
 
 JOB_LABEL = "batch.kubernetes.io/job-name"
@@ -86,6 +86,7 @@ class KubernetesAdapter(SchedulerAdapter):
     def __init__(self, transport, cluster_name: str, workdir_root: str, cfg: Any = None) -> None:
         super().__init__(transport, cluster_name, workdir_root, cfg)
         self.k: KubernetesConfig = cfg.kubernetes
+        self.cfg = cfg
         self._seen: dict[str, tuple[float, dict | None, list[dict]]] = {}
         self._cancelled: set[str] = set()
         self._sizes: tuple[float, list[float]] = (float("-inf"), [])
@@ -276,6 +277,28 @@ class KubernetesAdapter(SchedulerAdapter):
             sum(c >= cpu_count(need) for c in self._sizes[1]) < (job["spec"].get("parallelism", 1) if MULTI_LABEL in
                                                                  job["metadata"].get("labels", {}) else 1)
 
+    async def capacity(self) -> Capacity:
+        """Nodes from the API (allocatable CPUs; not Ready, cordoned or tainted against our pods =
+        not usable) minus the CPU requests of the namespace's pods. Without the right to list nodes,
+        the nodes come from the cluster's settings (max_nodes x max_tasks_per_node ranks)."""
+        sel = ",".join(f"{a}={b}" for a, b in self.k.node_selector.items())
+        nodes_out = await self.transport.run(
+            f"{kubectl(self.k, namespaced=False)} get nodes -o json" + (f" -l {shlex.quote(sel)}" if sel else ""),
+            check=False)
+        pods_out = await self.transport.run(
+            f"{kubectl(self.k)} get pods -o json --field-selector=status.phase!=Succeeded,status.phase!=Failed")
+        pods = json.loads(pods_out.stdout).get("items", [])
+        nodes_json = None
+        if not nodes_out.returncode:
+            try:
+                nodes_json = json.loads(nodes_out.stdout).get("items", [])
+            except ValueError:
+                nodes_json = None
+        per_rank = self.k.cpus_per_rank
+        size = (self.cfg.max_tasks_per_node or 1) * per_rank if self.cfg is not None else per_rank
+        return kube_capacity(nodes_json, pods, self.k.tolerations,
+                             fallback=(self.cfg.max_nodes or 1, size) if self.cfg is not None else (1, size))
+
     async def cancel(self, job_id: str) -> None:
         name, _, index = job_id.partition(":")
         q = shlex.quote(name)
@@ -293,6 +316,52 @@ class KubernetesAdapter(SchedulerAdapter):
                 await self.transport.run(f"{kubectl(self.k)} delete pod -l {shlex.quote(sel)} --ignore-not-found "
                                          "--wait=false")
         self._cancelled.add(job_id)
+
+
+def _tolerated(taint: dict, tolerations: list[dict]) -> bool:
+    for t in tolerations:
+        if t.get("operator") == "Exists" and not t.get("key"):
+            return True
+        if t.get("key") == taint.get("key") and (t.get("operator") == "Exists" or t.get("value") == taint.get("value")) \
+                and (not t.get("effect") or t.get("effect") == taint.get("effect")):
+            return True
+    return False
+
+
+def kube_capacity(nodes: list[dict] | None, pods: list[dict], tolerations: list[dict],
+                  fallback: tuple[int, float] = (1, 1.0)) -> Capacity:
+    used: dict[str, float] = {}
+    pending = 0
+    for p in pods:
+        req = sum(cpu_count(((c.get("resources") or {}).get("requests") or {}).get("cpu", 0))
+                  for c in p.get("spec", {}).get("containers", []))
+        node = p.get("spec", {}).get("nodeName")
+        if node:
+            used[node] = used.get(node, 0.0) + req
+        elif p.get("status", {}).get("phase") == "Pending":
+            pending += 1
+    if nodes is None:
+        count, cpus = fallback
+        names = sorted(used)[:count]
+        names += [f"node-{i + 1}" for i in range(count - len(names))]
+        return Capacity(nodes=[NodeLoad(name=n, up=True, cpus=cpus, free_cpus=max(0.0, cpus - used.get(n, 0.0)))
+                               for n in names], pending_jobs=pending, complete=False,
+                        note="no right to list nodes: sizes from the cluster's settings, other namespaces not counted")
+    out = []
+    for n in nodes:
+        name = n["metadata"]["name"]
+        ready = any(c.get("type") == "Ready" and c.get("status") == "True"
+                    for c in n.get("status", {}).get("conditions", []))
+        blocked = [t for t in n.get("spec", {}).get("taints") or []
+                   if t.get("effect") in ("NoSchedule", "NoExecute") and not _tolerated(t, tolerations)]
+        cordoned = bool(n.get("spec", {}).get("unschedulable"))
+        up = ready and not blocked and not cordoned
+        cpus = cpu_count(n.get("status", {}).get("allocatable", {}).get("cpu", 0))
+        state = "Ready" if up else "NotReady" if not ready else "cordoned" if cordoned else "tainted"
+        out.append(NodeLoad(name=name, up=up, cpus=cpus, free_cpus=max(0.0, cpus - used.get(name, 0.0)) if up else 0,
+                            state=state))
+    return Capacity(nodes=out, pending_jobs=pending,
+                    note="pods of other namespaces are not counted")
 
 
 def _conditions(job: dict) -> dict[str, dict]:

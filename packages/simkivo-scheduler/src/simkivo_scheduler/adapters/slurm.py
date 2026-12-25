@@ -4,7 +4,7 @@ import re
 import shlex
 import time
 
-from ..models import JobState, JobStatus
+from ..models import Capacity, JobState, JobStatus, NodeLoad
 from .base import SchedulerAdapter, unknown_job
 
 # https://slurm.schedmd.com/squeue.html#SECTION_JOB-STATE-CODES
@@ -89,6 +89,28 @@ def expand_task_ids(spec: str) -> list[int]:
     return out
 
 
+# one row per node and partition: name | state | CPUs allocated/idle/other/total
+SINFO_NODES = "sinfo -h -N -o '%N|%T|%C'"
+# states in which a node runs jobs; a suffix (* not responding, ! / # / % power changes, @ reboot)
+# other than ~ (powered off, boots for a job) means it does not
+_RUNS_JOBS = {"idle", "mixed", "allocated", "completing", "planned"}
+
+
+def parse_sinfo_nodes(text: str) -> list[NodeLoad]:
+    out: dict[str, NodeLoad] = {}
+    for line in text.splitlines():
+        f = line.strip().split("|")
+        if len(f) < 3 or not f[0] or f[0] in out:
+            continue
+        state = f[1].strip().lower()
+        cpus = [int(x) if x.isdigit() else 0 for x in f[2].split("/")]
+        if len(cpus) != 4:
+            continue
+        up = state.rstrip("~") in _RUNS_JOBS
+        out[f[0]] = NodeLoad(name=f[0], up=up, cpus=cpus[3], free_cpus=cpus[1] if up else 0, state=state)
+    return list(out.values())
+
+
 class SlurmAdapter(SchedulerAdapter):
     kind = "slurm"
     template = "slurm.sh.j2"
@@ -169,6 +191,13 @@ class SlurmAdapter(SchedulerAdapter):
         rows = [ln.strip().partition("|") for ln in out.stdout.splitlines() if ln.strip()]
         return sum(1 for state, _, why in rows
                    if not (state == "PENDING" and why.strip("()") in _WAITS_FOR_SOMEBODY))
+
+    async def capacity(self) -> Capacity:
+        nodes = parse_sinfo_nodes((await self.transport.run(SINFO_NODES)).stdout)
+        out = await self.transport.run("squeue -a -h -t PD -o '%r'")
+        pending = sum(1 for ln in out.stdout.splitlines()
+                      if ln.strip() and ln.strip().strip("()") not in _WAITS_FOR_SOMEBODY)
+        return Capacity(nodes=nodes, pending_jobs=pending)
 
     def array_element(self, array_id: str, index: int) -> str:
         return f"{array_id}_{index}"  # "123" -> "123_4"

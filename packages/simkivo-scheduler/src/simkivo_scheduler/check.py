@@ -307,6 +307,9 @@ async def deploy_solvers(cluster: Cluster, source: Path, opencourant: bool = Fal
     if (await cluster.transport.run(f"test -w {shlex.quote(abs_root)}", check=False)).returncode:
         # e.g. the dev clusters mount the repository's solvers/ read-only: already up to date
         log(f"{cluster.name}:{abs_root} is read-only (mounted?): nothing copied")
+        if skipped := [n for n, on in (("OpenCourant", opencourant), ("CalculiX", calculix), ("SU2", su2)) if on]:
+            log(f"NOT installed: {', '.join(skipped)}. Run the install.sh of each where the directory is writable "
+                f"(for the dev clusters: in a container of the same image with solvers/ mounted read-write)")
         return
     for d in DEPLOY_DIRS:
         src = source / d

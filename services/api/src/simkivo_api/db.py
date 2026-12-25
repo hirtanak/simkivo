@@ -337,6 +337,24 @@ class ApiToken(Base):
         return d
 
 
+class ClusterEvent(Base):
+    """A change the cluster monitor saw: the cluster stopped answering or answers again, usable
+    nodes came or went, solvers were installed (kept for 30 days)."""
+
+    __tablename__ = "cluster_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    cluster: Mapped[str] = mapped_column(String(64), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # first_reading | status | nodes | solvers
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        ts = self.ts
+        return {"id": self.id, "ts": (ts if ts.tzinfo else ts.replace(tzinfo=UTC)).isoformat(),
+                "cluster": self.cluster, "kind": self.kind, "detail": self.detail}
+
+
 class LlmUsage(Base):
     """One LLM call: tokens, cost and latency (kept when the chat is deleted)."""
 

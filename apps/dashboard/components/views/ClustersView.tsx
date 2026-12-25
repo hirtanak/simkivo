@@ -8,7 +8,7 @@ import TabComplete, { suggest } from "@/components/TabComplete";
 import TerminalAccount from "@/components/TerminalAccount";
 import {
   api, me, openTerminal, useTerminalConfig, type CloudCheck, type CloudPlan, type CloudProvisionerInfo,
-  type CloudServer, type Cluster, type JsonSchema, type Operation, type TerminalConfig, type TerminalSessionInfo,
+  type CloudServer, type Cluster, type ClusterLoad, type JsonSchema, type Operation, type TerminalConfig, type TerminalSessionInfo,
 } from "@/lib/api";
 import { subscribe } from "@/lib/events";
 import { ago, fmt } from "@/lib/format";
@@ -632,6 +632,7 @@ function ClusterCard({ c, ops, onChanged, onOperation, onEdit, terminal, term, o
             : <span className="error"> · no idle stop</span>}
         </div>
       )}
+      {c.load && <LoadLine load={c.load} name={c.name} />}
       {account && <TerminalAccount cluster={c.name} info={mine} canSwitch={canSwitch} onChanged={onTerminal} />}
       {access && <AccessPanel cluster={c.name} onClose={() => setAccess(false)} onSaved={onChanged} />}
       {error && <pre className="error">{error}</pre>}
@@ -656,6 +657,40 @@ function ClusterCard({ c, ops, onChanged, onOperation, onEdit, terminal, term, o
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+const LOAD_TONE: Record<ClusterLoad["status"], Tone> = {
+  ok: "good", partial: "warning", down: "critical", unreachable: "critical", unknown: "neutral",
+  stopped: "neutral", stopping: "neutral", starting: "neutral",
+};
+
+/** Nodes, free CPUs, waiting jobs and installed solvers, as the cluster monitor last read them. */
+function LoadLine({ load, name }: { load: ClusterLoad; name: string }) {
+  const [l, setL] = useState(load);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setL(load), [load]);
+  async function refresh() {
+    setBusy(true);
+    try { setL(await api<ClusterLoad>(`/clusters/${name}/load`, { method: "POST" })); } catch { /* keep the last reading */ }
+    finally { setBusy(false); }
+  }
+  if (!l.checked_at) return <div className="muted" style={{ fontSize: 13 }}>Load: not read yet</div>;
+  const reading = l.nodes_total != null;
+  return (
+    <div className="row secondary" style={{ gap: 14, fontSize: 13 }} title={l.note || undefined}>
+      <Status tone={LOAD_TONE[l.status]} title={l.since ? `since ${ago(l.since)}` : undefined}>{l.status}</Status>
+      {reading && <span className="num">nodes {l.nodes_up}/{l.nodes_total}</span>}
+      {reading && <span className="num">free CPUs {Math.round((l.cpus_free ?? 0) * 10) / 10} of {Math.round((l.cpus_total ?? 0) * 10) / 10}</span>}
+      {l.free_ranks.length > 0 && <span className="num" title="MPI ranks each node can start now">free ranks {l.free_ranks.join(" + ")}</span>}
+      {l.pending_jobs != null && <span className="num">{l.pending_jobs} waiting in its queue</span>}
+      <span className="num">{l.simkivo_active} Simkivo run{l.simkivo_active === 1 ? "" : "s"} active</span>
+      {l.solvers && <span>solvers {l.solvers.length ? l.solvers.join(", ") : "none"}</span>}
+      {l.error && <span className="error">{l.error}</span>}
+      {!l.complete && <span className="muted">partly from its settings</span>}
+      <span className="muted">read {ago(l.checked_at)}</span>
+      <button className="ghost" onClick={refresh} disabled={busy}>{busy ? "Reading…" : "Read now"}</button>
     </div>
   );
 }

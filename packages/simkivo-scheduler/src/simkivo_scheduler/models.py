@@ -104,3 +104,56 @@ class SubmittedJob(BaseModel):
     cluster: str
     workdir: str
     script_path: str
+
+
+class NodeLoad(BaseModel):
+    """One node as the scheduler sees it: usable or not, its CPUs and how many are free."""
+    name: str
+    up: bool
+    cpus: float
+    free_cpus: float
+    state: str = ""  # the scheduler's word for it (idle, mixed, down, drain, free, Ready, ...)
+
+
+class Capacity(BaseModel):
+    """What a cluster can take now: its nodes and the jobs waiting in its queue (anyone's).
+    `complete` is False when part of the picture could not be read (e.g. no right to list
+    Kubernetes nodes: the nodes then come from the cluster's settings)."""
+    nodes: list[NodeLoad] = Field(default_factory=list)
+    pending_jobs: int | None = None
+    complete: bool = True
+    note: str = ""
+
+    @property
+    def nodes_up(self) -> int:
+        return sum(n.up for n in self.nodes)
+
+    @property
+    def cpus_total(self) -> float:
+        return sum(n.cpus for n in self.nodes if n.up)
+
+    @property
+    def cpus_free(self) -> float:
+        return sum(n.free_cpus for n in self.nodes if n.up)
+
+    def free_ranks(self, cpus_per_rank: float = 1.0, per_node: int | None = None) -> list[int]:
+        """MPI ranks each usable node can start now (largest first)."""
+        out = []
+        for n in self.nodes:
+            if n.up:
+                r = int(n.free_cpus / cpus_per_rank + 1e-9)
+                out.append(min(r, per_node) if per_node else r)
+        return sorted(out, reverse=True)
+
+    def fits(self, ntasks: int, cpus_per_rank: float = 1.0, per_node: int | None = None) -> bool:
+        """Could a job of `ntasks` ranks start now? Ranks go on as few nodes as possible, the
+        same number on each (as Resources.spread lays them out)."""
+        free = self.free_ranks(cpus_per_rank, per_node)
+        if not free:
+            return False
+        per = per_node or max(free)
+        if ntasks <= per:
+            return free[0] >= ntasks
+        nodes = -(-ntasks // per)
+        each = -(-ntasks // nodes)
+        return sum(f >= each for f in free) >= nodes

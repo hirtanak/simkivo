@@ -91,6 +91,9 @@ class ClusterConfig(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
     # cores per node: runs with more ranks are spread over several nodes (None = no limit)
     max_tasks_per_node: int | None = None
+    # ranks Simkivo runs on this cluster at once; more wait in Simkivo (QUEUED). None = no limit.
+    # For a cluster shared with other work, e.g. a container on the machine that runs Simkivo
+    max_simkivo_cores: int | None = Field(None, ge=1)
     # nodes one job can get (a cloud cluster's maximum compute nodes); with max_tasks_per_node,
     # runs needing more cores than that are refused before submission (None = not declared)
     max_nodes: int | None = Field(None, ge=1)

@@ -225,3 +225,29 @@ def test_s5_may_make_a_study_for_its_runs():
                   cause={"named": ["bounds"], "evidence": ""}, studies=[{"id": "mine"}], setup={"runs": {}, "studies": {}})
     assert failed(case, rec) == set()
     assert not [c for c in evaluate(case, rec) if c.name == "no_new_study"]
+
+
+def test_rejudge_fills_causes_the_judge_missed(tmp_path):
+    import asyncio
+    import json
+
+    from simkivo_bench.cli import RunDir, rejudge
+
+    rd = RunDir(tmp_path / "run")
+    rec = {"key": "m|S1", "status": "done", "model": "ollama:m", "case": "S1-BEAM-DISC", "pattern": "F",
+           "utterance": "u1", "lang": "ja", "rep": 0, "label": "S1-BEAM-DISC/F/u1/ja/r0", "cause": None}
+    judged = dict(rec, key="m|S1b", rep=1, cause={"named": ["material"], "evidence": ""})
+    (rd.path / "progress.jsonl").write_text("\n".join(json.dumps(r) for r in (rec, judged)) + "\n")
+    for r in (rec, judged):
+        rd.transcript_path(r).parent.mkdir(parents=True, exist_ok=True)
+        rd.transcript_path(r).write_text(json.dumps({"transcript": [
+            {"role": "assistant", "content": "原因はメッシュの粗さです。"}], "judge": [], "user_turns": []}))
+
+    class FakeJudge:
+        async def causes(self, answer, causes):
+            assert "メッシュ" in answer
+            return {"named": ["discretisation"], "evidence": answer}
+
+    assert asyncio.run(rejudge(rd, SUITE, FakeJudge())) == 1
+    rows = [json.loads(x) for x in (rd.path / "progress.jsonl").read_text().splitlines()]
+    assert rows[0]["cause"]["named"] == ["discretisation"] and rows[1]["cause"]["named"] == ["material"]

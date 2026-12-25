@@ -34,7 +34,7 @@ from simkivo_llm import allowed, current_mode
 
 from . import estimate
 from .checks import Check, as_dicts, evaluate, score
-from .harness import BenchEnv, Limits, ModelSpec, TrialSpec, run_trial
+from .harness import BenchEnv, Limits, ModelSpec, TrialSpec, answer_text, run_trial
 from .judge import DEFAULT_MODEL as DEFAULT_JUDGE
 from .judge import Judge
 from .report import write_bundle
@@ -306,10 +306,37 @@ async def run_bench(a) -> Path:
                  cost=act["cost_usd_by_provider"], paused=sorted(paused), pending=len(pending(rd)))
         estimate.log(bench_root, rd.path.name, "actual", {"session_started": est["session_started"], **act,
                                                          "predicted": pred})
+        if n := await rejudge(rd, suite, judge):
+            print(f"{n} causes judged again", flush=True)
         rebuild(rd, suite, "+".join(sorted({env.config.clusters[n].scheduler for n in pool})),
                 judge.describe(), oracle_data)
         await env.close()
     return rd.path
+
+
+async def rejudge(rd: RunDir, suite, judge: Judge) -> int:
+    """Scenario trials whose cause was not judged (the judge did not answer during the trial):
+    judged now from their transcript. The run must not be going on: progress.jsonl is rewritten."""
+    path = rd.path / "progress.jsonl"
+    if not path.exists():
+        return 0
+    out, n = [], 0
+    for line in path.read_text().splitlines():
+        t = json.loads(line)
+        case = suite.cases.get(t.get("case"))
+        if t.get("status", "done") == "done" and case and case.scenario and t.get("cause") is None \
+                and rd.transcript_path(t).exists():
+            answer = answer_text(json.loads(rd.transcript_path(t).read_text())["transcript"])
+            if answer:
+                try:
+                    t["cause"] = await judge.causes(answer, case.scenario.causes)
+                    n += 1
+                except Exception as e:  # noqa: BLE001 - stays unjudged (fails its cause check) until next time
+                    print(f"{t.get('key')}: cause still not judged ({type(e).__name__}: {e})", flush=True)
+        out.append(json.dumps(t, ensure_ascii=False))
+    if n:
+        path.write_text("\n".join(out) + "\n")
+    return n
 
 
 def rebuild(rd: RunDir, suite, scheduler: str | None = None, judge: dict | None = None,
@@ -428,6 +455,8 @@ def main(argv: list[str] | None = None) -> None:
     rk.add_argument("--cache", required=True)
     st = sub.add_parser("status")
     st.add_argument("dir")
+    rj = sub.add_parser("rejudge", help="judge the causes the judge could not judge during a run (run stopped)")
+    rj.add_argument("dir")
     rp = sub.add_parser("report", help="re-evaluate a run with the current checks and rewrite its report")
     rp.add_argument("dir")
     rp.add_argument("--no-pdf", action="store_true")
@@ -450,6 +479,10 @@ def main(argv: list[str] | None = None) -> None:
         status(RunDir(Path(a.dir)))
     elif a.cmd == "cache-import":
         cache_import(Path(a.data_dir), Path(a.cache), a.study, tuple(a.states.split(",")))
+    elif a.cmd == "rejudge":
+        rd = RunDir(Path(a.dir))
+        judge = Judge(rd.plan["judge"], cache=Path(a.data) / "judge-cache.json")
+        print(asyncio.run(rejudge(rd, load_suite(rd.plan["suite"]["id"]), judge)), "causes judged again")
     elif a.cmd == "cache-rekey":
         from simkivo_api.result_cache import ResultCache
         moved = ResultCache(Path(a.cache)).rekey()

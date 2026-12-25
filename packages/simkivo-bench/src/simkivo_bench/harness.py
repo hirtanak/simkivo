@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import os
 import re
 import time
@@ -30,6 +31,8 @@ from sqlalchemy import select
 
 from .judge import Judge
 from .schema import Case, Suite
+
+log = logging.getLogger(__name__)
 
 REPORT_SPEC = ToolSpec(
     "report_result",
@@ -227,6 +230,13 @@ def _facts(case: Case, lang: str) -> dict[str, str]:
     for m in case.dialogue.may_assume:
         out[m["key"]] = m.get("desc", m["key"])
     return out
+
+
+def answer_text(messages: list[dict]) -> str:
+    """What the model told the user, for judging the cause: every assistant text in order (the
+    diagnosis can come before the final answer, e.g. S7: the budget, then the lightest design)."""
+    return "\n\n---\n\n".join(m["content"].strip() for m in messages if m["role"] == "assistant"
+                                and (m.get("content") or "").strip())[-12000:]
 
 
 def _last_assistant(chat: ChatSession) -> str:
@@ -460,11 +470,11 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
     final = env.store.get(chat.id)
     runs = env.db.list(owner, None, 500)
     cause = None
-    # the diagnosis can come before the final answer (S7: the budget, then the lightest design)
-    if sc and (answer := "\n\n---\n\n".join(m["content"].strip() for m in final.messages if m["role"] == "assistant"
-                                            and (m.get("content") or "").strip())[-12000:]):
-        with contextlib.suppress(Exception):  # an unjudged answer fails its cause check
+    if sc and (answer := answer_text(final.messages)):
+        try:
             cause = await env.judge.causes(answer, sc.causes)
+        except Exception:
+            log.warning("trial %s: the cause was not judged", trial_id, exc_info=True)
     calls = env.llm_calls(chat.id)
     studies = _studies(env, owner)
     infra = infra_error(error) if end_reason in ("error", "harness error") else None

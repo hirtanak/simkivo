@@ -367,6 +367,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         app.state.autostop.start()
         app.state.monitor = ClusterMonitor(db, config, runner, broker, autostop=app.state.autostop,
                                            every_s=float(os.environ.get("SIMKIVO_MONITOR_SECONDS", "60")))
+        runner.placer.monitor = app.state.monitor  # cluster "auto" chooses from its readings
         if os.environ.get("SIMKIVO_MONITOR_SECONDS", "60") != "0" and not os.environ.get("PYTEST_CURRENT_TEST"):
             app.state.monitor.start()
         app.state.auth = Auth(db, load_secret(data_dir))

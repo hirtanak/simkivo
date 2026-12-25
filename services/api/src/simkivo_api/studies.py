@@ -40,6 +40,7 @@ from sqlalchemy import or_, select, update
 from . import suggest as suggest_mod
 from .analysis import OPS, constraint_margin, feasible, objective_value, pareto, rank, violations
 from .db import ChatSession, Database, Run, Study, StudyMember, Trial
+from .placement import is_auto
 from .products import PRODUCTS
 
 RANK = {"viewer": 1, "read": 1, "editor": 2, "edit": 2, "owner": 3}
@@ -695,6 +696,10 @@ class Studies:
         st = self.get(owner, study_id, "edit")
         planned = self.plan(owner, study_id, kind, {**spec, "include_baseline": include_baseline},
                             parent_trial_id)
+        placement = None
+        if is_auto(cluster):  # one cluster for the whole trial (one job array)
+            cluster, placement = self.runner.placer.choose(
+                owner, st.product, ntasks, cluster, count=len(planned["designs"]) + bool(include_baseline))
         spec = {**planned["spec"], "cluster": cluster, "ntasks": ntasks, "options": options or {}}
         self.runner.require_cluster(owner, cluster)
         self.runner.check_ranks(cluster, ntasks)
@@ -716,7 +721,7 @@ class Studies:
         runs = []
         # several designs on a scheduler with job arrays: one job, each design an element
         as_array = array and self.runner.uses_arrays(cluster, n + bool(include_baseline), ntasks)
-        links = {"study_id": study_id, "trial_id": trial.id, "start": not as_array}
+        links = {"study_id": study_id, "trial_id": trial.id, "start": not as_array, "placement": placement}
         if include_baseline:
             params, opts = resolve_design(self.db, owner, st.product, None, options, base,
                                           self._reader(owner))

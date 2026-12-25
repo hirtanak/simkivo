@@ -25,6 +25,7 @@ from sqlalchemy import select
 
 from .db import Database, Run
 from .events import Broker
+from .placement import Admission, Placer, is_auto
 from .products import PRODUCTS
 from .result_cache import ResultCache, case_key
 
@@ -94,6 +95,9 @@ class Runner:
         # results of identical cases reused instead of computed (off unless SIMKIVO_RESULT_CACHE)
         self.result_cache: ResultCache | None = ResultCache.from_env()
         self._cache_keys: dict[str, str] = {}  # run id -> its case key, until it is stored
+        # Simkivo's core limit per cluster (max_simkivo_cores) and the choice of cluster for "auto"
+        self.admission = Admission(db, config)
+        self.placer = Placer(self)
 
     # -- helpers -------------------------------------------------------------------------
 
@@ -128,6 +132,8 @@ class Runner:
     def _set(self, run_id: str, **fields) -> Run:
         run = self.db.update(run_id, **fields)
         self.broker.publish({"type": "run", "run": _public(run)})
+        if run.is_terminal:  # its ranks are free: runs waiting for Simkivo's limit look again
+            self.admission.notify()
         return run
 
     # -- lifecycle -----------------------------------------------------------------------
@@ -136,12 +142,14 @@ class Runner:
                ntasks: int = 4, label: str = "", study_id: str | None = None,
                trial_id: str | None = None, walltime: str | None = None,
                restart_of: str | None = None, restart_mode: str | None = None,
-               start: bool = True) -> Run:
+               start: bool = True, placement: dict | None = None) -> Run:
         """Validate and queue a run. Raises ValueError / pydantic.ValidationError. With
         start=False the run waits for start_array (several runs as one job array)."""
         p = PRODUCTS.get(product)
         if p is None:
             raise ValueError(f"unknown product {product!r} (known: {', '.join(PRODUCTS)})")
+        if is_auto(cluster):
+            cluster, placement = self.placer.choose(owner, product, ntasks, cluster)
         self.require_cluster(owner, cluster)
         if not 1 <= ntasks <= 4096:
             raise ValueError("ntasks must be between 1 and 4096")
@@ -157,7 +165,8 @@ class Runner:
             params=p.params.model_validate(params).model_dump(),
             options=p.options.model_validate(options).model_dump(),
             label=label or product, state="building", study_id=study_id, trial_id=trial_id,
-            walltime=walltime or None, restart_of=restart_of, restart_mode=restart_mode))
+            walltime=walltime or None, restart_of=restart_of, restart_mode=restart_mode,
+            placement=placement))
         if start:
             self.start(run)
         self.broker.publish({"type": "run", "run": _public(run)})
@@ -249,6 +258,8 @@ class Runner:
                 self._tasks[run.id] = asyncio.create_task(self._monitor_and_fetch(run.id))
             elif run.state == "building":
                 self._set(run.id, state="ERROR", error="interrupted before submission")
+            elif run.state == "QUEUED":  # waited for Simkivo's limit: built again and queued again
+                self.start(run)
             else:
                 names = " or ".join(f"{run.product}-{i}" for i in (run.id, run.trial_id) if i)
                 self._set(run.id, state="ERROR", error="interrupted during submission: if a job named "
@@ -278,6 +289,9 @@ class Runner:
             if self._cancelled(run_id):  # during the steps above; a cancelled build stops by itself
                 return
 
+            if not await self.admission.acquire(run.cluster, [run_id], run.ntasks, self._set, self._cancelled):
+                return
+            reserved = run.ntasks
             spec = JobSpec(name=f"{run.product}-{run_id}", workdir=workdir,
                            resources=Resources.spread(
                                run.ntasks, self.config.clusters[run.cluster].max_tasks_per_node,
@@ -286,8 +300,12 @@ class Runner:
             if self.config.clusters[run.cluster].provider != "onprem":
                 # submit() starts a stopped cloud cluster first, which can take minutes
                 self._set(run_id, state="CONFIGURING")
-            job = await cluster.submit(spec, inputs=inputs)
-            if await self._submitted(run_id, cluster, job.job_id, job.workdir):
+            try:
+                job = await cluster.submit(spec, inputs=inputs)
+                submitted = await self._submitted(run_id, cluster, job.job_id, job.workdir)
+            finally:
+                self.admission.release(run.cluster, reserved)
+            if submitted:
                 await self._monitor_and_fetch(run_id)
         except asyncio.CancelledError:
             raise
@@ -385,22 +403,33 @@ class Runner:
             archive = self.run_dir(run_ids[0]) / "cases.tar.gz"
             await asyncio.to_thread(_pack, archive, [inputs for _, inputs, _ in built])
             cfg = self.config.clusters[first.cluster]
+            ids = [rid for rid, _, _ in built]
+            parallel = await self.admission.acquire(first.cluster, ids, first.ntasks, self._set, self._cancelled)
+            if not parallel:
+                return
+            limit = cfg.array_max_parallel
+            if parallel < len(built):  # Simkivo's limit on the cluster lets only some run at once
+                limit = min(parallel, limit) if limit else parallel
             spec = JobSpec(name=f"{first.product}-{first.trial_id or first.id}",
                            resources=Resources.spread(first.ntasks, cfg.max_tasks_per_node,
                                                       walltime=first.walltime or product.walltime),
-                           commands=cmds, array_size=len(built),
-                           array_max_parallel=cfg.array_max_parallel)
+                           commands=cmds, array_size=len(built), array_max_parallel=limit)
             if cfg.provider != "onprem":
                 for rid, _, _ in built:
                     self._set(rid, state="CONFIGURING")
-            job = await cluster.submit(spec, inputs=archive)
-            archive.unlink(missing_ok=True)
-            for i, (rid, _, _) in enumerate(built):
-                element = cluster.adapter.array_element(job.job_id, i)
-                pending.remove(rid)
-                if not await self._submitted(rid, cluster, element, f"{job.workdir}/d{i}"):
-                    continue
-                self._tasks[rid] = asyncio.create_task(self._monitor_and_fetch(rid), name=f"run-{rid}")
+            try:
+                job = await cluster.submit(spec, inputs=archive)
+                archive.unlink(missing_ok=True)
+                for i, (rid, _, info) in enumerate(built):
+                    element = cluster.adapter.array_element(job.job_id, i)
+                    pending.remove(rid)
+                    # counted against Simkivo's limit up to the array's parallel elements
+                    self._set(rid, build_info={**info, "array": {"job": job.job_id, "parallel": limit}})
+                    if not await self._submitted(rid, cluster, element, f"{job.workdir}/d{i}"):
+                        continue
+                    self._tasks[rid] = asyncio.create_task(self._monitor_and_fetch(rid), name=f"run-{rid}")
+            finally:
+                self.admission.release(first.cluster, parallel * first.ntasks)
             log.info("job array %s: %d runs on %s", job.job_id, len(built), first.cluster)
         except asyncio.CancelledError:
             raise

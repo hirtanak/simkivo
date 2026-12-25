@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { pollWhileVisible, subscribe } from "./events";
 
 export type RunState =
-  | "building" | "submitting" | "PENDING" | "CONFIGURING" | "RUNNING" | "fetching"
+  | "building" | "submitting" | "QUEUED" | "PENDING" | "CONFIGURING" | "RUNNING" | "fetching"
   | "COMPLETED" | "FAILED" | "CANCELLED" | "ERROR";
 
 export interface Run {
@@ -35,6 +35,10 @@ export interface Run {
   restart_mode: "retry" | "resume" | null;
   /** while waiting: e.g. cloud nodes that fail to set up */
   notice?: string | null;
+  /** cluster "auto": how the cluster was chosen */
+  placement?: { requested: string; chosen: string;
+                candidates: Record<string, { fits_now: boolean; expected_s: number | null; free_ranks: number[] | null }>;
+                excluded: Record<string, string> } | null;
 }
 
 /** "none" = diagnostic (e.g. cell count): shown, never ranked or optimised */

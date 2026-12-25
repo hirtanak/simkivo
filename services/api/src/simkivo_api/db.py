@@ -47,7 +47,8 @@ class Run(Base):
     options: Mapped[dict] = mapped_column(JSON, default=dict)
     cluster: Mapped[str] = mapped_column(String(100))
     ntasks: Mapped[int] = mapped_column(Integer, default=4)
-    # building | submitting | PENDING | CONFIGURING | RUNNING | fetching | COMPLETED | FAILED ...
+    # building | submitting | QUEUED (Simkivo's limit) | PENDING | CONFIGURING | RUNNING | fetching |
+    # COMPLETED | FAILED ...
     state: Mapped[str] = mapped_column(String(20), default="building", index=True)
     job_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     workdir: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -71,6 +72,8 @@ class Run(Base):
     restart_mode: Mapped[str | None] = mapped_column(String(10), nullable=True)
     # shown while the run waits, e.g. cloud nodes whose software setup keeps failing
     notice: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # cluster "auto": how it was chosen ({requested, chosen, candidates, excluded}); None = named
+    placement: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     def to_dict(self) -> dict[str, Any]:
         return {c.name: getattr(self, c.name) for c in self.__table__.columns}

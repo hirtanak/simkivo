@@ -5,6 +5,8 @@ import type { RunState } from "@/lib/api";
 const MAP: Record<RunState, { label: string; color: string; icon: Icon }> = {
   building: { label: "Building case", color: "var(--status-neutral)", icon: "spin" },
   submitting: { label: "Submitting", color: "var(--status-neutral)", icon: "spin" },
+  // waits in Simkivo for the cluster's core limit (max_simkivo_cores); PENDING waits on the cluster
+  QUEUED: { label: "Waiting in Simkivo", color: "var(--status-neutral)", icon: "clock" },
   PENDING: { label: "Queued", color: "var(--status-neutral)", icon: "clock" },
   CONFIGURING: { label: "Starting nodes", color: "var(--status-warning)", icon: "clock" },
   RUNNING: { label: "Running", color: "var(--accent)", icon: "spin" },

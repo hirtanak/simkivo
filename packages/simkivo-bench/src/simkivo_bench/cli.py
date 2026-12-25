@@ -214,7 +214,8 @@ async def run_bench(a) -> Path:
         sel = {"cases": cases, "patterns": a.patterns.split(",") if a.patterns else None, "langs": langs,
                "utterances": a.utterances, "repeat": a.repeat}
         plan = {"created": _now(), "suite": {"id": suite.id, "version": suite.version, "hash": suite.content_hash},
-                "cluster": a.cluster, "models": models, "selection": sel, "judge": a.judge,
+                "cluster": a.cluster, "setup_cluster": a.setup_cluster, "models": models, "selection": sel,
+                "judge": a.judge,
                 "trials": plan_items(suite, models, cases, sel["patterns"], langs, a.utterances, a.repeat)}
         rd.save_plan(plan)
         cluster = a.cluster
@@ -241,6 +242,10 @@ async def run_bench(a) -> Path:
     data = Path(a.data)
     judge = Judge(plan.get("judge", a.judge), cache=data / "judge-cache.json")
     env = BenchEnv(data, a.clusters, judge)
+    pool = env.use_clusters(cluster)
+    # a scenario's runs made beforehand come from the result cache, which holds them for one cluster
+    setup_cluster = plan.get("setup_cluster") or pool[0]
+    env.monitor.start()
     oracle_file = data / f"oracle-{cluster}.json"
     oracle_data = json.loads(oracle_file.read_text()) if oracle_file.exists() else None
     if oracle_data is None:
@@ -266,7 +271,7 @@ async def run_bench(a) -> Path:
                          spent=round(rd.spent().get(s.model.kind, 0), 2), budget=budget[s.model.kind])
                 return
             for attempt in range(RETRIES + 1):
-                rec = await run_trial(env, suite, s, cluster, limits)
+                rec = await run_trial(env, suite, s, cluster, limits, setup_cluster=setup_cluster)
                 rec |= {"domain": s.case.domain, "session": est["session_started"]}
                 if rec["status"] == "done":
                     try:
@@ -301,7 +306,8 @@ async def run_bench(a) -> Path:
                  cost=act["cost_usd_by_provider"], paused=sorted(paused), pending=len(pending(rd)))
         estimate.log(bench_root, rd.path.name, "actual", {"session_started": est["session_started"], **act,
                                                          "predicted": pred})
-        rebuild(rd, suite, env.config.clusters[cluster].scheduler, judge.describe(), oracle_data)
+        rebuild(rd, suite, "+".join(sorted({env.config.clusters[n].scheduler for n in pool})),
+                judge.describe(), oracle_data)
         await env.close()
     return rd.path
 
@@ -384,8 +390,12 @@ def main(argv: list[str] | None = None) -> None:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--suite", default="core")
     common.add_argument("--cases", help="comma-separated case ids (default: all)")
-    common.add_argument("--cluster", default="dev-slurm")
-    common.add_argument("--clusters", help="clusters.yaml (default: SIMKIVO_CLUSTERS or examples/)")
+    common.add_argument("--cluster", default="dev-slurm",
+                        help="a cluster, or auto / auto:a,b: the models may use those clusters and 'auto'")
+    common.add_argument("--clusters", help="clusters.yaml, several comma-separated are merged "
+                        "(default: SIMKIVO_CLUSTERS or examples/)")
+    common.add_argument("--setup-cluster", help="where a scenario's runs made beforehand go (where the "
+                        "result cache holds them; default: the first of --cluster)")
     common.add_argument("--data", default=os.environ.get("SIMKIVO_BENCH_DATA", "var/bench/data"))
     common.add_argument("--judge", default=DEFAULT_JUDGE,
                         help="Ollama model, or anthropic:<model> (default %(default)s)")

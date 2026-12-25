@@ -21,7 +21,9 @@ start_one() {  # name port dir command...
   if [ -n "$(pid_on "$port")" ]; then echo "$name already running (:$port)"; return; fi
   # new session (setsid via perl, macOS has no setsid(1)): the service must not share a process
   # group with whatever started it, or stopping that terminal / tool stops the service too
-  (cd "$dir" && nohup perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!"' "$@" \
+  # SIGHUP is ignored here instead of with nohup(1): in a LaunchDaemon nohup exits with
+  # "can't detach from console" and the service never starts
+  (cd "$dir" && perl -MPOSIX -e '$SIG{HUP} = "IGNORE"; POSIX::setsid(); exec @ARGV or die "exec: $!"' "$@" \
      >> "$VAR/$name.log" 2>&1 < /dev/null &)
   for _ in $(seq 1 30); do [ -n "$(pid_on "$port")" ] && break; sleep 1; done
   if [ -n "$(pid_on "$port")" ]; then echo "$name started (:$port, log var/$name.log)"

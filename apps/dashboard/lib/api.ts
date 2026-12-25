@@ -38,7 +38,9 @@ export interface Run {
   /** cluster "auto": how the cluster was chosen */
   placement?: { requested: string; chosen: string;
                 candidates: Record<string, { fits_now: boolean; expected_s: number | null; free_ranks: number[] | null }>;
-                excluded: Record<string, string> } | null;
+                excluded: Record<string, string>;
+                /** moved once because it waited: from which cluster, after how long */
+                moved?: { from: string; at: string; waited_s: number } } | null;
 }
 
 /** "none" = diagnostic (e.g. cell count): shown, never ranked or optimised */

@@ -163,6 +163,11 @@ class ClusterMonitor:
             await asyncio.gather(*(self._safe(n) for n in names))
             for gone in set(self.states) - set(names):  # removed on the Clusters page
                 self.states.pop(gone, None)
+            try:  # runs placed by "auto" that wait too long, with the readings just taken
+                for m in await self.runner.move_waiting():
+                    self._event(m["from"], "moved", {"run_id": m["run_id"], "to": m["to"]})
+            except Exception:
+                log.warning("moving waiting runs failed", exc_info=True)
             self._prune()
             await asyncio.sleep(self.every_s)
 

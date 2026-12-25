@@ -171,3 +171,78 @@ def test_create_with_auto_records_the_placement(make_client):
         rid = client.post("/api/runs", json={"product": "crashbox", "cluster": "auto"}).json()["id"]
         r = wait_state(client, rid, DONE)
         assert r["cluster"] == "dev" and r["placement"]["requested"] == "auto" and r["placement"]["chosen"] == "dev"
+
+
+# --- moving runs that wait -----------------------------------------------------------------
+
+def test_a_waiting_auto_run_moves_once(make_client):
+    client, fake = make_client(FIXTURES / "crashbox")
+    gate = threading.Event()
+    statuses = {}
+
+    async def wait(job_id, poll=5.0, timeout=None, on_change=None, **_):
+        on_change(JobStatus(job_id=job_id, state=JobState.PENDING))
+        while not gate.is_set():
+            await asyncio.sleep(0.05)
+        return JobStatus(job_id=job_id, state=JobState.COMPLETED, raw_state="COMPLETED")
+
+    async def status(job_id):
+        return JobStatus(job_id=job_id, state=statuses.get(job_id, JobState.PENDING))
+
+    fake.wait, fake.status = wait, status
+    with client:
+        runner = client.app.state.runner
+        cfg = client.app.state.config
+        cfg.clusters["dev2"] = cfg.clusters["dev"].model_copy()
+        runner.placer.monitor = _Monitor({"dev": _st("dev", [8]), "dev2": _st("dev2", [0])})
+        rid = client.post("/api/runs", json={"product": "crashbox", "cluster": "auto"}).json()["id"]
+        r = _until(client, rid, "PENDING")
+        assert r["cluster"] == "dev"
+        runner.move_after_s = 0.01
+        time.sleep(0.05)
+        # dev is full now, dev2 has room
+        runner.placer.monitor = _Monitor({"dev": _st("dev", [0]), "dev2": _st("dev2", [8])})
+        moved = client.portal.call(runner.move_waiting)
+        assert moved == [{"run_id": rid, "from": "dev", "to": "dev2"}]
+        assert fake.cancelled == ["42"]
+        r = _until(client, rid, "PENDING")
+        assert r["cluster"] == "dev2" and r["placement"]["moved"]["from"] == "dev" and len(fake.submitted) == 2
+        # once only
+        runner.placer.monitor = _Monitor({"dev": _st("dev", [8]), "dev2": _st("dev2", [0])})
+        assert client.portal.call(runner.move_waiting) == []
+        gate.set()
+        assert wait_state(client, rid, DONE)["state"] == "COMPLETED"
+
+
+def test_a_started_or_named_run_does_not_move(make_client):
+    client, fake = make_client(FIXTURES / "crashbox")
+    gate = threading.Event()
+
+    async def wait(job_id, poll=5.0, timeout=None, on_change=None, **_):
+        on_change(JobStatus(job_id=job_id, state=JobState.PENDING))
+        while not gate.is_set():
+            await asyncio.sleep(0.05)
+        return JobStatus(job_id=job_id, state=JobState.COMPLETED, raw_state="COMPLETED")
+
+    async def status(job_id):
+        return JobStatus(job_id=job_id, state=JobState.RUNNING)  # started meanwhile
+
+    fake.wait, fake.status = wait, status
+    with client:
+        runner = client.app.state.runner
+        cfg = client.app.state.config
+        cfg.clusters["dev2"] = cfg.clusters["dev"].model_copy()
+        runner.placer.monitor = _Monitor({"dev": _st("dev", [8]), "dev2": _st("dev2", [0])})
+        auto = client.post("/api/runs", json={"product": "crashbox", "cluster": "auto"}).json()["id"]
+        named = client.post("/api/runs", json={"product": "crashbox", "cluster": "dev",
+                                               "params": {"thickness": 2.0}}).json()["id"]
+        _until(client, auto, "PENDING")
+        _until(client, named, "PENDING")
+        runner.move_after_s = 0.01
+        time.sleep(0.05)
+        runner.placer.monitor = _Monitor({"dev": _st("dev", [0]), "dev2": _st("dev2", [8])})
+        assert client.portal.call(runner.move_waiting) == []
+        assert fake.cancelled == []
+        gate.set()
+        wait_state(client, auto, DONE)
+        wait_state(client, named, DONE)

@@ -139,6 +139,7 @@ export default function RunDetailView() {
           {" "}({Object.entries(run.placement.candidates).map(([n, c]) =>
             `${n}: ${c.fits_now ? "could start" : "would wait"}${c.expected_s != null ? `, ~${Math.round(c.expected_s / 60)} min` : ""}`).join("; ")}
           {Object.keys(run.placement.excluded).length > 0 && `; not possible: ${Object.entries(run.placement.excluded).map(([n, w]) => `${n} (${w})`).join(", ")}`})
+          {run.placement.moved && <> · moved from <b>{run.placement.moved.from}</b> after waiting {Math.round(run.placement.moved.waited_s / 60)} min</>}
         </p>)}
       {run.error && run.state !== "COMPLETED" && <pre className="card error">{run.error}</pre>}
 

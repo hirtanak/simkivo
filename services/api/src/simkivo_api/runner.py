@@ -98,6 +98,9 @@ class Runner:
         # Simkivo's core limit per cluster (max_simkivo_cores) and the choice of cluster for "auto"
         self.admission = Admission(db, config)
         self.placer = Placer(self)
+        # a run placed by "auto" that has not started after this long moves once to a cluster
+        # that can start it now (0 = never)
+        self.move_after_s = 600.0
 
     # -- helpers -------------------------------------------------------------------------
 
@@ -698,6 +701,57 @@ class Runner:
         self._tasks[run_id] = asyncio.create_task(self._monitor_and_fetch(run_id, gone_after=0.0),
                                                   name=f"run-{run_id}")
         return run
+
+    async def move_waiting(self) -> list[dict]:
+        """Runs placed by "auto" that still wait (QUEUED in Simkivo or PENDING on the cluster)
+        after move_after_s go, once, to a cluster that can start them now: the job is cancelled
+        and the case built and submitted again there. Runs of a job array stay (one job)."""
+        if not self.move_after_s:
+            return []
+        moved, now = [], datetime.now(UTC)
+        in_arrays = {rid for ids in self._arrays.values() for rid in ids}
+        for r in self.db.active():
+            pl = r.placement
+            if not pl or pl.get("moved") or r.state not in ("QUEUED", "PENDING") or r.id in in_arrays \
+                    or (r.build_info or {}).get("array"):
+                continue
+            created = r.created_at if r.created_at.tzinfo else r.created_at.replace(tzinfo=UTC)
+            waited = (now - created).total_seconds()
+            if waited < self.move_after_s:
+                continue
+            try:
+                name, new = self.placer.choose(r.owner_id, r.product, r.ntasks, pl["requested"])
+            except ValueError:
+                continue
+            if name == r.cluster or not new["candidates"][name]["fits_now"]:
+                continue
+            old = self.cluster(r.cluster)
+            if r.job_id:
+                try:  # it may have started since the last poll
+                    still = (await old.status(r.job_id)).state == JobState.PENDING
+                except Exception:
+                    log.info("run %s: job state unknown, not moved", r.id, exc_info=True)
+                    still = False
+                if not still:
+                    continue
+            task = self._tasks.pop(r.id, None)
+            if task is not None:
+                task.cancel()
+            if r.job_id:
+                try:
+                    await old.cancel(r.job_id)
+                except Exception:
+                    log.warning("run %s: job %s not cancelled, not moved", r.id, r.job_id, exc_info=True)
+                    self._tasks[r.id] = asyncio.create_task(self._monitor_and_fetch(r.id), name=f"run-{r.id}")
+                    continue
+            record = {**new, "moved": {"from": r.cluster, "job": r.job_id, "at": now.isoformat(),
+                                       "waited_s": round(waited)}}
+            log.info("run %s: moved from %s to %s after %d s", r.id, r.cluster, name, waited)
+            run = self._set(r.id, cluster=name, job_id=None, workdir=None, state="building", notice=None,
+                            placement=record)
+            self.start(run)
+            moved.append({"run_id": r.id, "from": record["moved"]["from"], "to": name})
+        return moved
 
     async def cancel(self, run_id: str) -> Run:
         run = self.db.get(run_id)

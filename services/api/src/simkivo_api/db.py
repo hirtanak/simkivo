@@ -349,7 +349,7 @@ class ClusterEvent(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
     cluster: Mapped[str] = mapped_column(String(64), index=True)
-    kind: Mapped[str] = mapped_column(String(20))  # first_reading | status | nodes | solvers
+    kind: Mapped[str] = mapped_column(String(20))  # first_reading | status | nodes | solvers | moved
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
 
     def to_dict(self) -> dict[str, Any]:

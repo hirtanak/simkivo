@@ -43,6 +43,7 @@ from . import logs
 from .analysis import change_pct, feasible, pareto, rank, verdict, violations
 from .db import ChatSession, ChatStore, LlmUsage, Run, Study
 from .events import Broker
+from .placement import AUTO, is_auto
 from .products import PRODUCTS
 from .runner import Runner, _public
 from .studies import MAX_TRIAL as MAX_STUDY
@@ -214,7 +215,9 @@ class Toolbox:
         self.chat_id = chat.id if chat else None
         self.study_id = chat.study_id if chat else None
         products = list(PRODUCTS)
-        clusters = runner.clusters_for(owner)
+        # "auto": Simkivo chooses the cluster that can finish soonest (placement.Placer)
+        usable = runner.clusters_for(owner)
+        clusters = [*usable, AUTO] if usable else []
         params_any = {"type": "object", "description": "parameter values; omitted keys keep defaults"}
         self.tools: dict[str, ChatTool] = {t.spec.name: t for t in [
             ChatTool(ToolSpec("get_product", "Parameter schema, solver options and KPI meaning of a product.",
@@ -281,6 +284,12 @@ class Toolbox:
                       "ntasks": {"type": "integer", "minimum": 1, "maximum": 512},
                       "label": {"type": "string", "description": "short name shown in the dashboard"}},
                      ["product", "cluster", "label"])), self.submit_run, needs_approval=True),
+            ChatTool(ToolSpec(
+                "cluster_status",
+                "What each cluster can take now: usable nodes, free CPUs and MPI ranks, jobs waiting in "
+                "its queue, installed solvers, and Simkivo's own limit and ranks in use there. Use it to "
+                "choose a cluster, or pass cluster 'auto' to let Simkivo choose.",
+                _obj({}, [])), self.cluster_status),
             ChatTool(ToolSpec(
                 "wait_for_runs",
                 "Wait until the given runs finish (or the timeout passes) and return their KPIs.",
@@ -884,6 +893,27 @@ class Toolbox:
         run = await self.runner.cancel(self._run_to_change(run_id).id)
         return {"run_id": run.id, "state": run.state}
 
+    def _place(self, a: dict, product: str, count: int = 1) -> tuple[str, dict | None]:
+        """The cluster a call names, or the one "auto" chooses now (chosen again when it runs)."""
+        cluster = a.get("cluster", "")
+        if is_auto(cluster):
+            return self.runner.placer.choose(self.owner, product, a.get("ntasks", 4), cluster, count)
+        return cluster, None
+
+    async def cluster_status(self) -> dict:
+        mon = self.runner.placer.monitor
+        out = []
+        for name in self.runner.clusters_for(self.owner):
+            st = mon.state(name).to_dict() if mon else {"name": name, "status": "unknown"}
+            st = {k: st.get(k) for k in ("name", "status", "error", "nodes_up", "nodes_total", "cpus_free",
+                                         "cpus_total", "free_ranks", "pending_jobs", "solvers", "checked_at")}
+            st["max_ranks_per_node"] = self.runner.config.clusters[name].max_tasks_per_node
+            st["simkivo_limit"] = self.runner.admission.limit(name)
+            st["simkivo_ranks_in_use"] = self.runner.admission.used(name)
+            out.append(st)
+        return {"clusters": out, "hint": "cluster 'auto' in submit_run / create_trial chooses the cluster "
+                                         "that can finish soonest from these readings"}
+
     def preview(self, call: ToolCall) -> dict:
         """What the approval card shows: the resolved spec, not the model's raw arguments."""
         a = call.arguments
@@ -891,8 +921,9 @@ class Toolbox:
             try:
                 params, options = self._resolve(a["product"], a.get("params"), a.get("options"),
                                                 a.get("base_run_id"))
-                self.runner.require_cluster(self.owner, a.get("cluster", ""))
-                self.runner.check_ranks(a["cluster"], a.get("ntasks", 4))
+                cluster, placement = self._place(a, a["product"])
+                self.runner.require_cluster(self.owner, cluster)
+                self.runner.check_ranks(cluster, a.get("ntasks", 4))
             except (ValidationError, ValueError) as e:
                 return {"error": str(e)}
             base = self._run(a["base_run_id"]) if a.get("base_run_id") else None
@@ -900,7 +931,7 @@ class Toolbox:
             ref = base.params if base else PRODUCTS[a["product"]].params().model_dump()
             changed = {k: v for k, v in params.items() if ref.get(k) != v}
             return {"action": "Submit run", "product": a["product"], "label": a.get("label"),
-                    "cluster": a["cluster"], "ntasks": a.get("ntasks", 4),
+                    "cluster": cluster, "ntasks": a.get("ntasks", 4), **_placement_note(placement),
                     "base_run": base.label if base else None, "changed_params": changed,
                     "params": params, "options": options}
         if call.name in ("submit_study", "create_trial"):
@@ -916,17 +947,18 @@ class Toolbox:
                     planned = self.studies.plan(self.owner, study.id, a["kind"], a["spec"],
                                                 a.get("parent_trial_id"))
                     patches, spec = planned["designs"], planned["spec"]
-                self.runner.require_cluster(self.owner, a.get("cluster", ""))
-                self.runner.check_ranks(a["cluster"], a.get("ntasks", 4))
+                n = len(patches) + bool(a.get("include_baseline"))
+                cluster, placement = self._place(a, study.product if study else a["product"], n)
+                self.runner.require_cluster(self.owner, cluster)
+                self.runner.check_ranks(cluster, a.get("ntasks", 4))
             except (ValidationError, ValueError, KeyError) as e:
                 return {"error": str(e)}
-            n = len(patches) + bool(a.get("include_baseline"))
             if study is not None:  # an existing study: the trial must fit its budget
-                est = self.studies.check_budget(self.owner, study, a["cluster"], a.get("ntasks", 4),
+                est = self.studies.check_budget(self.owner, study, cluster, a.get("ntasks", 4),
                                                 n, raise_error=False)
             else:
                 est = {"cost_usd": None, "ok": True, "problems": [], **self.studies.estimate(
-                    self.owner, a["product"], a["cluster"], a.get("ntasks", 4))}
+                    self.owner, a["product"], cluster, a.get("ntasks", 4))}
                 est["cost_usd"] = round(est["cost_usd"] * n, 2) if est["cost_usd"] is not None else None
             if not est["ok"]:
                 return {"error": "; ".join(est["problems"]) + ". Ask the user to raise the budget."}
@@ -937,7 +969,7 @@ class Toolbox:
                     "study": study.name if study else f"{a['label_prefix']} (new study)",
                     "label": study.name if study else a["label_prefix"],
                     "kind": a.get("kind") or ("manual" if a.get("designs") else "doe"),
-                    "cluster": a["cluster"], "ntasks": a.get("ntasks", 4),
+                    "cluster": cluster, "ntasks": a.get("ntasks", 4), **_placement_note(placement),
                     "base_run": base.label if base else None,
                     "count": len(patches) + bool(a.get("include_baseline")),
                     "include_baseline": bool(a.get("include_baseline")),
@@ -1019,6 +1051,8 @@ Products:
 
 Clusters:
 {clusters}
+- auto: Simkivo chooses the cluster that can finish soonest (free ranks, queue, earlier run times);
+  cluster_status shows what each cluster can take now
 
 How to work:
 - Use tools for every fact about runs and parameters; never invent run ids, parameters or KPIs.
@@ -1406,3 +1440,16 @@ class ChatService:
             t.cancel()
         for p in self._providers.values():
             await p.aclose()
+
+
+def _placement_note(placement: dict | None) -> dict:
+    """For the approval card: why "auto" chose the cluster."""
+    if not placement:
+        return {}
+    c = placement["candidates"][placement["chosen"]]
+    why = ("can start now" if c["fits_now"] else "waits for free ranks") + (
+        f", expected {round(c['expected_s'] / 60)} min" if c.get("expected_s") is not None else "")
+    others = [n for n in placement["candidates"] if n != placement["chosen"]]
+    return {"placement": f"auto: {placement['chosen']} ({why})" + (f"; also possible: {', '.join(others)}" if others else "")
+            + "; chosen again from the latest readings when it is submitted"}
+

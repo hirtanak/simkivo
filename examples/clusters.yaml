@@ -7,6 +7,8 @@ clusters:
                 key_file: ~/.ssh/simkivo_dev, strict_host_key: false}
     workdir_root: ~/simkivo-jobs
     defaults: {queue: debug, walltime: "00:30:00"}
+    # the containers share the machine that runs Simkivo: at most 8 of its cores for runs
+    max_simkivo_cores: 8
 
   dev-pbs:
     description: local Docker OpenPBS (infra/dev-cluster)
@@ -15,6 +17,7 @@ clusters:
                 key_file: ~/.ssh/simkivo_dev, strict_host_key: false}
     workdir_root: ~/simkivo-jobs
     defaults: {queue: debug, walltime: "00:30:00"}
+    max_simkivo_cores: 4
 
   # --- real clusters (uncomment and edit) -------------------------------------------------
   # Onboarding: add the entry -> `simkivo deploy-solvers NAME [--opencourant]` -> `simkivo check NAME`

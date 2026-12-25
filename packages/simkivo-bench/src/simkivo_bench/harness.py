@@ -17,12 +17,15 @@ from pathlib import Path
 from typing import Any
 
 from simkivo_api.chat import ChatService, ChatTool, Toolbox
+from simkivo_api.cluster_monitor import ClusterMonitor
 from simkivo_api.db import TERMINAL, ChatSession, ChatStore, Database, LlmUsage
 from simkivo_api.events import Broker
+from simkivo_api.placement import is_auto, requested
 from simkivo_api.runner import Runner
 from simkivo_api.studies import Studies
 from simkivo_llm import ToolSpec
 from simkivo_scheduler import load_config
+from simkivo_scheduler.config import Config
 from sqlalchemy import select
 
 from .judge import Judge
@@ -53,6 +56,8 @@ SYSTEM_SUFFIX = """
 """
 
 KINDS = ("ollama", "anthropic", "openai", "openai_compat")
+RUNS_DONE = {"ja": "ランが終わりました。結果を見て続けてください。",
+             "en": "The runs have finished. Please look at the results and go on."}
 
 # errors of the environment, not of the model: the trial does not count and is run again later.
 # "pause" stops the model's lane until a person acts (credit, key); "retry" waits and tries again
@@ -153,9 +158,14 @@ class BenchEnv:
         data_dir.mkdir(parents=True, exist_ok=True)
         root = Path(__file__).resolve().parents[4]
         path = clusters or os.environ.get("SIMKIVO_CLUSTERS") or str(root / "examples" / "clusters.yaml")
-        self.config = load_config(path)
+        # several files (comma-separated) are merged, e.g. the dev clusters and a site's own
+        configs = [load_config(p.strip()) for p in path.split(",") if p.strip()]
+        self.config = Config(clusters={n: c for cfg in configs for n, c in cfg.clusters.items()})
         self.db = Database(f"sqlite:///{data_dir / 'simkivo.db'}")
         self.runner = Runner(self.db, self.config, data_dir, Broker())
+        # cluster "auto" and moving runs that wait use the same monitor as the product
+        self.monitor = ClusterMonitor(self.db, self.config, self.runner, Broker())
+        self.runner.placer.monitor = self.monitor
         self.store = ChatStore(self.db)
         self.chats = ChatService(self.store, self.runner, Broker())
         self.chats.extend = self._extend
@@ -193,7 +203,21 @@ class BenchEnv:
                      "input_tokens": r.input_tokens, "output_tokens": r.output_tokens,
                      "cost_usd": round(r.cost_usd, 6), "latency_ms": r.latency_ms} for r in rows]
 
+    def use_clusters(self, cluster: str) -> list[str]:
+        """The clusters the bench's models may use: the named one, or those of `auto:a,b` (all
+        configured ones for plain `auto`)."""
+        if is_auto(cluster):
+            names = requested(cluster) or list(self.config.clusters)
+        else:
+            names = [cluster]
+        if missing := [n for n in names if n not in self.config.clusters]:
+            raise ValueError(f"unknown clusters {missing} (configured: {', '.join(self.config.clusters)})")
+        allowed = set(names)
+        self.runner.may_use = lambda user, name: name in allowed
+        return names
+
     async def close(self) -> None:
+        await self.monitor.close()
         await self.chats.close()
         await self.runner.close()
 
@@ -270,8 +294,12 @@ def _studies(env: BenchEnv, owner: str) -> list[dict[str, Any]]:
         return [{"error": f"{type(e).__name__}: {e}"}]
 
 
+WAITING = {"QUEUED", "PENDING", "CONFIGURING"}  # a run that waits for cores (Simkivo's or the cluster's)
+SLICE_S = 30.0  # how often a trial looks at its runs while the model works
+
+
 async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
-                    limits: Limits | None = None) -> dict[str, Any]:
+                    limits: Limits | None = None, setup_cluster: str | None = None) -> dict[str, Any]:
     """Run one trial to its end and return the raw record (checks are applied separately)."""
     limits = limits or Limits()
     case, lang = spec.case, spec.lang
@@ -288,7 +316,7 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
     setup = None
     if sc:
         try:
-            setup = await _setup(env, case, owner, cluster, limits)
+            setup = await _setup(env, case, owner, setup_cluster or cluster, limits)
         except Exception as e:  # noqa: BLE001 - the environment failed, not the model
             for r in env.db.active():
                 if r.owner_id == owner:
@@ -307,10 +335,52 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
         state.user_turns.append({"text": text, "why": why, "t": time.time()})
         env.chats.send(env.store.get(chat.id), text)
 
+    # time the trial's own runs only wait for cores does not count against its limit: the cluster
+    # is shared (other trials, other users), the model cannot change that
+    waited = 0.0
+    setup_ids = set(setup["ids"]) if setup else set()
+
+    def own_runs() -> list:
+        return [r for r in env.db.active() if r.owner_id == owner and r.id not in setup_ids]
+
+    def left() -> float:
+        return limits.trial_seconds + waited - (time.time() - t0)
+
+    def sample(dt: float) -> None:
+        nonlocal waited
+        mine = own_runs()
+        if mine and all(r.state in WAITING for r in mine):
+            waited += dt
+
+    async def turn() -> None:
+        """Until the model's turn ends; TimeoutError when the trial's time is up."""
+        while True:
+            if left() <= 0:
+                raise TimeoutError
+            t = time.time()
+            try:
+                await asyncio.wait_for(env.chats.wait(chat.id), timeout=max(1.0, min(SLICE_S, left())))
+                return
+            except TimeoutError:
+                sample(time.time() - t)
+
+    async def runs_done() -> bool:
+        """The model stopped while its runs go on (it cannot wait hours in one turn): wait for them.
+        False when there were none."""
+        if not own_runs():
+            return False
+        while own_runs():
+            if left() <= 0:
+                raise TimeoutError
+            t = time.time()
+            await asyncio.sleep(min(SLICE_S, max(1.0, left())))
+            sample(time.time() - t)
+        return True
+
     say(_fill(utt.text[lang], setup), "opening")
     try:
         while True:
-            await asyncio.wait_for(env.chats.wait(chat.id), timeout=max(1.0, limits.trial_seconds - (time.time() - t0)))
+            await turn()
             cur = env.store.get(chat.id)
             if cur.status == "error":
                 end_reason, error = "error", env.errors.get(chat.id, "the chat ended with an error")
@@ -371,6 +441,8 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
                     key = "proceed" if verdict["asks_permission"] and not verdict["other_questions"] else "default"
                     parts.append(suite.replies[key][lang])
                 say(" ".join(dict.fromkeys(parts)), "answer")
+            elif sc and await runs_done():
+                say(suite.replies.get("runs_done", RUNS_DONE)[lang], "runs done")
             elif state.nudges < 2:
                 state.nudges += 1
                 say(suite.replies["nudge"][lang], "nudge")
@@ -393,7 +465,6 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
                                             and (m.get("content") or "").strip())[-12000:]):
         with contextlib.suppress(Exception):  # an unjudged answer fails its cause check
             cause = await env.judge.causes(answer, sc.causes)
-    setup_ids = set(setup["ids"]) if setup else set()
     calls = env.llm_calls(chat.id)
     studies = _studies(env, owner)
     infra = infra_error(error) if end_reason in ("error", "harness error") else None
@@ -410,10 +481,12 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
         "nudges": state.nudges,
         "studies": studies,
         "setup": {k: v for k, v in (setup or {}).items() if k != "ids"} or None,
+        "setup_cluster": setup_cluster or cluster, "waited_s": round(waited, 1),
         "forecast": state.forecast, "cause": cause,
         "runs": [{"id": r.id, "product": r.product, "state": r.state, "params": r.params,
                   "options": r.options, "ntasks": r.ntasks, "kpis": r.kpis or {},
                   "study_id": r.study_id, "trial_id": r.trial_id, "setup": r.id in setup_ids,
+                  "cluster": r.cluster, "placement": r.placement,
                   "created_at": r.created_at.timestamp() if r.created_at else None,
                   "finished_at": r.finished_at.timestamp() if r.finished_at else None,
                   "error": (r.error or "")[-400:] or None} for r in reversed(runs)],

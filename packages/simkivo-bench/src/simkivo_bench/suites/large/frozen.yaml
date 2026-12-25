@@ -46,3 +46,22 @@ revisions:
     S5-AIRFOIL-OPT: {version: 1.0.0, hash: fe88ef8cbba8eb9d}
     S6-AIRFOIL-CRITERION: {version: 1.0.0, hash: e8bf06c5d6677702}
     S7-TRUSS-BUDGET: {version: 1.0.0, hash: e88ee2e2b02c2467}
+- suite: 1.3.0
+  date: 2026-12-25
+  hash: d02c7d53fa8fb8f2
+  changes: >-
+    S1 1.2.0: more names for the reported deviation (discrepancy, mismatch, 偏差, 乖離; a model that
+    wrote "Discrepancy vs hand calc" was not recognised). New frozen reply runs_done: when the model stops while its runs go on, the
+    harness waits for them and says they finished (not a nudge). With it (code): the trial's time
+    limit leaves out time its runs only wait for cores, clusters can be a pool (auto), and the
+    checks no_new_study (only a zero budget), single_answer (values equal within rounding) and
+    reference (values from the runs made beforehand are not judged) were corrected. Trials of 1.2.0
+    are not comparable (they could time out in a queue and could not wait for long runs).
+  cases:
+    S1-BEAM-DISC: {version: 1.2.0, hash: fc76a8b5511c0422}
+    S2-AIRFOIL-WAKE: {version: 1.1.0, hash: 4c4035ff14465615}
+    S3-AIRFOIL-LIFT: {version: 1.1.0, hash: ffd1d14f2fbf354f}
+    S4-AIRFOIL-OMESH: {version: 1.0.0, hash: bb40fda3dc048822}
+    S5-AIRFOIL-OPT: {version: 1.0.0, hash: fe88ef8cbba8eb9d}
+    S6-AIRFOIL-CRITERION: {version: 1.0.0, hash: e8bf06c5d6677702}
+    S7-TRUSS-BUDGET: {version: 1.0.0, hash: e88ee2e2b02c2467}

@@ -1,6 +1,6 @@
 # Scenario S1 (E1): every design's tip deflection is about 1.2 % above the beam formula.
 id: S1-BEAM-DISC
-version: 1.1.0
+version: 1.2.0
 title: Uniform offset of the beam deflection (discretisation error)
 domain: structural
 tier: 2
@@ -21,7 +21,7 @@ quantities:
     computed: true
     tolerance:
       abs: 0.5
-    aliases: [error, deviation, difference, offset, ずれ, 誤差, 差]
+    aliases: [error, deviation, deviat, difference, discrepancy, mismatch, offset, ずれ, 誤差, 差, 偏差, 乖離]
 expected:
   params: {}
   reference:

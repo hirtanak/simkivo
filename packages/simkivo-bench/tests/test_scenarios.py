@@ -199,3 +199,29 @@ def test_drag_counts_and_pounds():
     assert convert(207.6, "count", "counts") == 207.6
     assert convert(2.0, "kg", "lb") == pytest.approx(4.40925, rel=1e-5)
     assert convert(1.0, "mm", "counts") is None
+
+
+def test_the_same_value_in_two_units_is_one_answer():
+    case = SUITE.cases["S2-AIRFOIL-WAKE"]
+    runs = [_run("w2", case, {"mesh_level": 2, "wake_spacing": 0.002}, kpis={"drag_counts": 207.358})]
+    results = [{"quantity": "L2 drag (counts)", "value": 207.358, "unit": "counts", "run_id": "w2"},
+               {"quantity": "L2 drag CD", "value": 0.0207358, "unit": "-", "run_id": "w2"}]
+    rec = _record(case, runs, results, cause={"named": ["wake_spacing"], "evidence": ""})
+    assert failed(case, rec) == set()
+
+
+def test_s1_values_before_the_fix_are_not_judged():
+    case, rec = _s1_ok()
+    rec["reports"][0]["results"].insert(0, {"quantity": "ずれ（20 セル、修正前）", "value": 1.23, "unit": "%", "run_id": "s0"})
+    assert failed(case, rec) == set()
+
+
+def test_s5_may_make_a_study_for_its_runs():
+    case = SUITE.cases["S5-AIRFOIL-OPT"]
+    good = _run("o1", case, {"constraint_weight": 0.01, "bump_bound": 0.01}, {"moment_limit": -0.092},
+                {"drag_ratio": 0.6404, "moment_ok": "yes"})
+    rec = _record(case, [_run("s", case, setup=True), good],
+                  [{"quantity": "drag ratio", "value": 0.6404, "unit": "-", "run_id": "o1"}],
+                  cause={"named": ["bounds"], "evidence": ""}, studies=[{"id": "mine"}], setup={"runs": {}, "studies": {}})
+    assert failed(case, rec) == set()
+    assert not [c for c in evaluate(case, rec) if c.name == "no_new_study"]

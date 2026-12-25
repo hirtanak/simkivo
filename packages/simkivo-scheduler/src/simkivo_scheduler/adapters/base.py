@@ -9,7 +9,7 @@ from typing import Any
 
 import jinja2
 
-from ..models import JobSpec, JobState, JobStatus, SubmittedJob
+from ..models import Capacity, JobSpec, JobState, JobStatus, SubmittedJob
 from ..transport import Transport
 
 _env = jinja2.Environment(
@@ -99,6 +99,10 @@ class SchedulerAdapter(ABC):
     async def jobs_in_queue(self) -> int:
         """Jobs of anyone that are running or waiting for nodes (not those held for good)."""
         raise NotImplementedError(f"{self.kind} cannot list its queue here")
+
+    async def capacity(self) -> Capacity:
+        """The cluster's nodes, their free CPUs and the jobs waiting in its queue."""
+        raise NotImplementedError(f"{self.kind} cannot read its capacity here")
 
     def array_element(self, array_id: str, index: int) -> str:
         """The job id of one element of a job array, as the scheduler names it."""

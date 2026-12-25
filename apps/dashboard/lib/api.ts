@@ -64,6 +64,15 @@ export interface CloudStatus {
   state: string; checked_at: string | null; busy: boolean; idle_minutes: number | null;
   auto_stop_idle_minutes: number | null; stops_in_minutes: number | null;
 }
+/** what a cluster can take now, as last read by the cluster monitor (every minute) */
+export interface ClusterLoad {
+  name: string; checked_at: string | null;
+  status: "ok" | "partial" | "down" | "unreachable" | "unknown" | "stopped" | "stopping" | "starting";
+  error: string | null; nodes_total: number | null; nodes_up: number | null;
+  cpus_total: number | null; cpus_free: number | null; free_ranks: number[];
+  pending_jobs: number | null; simkivo_active: number; solvers: string[] | null;
+  complete: boolean; note: string; since: string | null;
+}
 export interface Cluster {
   name: string; scheduler: string; provider: string; description: string; host: string;
   defaults: { queue: string | null; walltime: string };
@@ -79,6 +88,7 @@ export interface Cluster {
   source: "yaml" | "db";
   auto_stop_idle_minutes: number | null;
   cloud_status: CloudStatus | null;
+  load?: ClusterLoad;
   /** the signed-in user's role on it: user runs on it; manager and admin also manage it */
   role: "user" | "manager" | "admin";
   /** only its members (and administrators) see it */

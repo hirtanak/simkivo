@@ -10,7 +10,7 @@ from pathlib import Path
 from .adapters import ADAPTERS, SchedulerAdapter
 from .adapters.base import shell_path
 from .config import ClusterConfig, Config, SSHTransportConfig
-from .models import JobSpec, JobStatus, SubmittedJob
+from .models import Capacity, JobSpec, JobStatus, SubmittedJob
 from .providers import PROVIDERS, ClusterProvider
 from .transport import CONNECTION_ERRORS, LocalTransport, SSHTransport, Transport, TransportError
 
@@ -86,6 +86,14 @@ class Cluster:
 
     async def cancel(self, job_id: str) -> None:
         await self.adapter.cancel(job_id)
+
+    async def capacity(self) -> Capacity:
+        return await self.adapter.capacity()
+
+    async def installed_solvers(self) -> list[str]:
+        """The solver packages in the solvers root (dist/<name>-<version>), e.g. su2-8.5.0."""
+        out = await self.transport.run(f"ls -1 {shell_path(self.cfg.solvers_root)}/dist 2>/dev/null; true")
+        return sorted(ln.strip() for ln in out.stdout.splitlines() if ln.strip() and not ln.startswith("."))
 
     async def wait(self, job_id: str, poll: float = 5.0, timeout: float | None = None,
                    on_change=None, on_error: Callable[[Exception], None] | None = None,

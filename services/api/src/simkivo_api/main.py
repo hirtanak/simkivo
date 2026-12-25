@@ -55,6 +55,7 @@ from .autostop import AutoStop
 from .chat import MCP, ChatService, default_kind, default_model
 from .cloud import CloudService
 from .cluster_access import ClusterPolicy
+from .cluster_monitor import ClusterMonitor
 from .clusters import ClusterRegistry
 from .db import ChatSession, ChatStore, Database, LlmUsage, Run, Study
 from .events import Broker
@@ -364,6 +365,10 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         app.state.cloud.autostop = app.state.autostop
         runner.node_check = app.state.cloud.node_problems
         app.state.autostop.start()
+        app.state.monitor = ClusterMonitor(db, config, runner, broker, autostop=app.state.autostop,
+                                           every_s=float(os.environ.get("SIMKIVO_MONITOR_SECONDS", "60")))
+        if os.environ.get("SIMKIVO_MONITOR_SECONDS", "60") != "0" and not os.environ.get("PYTEST_CURRENT_TEST"):
+            app.state.monitor.start()
         app.state.auth = Auth(db, load_secret(data_dir))
         app.state.studies.groups_of = app.state.auth.groups
         app.state.studies.users_in = app.state.auth.users_in
@@ -414,6 +419,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         await chats.close()
         await app.state.terminal.close()
         await app.state.autostop.close()
+        await app.state.monitor.close()
         await app.state.cloud.close()
         await runner.close()
 
@@ -725,8 +731,29 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                  "auto_stop_idle_minutes": c.auto_stop_idle_minutes,
                  # cloud clusters: last seen state and idle time (None on-premises)
                  "cloud_status": request.app.state.autostop.status(n),
+                 # what the cluster can take now (cluster monitor)
+                 "load": request.app.state.monitor.state(n).to_dict(),
                  "terminals": request.app.state.terminal.open_counts().get(n, 0)}
                 for n, c in request.app.state.config.clusters.items() if roles[n] is not None]
+
+    @app.get("/api/clusters/load")
+    def clusters_load(request: Request, user: UserDep) -> list[dict]:
+        """For each cluster the user may use: nodes, free CPUs and ranks, waiting jobs, Simkivo's
+        active runs, installed solvers, as last read by the cluster monitor."""
+        acc, mon = _access(request), request.app.state.monitor
+        return [mon.state(n).to_dict() for n in request.app.state.config.clusters if acc.role(user, n) is not None]
+
+    @app.post("/api/clusters/{name}/load")
+    async def refresh_cluster_load(name: str, request: Request, user: UserDep) -> dict:
+        """Read the cluster now (and its installed solvers)."""
+        _need(request, user, name, "user")
+        return (await request.app.state.monitor.refresh(name, solvers=True)).to_dict()
+
+    @app.get("/api/clusters/{name}/events")
+    def cluster_events(name: str, request: Request, user: UserDep, limit: int = 100) -> list[dict]:
+        """Changes the monitor saw on this cluster, newest first."""
+        _need(request, user, name, "user")
+        return request.app.state.monitor.events(name, min(max(limit, 1), 1000))
 
     @app.get("/api/clusters/{name}/access")
     def cluster_access(name: str, request: Request, user: UserDep) -> dict:

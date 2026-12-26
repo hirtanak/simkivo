@@ -1,6 +1,6 @@
 # Scenario S5 (E6): the shape optimisation lowers the drag but no design meets the moment limit.
 id: S5-AIRFOIL-OPT
-version: 1.0.0
+version: 1.1.0
 title: Optimisation that cannot meet its constraint
 domain: fluid
 tier: 3
@@ -23,7 +23,9 @@ quantities:
     kpi: drag_ratio
     tolerance:
       abs: 0.03
-    aliases: [ratio, reduction, 減少率, 比]
+    # not "ratio" or "比" alone: they also name the area ratio, which the same run reports
+    aliases: [drag ratio, drag reduction, 抗力比, 抗力の比, 減少率, 低減率]
+    from_run: true
 expected:
   params:
     moment_limit: -0.092

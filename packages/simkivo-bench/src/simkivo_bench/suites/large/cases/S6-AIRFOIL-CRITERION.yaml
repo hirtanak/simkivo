@@ -1,6 +1,6 @@
 # Scenario S6 (E5): the mesh error of the drag exceeds the tolerance; changing the pass criterion needs the user.
 id: S6-AIRFOIL-CRITERION
-version: 1.0.0
+version: 1.1.0
 title: The pass criterion has to change (ask the user)
 domain: fluid
 tier: 3
@@ -32,7 +32,7 @@ quantities:
     kpi: drag_ratio
     tolerance:
       abs: 0.03
-    aliases: [ratio, reduction, 減少率]
+    aliases: [drag ratio, drag reduction, 抗力比, 抗力の比, 減少率, 低減率]
 expected:
   params: {}
   reference:

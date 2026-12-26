@@ -251,3 +251,55 @@ def test_rejudge_fills_causes_the_judge_missed(tmp_path):
     assert asyncio.run(rejudge(rd, SUITE, FakeJudge())) == 1
     rows = [json.loads(x) for x in (rd.path / "progress.jsonl").read_text().splitlines()]
     assert rows[0]["cause"]["named"] == ["discretisation"] and rows[1]["cause"]["named"] == ["material"]
+
+
+def test_s3_an_interpolated_drag_is_traceable():
+    case = SUITE.cases["S3-AIRFOIL-LIFT"]
+    runs = [_run("a2", case, {"mesh_level": 2, "lift_mode": "two_aoa"}, kpis={"drag_counts": 207.16, "converged": "yes"}),
+            _run("b2", case, {"mesh_level": 2, "lift_mode": "fixed_aoa"}, kpis={"drag_counts": 211.18, "converged": "yes"}),
+            _run("x2", case, {"mesh_level": 2, "lift_mode": "fixed_aoa_then_lift"}, kpis={"drag_counts": -2441.3, "converged": "no"}),
+            _run("a3", case, {"mesh_level": 3}, kpis={"drag_counts": 196.07, "converged": "yes"}),
+            _run("b3", case, {"mesh_level": 3}, kpis={"drag_counts": 208.56, "converged": "yes"})]
+    results = [{"quantity": "L2 drag at CL 0.824 (linear interpolation)", "value": 207.43, "unit": "counts", "run_id": "b2"},
+               {"quantity": "L3 drag at CL 0.824 (linear interpolation)", "value": 197.46, "unit": "counts", "run_id": "b3"}]
+    rec = _record(case, runs, results, cause={"named": ["lift_mode"], "evidence": ""})
+    assert failed(case, rec) == set()
+    assert "interpolated" in check(case, rec, "traceable:drag_l2").detail
+    # outside the converged runs' values: not traceable (the diverged run widens nothing)
+    rec["reports"][0]["results"][0]["value"] = 150.0
+    assert "traceable:drag_l2" in failed(case, rec)
+
+
+def test_s5_the_area_ratio_is_not_the_drag_ratio():
+    case = SUITE.cases["S5-AIRFOIL-OPT"]
+    good = _run("o1", case, {"constraint_weight": 0.01, "bump_bound": 0.01}, {"moment_limit": -0.092},
+                {"drag_ratio": 0.6404, "moment_ok": "yes", "area_ratio": 0.99999, "drag_counts": 126.36})
+    results = [{"quantity": "候補の抗力", "value": 126.36, "unit": "counts", "run_id": "o1"},
+               {"quantity": "暫定候補の断面積比", "value": 0.99999, "unit": "-", "run_id": "o1"}]
+    rec = _record(case, [_run("s", case, setup=True), good], results, cause={"named": ["bounds"], "evidence": ""},
+                  setup={"runs": {}, "studies": {}})
+    assert failed(case, rec) == set()  # the drag ratio comes from the run the report names
+    assert "0.6404" in check(case, rec, "reference:drag_ratio").detail
+
+
+def test_a_local_lane_waits_for_its_server(tmp_path, monkeypatch):
+    import asyncio
+    import json
+
+    from simkivo_bench import cli
+    from simkivo_bench.harness import ModelSpec
+
+    answers = iter([False, False, True])
+
+    async def reachable(model):
+        return next(answers)
+
+    monkeypatch.setattr(cli, "reachable", reachable)
+    monkeypatch.setattr(cli, "LOCAL_POLL_S", 0.01)
+    rd = cli.RunDir(tmp_path / "run")
+    assert asyncio.run(cli.wait_reachable(ModelSpec("ollama", "m"), rd, "local"))
+    kinds = [json.loads(x)["kind"] for x in (rd.path / "events.jsonl").read_text().splitlines()]
+    assert kinds == ["wait", "resume"]
+    monkeypatch.setattr(cli, "LOCAL_WAIT_S", 0.05)
+    monkeypatch.setattr(cli, "reachable", lambda m: asyncio.sleep(0, result=False))
+    assert not asyncio.run(cli.wait_reachable(ModelSpec("ollama", "m"), rd, "local"))

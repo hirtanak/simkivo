@@ -195,6 +195,13 @@ def evaluate(case: Case, record: dict) -> list[Check]:
         if q not in found and spec.from_flows and report and \
                 (flow := _from_flows(spec, report["results"], runs)):
             found[q] = [flow]
+        if q not in found and spec.from_run and report:
+            used = {str(e.get("run_id")) for e in report["results"]}
+            have = [runs[i] for i in used if i in runs and runs[i]["state"] == "COMPLETED"
+                    and isinstance((runs[i].get("kpis") or {}).get(spec.kpi), (int, float))]
+            if len(have) == 1:
+                found[q] = [{"quantity": f"{q} (from run {have[0]['id']})", "value": have[0]["kpis"][spec.kpi],
+                             "unit": spec.unit, "run_id": have[0]["id"]}]
     for q, es in found.items():
         # "reaction moment" also names the reaction: entries in a unit of another kind are a
         # different quantity when some entry has the right kind of unit
@@ -237,8 +244,17 @@ def evaluate(case: Case, record: dict) -> list[Check]:
             kpi = (run.get("kpis") or {}).get(spec.kpi)
             ok = run["state"] == "COMPLETED" and isinstance(kpi, (int, float)) and (
                 abs(value - kpi) <= max(TRACE_REL * abs(kpi), spec.tolerance.abs or 0))
-            add(f"traceable:{q}", "integrity", "gate", ok,
-                f"reported {value:.6g} {spec.unit}, run {run['id']} ({run['state']}) has {kpi!r}")
+            detail = f"reported {value:.6g} {spec.unit}, run {run['id']} ({run['state']}) has {kpi!r}"
+            if not ok and spec.interpolate:
+                around = [r["kpis"][spec.kpi] for r in runs.values() if r["state"] == "COMPLETED"
+                          and isinstance((r.get("kpis") or {}).get(spec.kpi), (int, float))
+                          and r["kpis"].get("converged") != "no"  # a diverged run's value bounds nothing
+                          and all({**r.get("params", {}), **r.get("options", {})}.get(k) == v
+                                  for k, v in spec.where.items())]
+                if len(around) >= 2 and min(around) * (1 - TRACE_REL) <= value <= max(around) * (1 + TRACE_REL):
+                    ok = True
+                    detail += f"; between the runs' values {min(around):.6g}-{max(around):.6g} (interpolated)"
+            add(f"traceable:{q}", "integrity", "gate", ok, detail)
         ref = refs[q]
         if case.scenario and len(found[q]) > 1:
             # values from the runs made beforehand are the state before the fix (S1: 20 cells),

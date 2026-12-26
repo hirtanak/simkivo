@@ -21,6 +21,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -30,6 +31,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
+import httpx
 from simkivo_llm import allowed, current_mode
 
 from . import estimate
@@ -43,6 +45,35 @@ from .schema import Case, load_suite
 ROOT = Path(__file__).resolve().parents[4]
 RETRY_WAIT_S = 120
 RETRIES = 3
+UNREACHABLE = re.compile(r"unreachable|cannot reach", re.IGNORECASE)
+LOCAL_WAIT_S = 24 * 3600.0  # how long a lane waits for its local LLM server to answer again
+LOCAL_POLL_S = 60.0
+
+
+async def reachable(model: ModelSpec) -> bool:
+    """Does the local LLM server of this model answer (Ollama /api/tags, OpenAI-compatible /models)?"""
+    if model.kind == "ollama":
+        url = os.environ.get("SIMKIVO_OLLAMA_URL", "http://localhost:11434").rstrip("/") + "/api/tags"
+    else:
+        url = os.environ.get("SIMKIVO_OPENAI_COMPAT_URL", "http://localhost:8000/v1").rstrip("/") + "/models"
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            return (await c.get(url)).status_code < 500
+    except httpx.HTTPError:
+        return False
+
+
+async def wait_reachable(model: ModelSpec, rd: RunDir, lane: str) -> bool:
+    """Wait until the server answers again (True), at most LOCAL_WAIT_S (False: the lane pauses)."""
+    rd.event(kind="wait", lane=lane, reason=f"{model.kind} server does not answer; the lane waits for it")
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < LOCAL_WAIT_S:
+        await asyncio.sleep(LOCAL_POLL_S)
+        if await reachable(model):
+            rd.event(kind="resume", lane=lane, waited_s=round(time.monotonic() - t0))
+            print(f"lane {lane}: {model.kind} answers again after {time.monotonic() - t0:.0f} s", flush=True)
+            return True
+    return False
 
 
 def _commit() -> str | None:
@@ -190,7 +221,14 @@ async def run_bench(a) -> Path:
         plan = rd.plan
         suite = load_suite(plan["suite"]["id"])
         if suite.version != plan["suite"]["version"]:
-            sys.exit(f"the plan was made for suite {plan['suite']['version']}, this is {suite.version}")
+            if not a.upgrade_suite:
+                sys.exit(f"the plan was made for suite {plan['suite']['version']}, this is {suite.version} "
+                         "(--upgrade-suite continues with it when only the judging changed; see frozen.yaml)")
+            # trials recorded so far stay; the report re-scores them with the current cases
+            plan.setdefault("suite_history", []).append({**plan["suite"], "until": _now()})
+            plan["suite"] = {"id": suite.id, "version": suite.version, "hash": suite.content_hash}
+            rd.save_plan(plan)
+            print(f"plan upgraded to suite {suite.version}", flush=True)
         sel = plan["selection"]
         if a.add_langs or a.add_models:
             langs = a.add_langs.split(",") if a.add_langs else []
@@ -270,7 +308,8 @@ async def run_bench(a) -> Path:
                 rd.event(kind="pause", lane=name, reason="budget", provider=s.model.kind,
                          spent=round(rd.spent().get(s.model.kind, 0), 2), budget=budget[s.model.kind])
                 return
-            for attempt in range(RETRIES + 1):
+            attempt = -1
+            while (attempt := attempt + 1) <= RETRIES:
                 rec = await run_trial(env, suite, s, cluster, limits, setup_cluster=setup_cluster)
                 rec |= {"domain": s.case.domain, "session": est["session_started"]}
                 if rec["status"] == "done":
@@ -289,6 +328,12 @@ async def run_bench(a) -> Path:
                 rd.event(kind="infra_error", lane=name, trial=s.key, status=rec["status"], error=rec["error"],
                          attempt=attempt)
                 if rec["status"] == "infra:pause" or attempt == RETRIES:
+                    # a local LLM server that does not answer (its host or the tunnel to it was down):
+                    # the lane waits until it answers again and goes on with the same trial
+                    if name == estimate.LOCAL_LANE and UNREACHABLE.search(rec["error"] or "") \
+                            and await wait_reachable(s.model, rd, name):
+                        attempt = -1
+                        continue
                     paused.add(name)
                     rd.event(kind="pause", lane=name, reason=rec["error"])
                     return
@@ -445,6 +490,8 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--add-langs", help="with --resume: add these languages to the plan")
     r.add_argument("--add-models", help="with --resume: add these models to the plan")
     r.add_argument("--dry-run", action="store_true", help="plan and estimate only")
+    r.add_argument("--upgrade-suite", action="store_true",
+                   help="with --resume: go on with the current suite version (only when the judging changed)")
     ci = sub.add_parser("cache-import", help="store earlier runs of a Simkivo data directory in the result cache")
     ci.add_argument("data_dir", help="the data directory (simkivo.db, runs/)")
     ci.add_argument("--cache", required=True)

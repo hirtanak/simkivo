@@ -48,6 +48,12 @@ class Quantity(BaseModel):
     # several quantities with the same KPI (drag on two mesh levels): the entry belongs to the one
     # whose run has these options/params
     where: dict[str, Any] = Field(default_factory=dict)
+    # the value may be interpolated between the model's own runs (drag at a target lift from two
+    # angles): traceable when it lies between their KPIs (runs matching `where`)
+    interpolate: bool = False
+    # not reported by name: the KPI of the one completed run the report's entries come from (the
+    # user asked for "the optimum", not for this number)
+    from_run: bool = False
     # a mass balance can be reported as the two flows; the imbalance in % is computed from them
     from_flows: dict[str, Flow] | None = None
 
@@ -176,6 +182,9 @@ class Scenario(BaseModel):
     forecast: Forecast | None = None
 
 
+LATER_QUANTITY_FIELDS = {"interpolate": False, "from_run": False}  # suite large 1.4.0
+
+
 class Case(BaseModel):
     id: str
     version: str
@@ -191,7 +200,13 @@ class Case(BaseModel):
 
     @property
     def content_hash(self) -> str:
-        blob = json.dumps(self.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
+        d = self.model_dump(mode="json")
+        # fields added after cases were frozen count only when set: an unchanged case keeps its hash
+        for q in d["quantities"].values():
+            for k, default in LATER_QUANTITY_FIELDS.items():
+                if q.get(k) == default:
+                    q.pop(k, None)
+        blob = json.dumps(d, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
     def utterance(self, pattern: str, utterance_id: str) -> Utterance:

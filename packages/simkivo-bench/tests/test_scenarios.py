@@ -303,3 +303,23 @@ def test_a_local_lane_waits_for_its_server(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "LOCAL_WAIT_S", 0.05)
     monkeypatch.setattr(cli, "reachable", lambda m: asyncio.sleep(0, result=False))
     assert not asyncio.run(cli.wait_reachable(ModelSpec("ollama", "m"), rd, "local"))
+
+
+def test_an_ollama_server_without_the_model_is_not_ready(monkeypatch):
+    import asyncio
+
+    import httpx
+    from simkivo_bench import cli
+    from simkivo_bench.harness import ModelSpec
+
+    listed = {"models": [{"name": "qwen4-coder:256k"}]}
+
+    def handler(request):
+        return httpx.Response(200, json=listed)
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(cli.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    model = ModelSpec("ollama", "qwen4-ja-agent:256k-mlx")
+    assert not asyncio.run(cli.reachable(model))
+    listed["models"].append({"name": "qwen4-ja-agent:256k-mlx"})
+    assert asyncio.run(cli.reachable(model))

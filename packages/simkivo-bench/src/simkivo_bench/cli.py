@@ -45,22 +45,31 @@ from .schema import Case, load_suite
 ROOT = Path(__file__).resolve().parents[4]
 RETRY_WAIT_S = 120
 RETRIES = 3
-UNREACHABLE = re.compile(r"unreachable|cannot reach", re.IGNORECASE)
+UNREACHABLE = re.compile(r"unreachable|cannot reach|ollama http 404", re.IGNORECASE)
 LOCAL_WAIT_S = 24 * 3600.0  # how long a lane waits for its local LLM server to answer again
 LOCAL_POLL_S = 60.0
 
 
 async def reachable(model: ModelSpec) -> bool:
-    """Does the local LLM server of this model answer (Ollama /api/tags, OpenAI-compatible /models)?"""
+    """Does the local LLM server of this model answer and have the model (Ollama /api/tags lists it;
+    OpenAI-compatible /models answers)?"""
     if model.kind == "ollama":
         url = os.environ.get("SIMKIVO_OLLAMA_URL", "http://localhost:11434").rstrip("/") + "/api/tags"
     else:
         url = os.environ.get("SIMKIVO_OPENAI_COMPAT_URL", "http://localhost:8000/v1").rstrip("/") + "/models"
     try:
         async with httpx.AsyncClient(timeout=10) as c:
-            return (await c.get(url)).status_code < 500
+            r = await c.get(url)
     except httpx.HTTPError:
         return False
+    if r.status_code >= 500:
+        return False
+    if model.kind == "ollama":  # a server being updated answers before its models are back
+        try:
+            return any(m.get("name") == model.model for m in r.json().get("models", []))
+        except ValueError:
+            return False
+    return True
 
 
 async def wait_reachable(model: ModelSpec, rd: RunDir, lane: str) -> bool:

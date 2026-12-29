@@ -5,6 +5,8 @@ def test_infra_errors_are_not_model_failures():
     assert infra_error("openai_compat HTTP 404: generation thread died") == "pause"
     assert infra_error("openai_compat HTTP 502 server error: bad gateway") == "retry"
     assert infra_error("openai_compat HTTP 400: Input plus output must fit in 32768 tokens") is None
+    # the model is missing for a while (Ollama updated on the LLM host): not the model's failure
+    assert infra_error("ollama HTTP 404: model 'qwen4-ja-agent:256k-mlx' not found (run `ollama pull <model>`?)") == "retry"
 
 
 def test_bench_chats_get_no_diagnosis_hint(tmp_path):

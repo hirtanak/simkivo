@@ -68,6 +68,8 @@ INFRA = [
     ("pause", "no credits"), ("pause", "authentication failed"), ("pause", "may not use the model"),
     ("retry", "rate limited"), ("retry", "cannot reach"), ("retry", "server error"),
     ("retry", "unreachable"), ("retry", "overloaded"),
+    # the model is not on the server for a while (Ollama updated or restarted on the LLM host)
+    ("retry", "ollama http 404"),
     # a local server whose generation stopped (mlx-lm after a GPU out-of-memory) answers every request
     # with this until it is restarted
     ("pause", "generation thread died"),

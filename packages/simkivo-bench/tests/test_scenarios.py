@@ -323,3 +323,13 @@ def test_an_ollama_server_without_the_model_is_not_ready(monkeypatch):
     assert not asyncio.run(cli.reachable(model))
     listed["models"].append({"name": "qwen4-ja-agent:256k-mlx"})
     assert asyncio.run(cli.reachable(model))
+
+
+def test_cloud_lanes_split_for_parallel_trials():
+    from simkivo_bench.cli import split_lanes
+
+    lanes = {"local": [{"key": f"q{i}"} for i in range(3)], "openai:sol": [{"key": f"s{i}"} for i in range(5)]}
+    out = split_lanes(lanes, 3)
+    assert out["local"] == lanes["local"]
+    assert [[t["key"] for t in out[f"openai:sol#{k}"]] for k in (1, 2, 3)] == [["s0", "s3"], ["s1", "s4"], ["s2"]]
+    assert split_lanes(lanes, 1) is lanes

@@ -50,6 +50,23 @@ LOCAL_WAIT_S = 24 * 3600.0  # how long a lane waits for its local LLM server to 
 LOCAL_POLL_S = 60.0
 
 
+def split_lanes(lanes: dict[str, list[dict]], parallel: int) -> dict[str, list[dict]]:
+    """A cloud model's lane runs `parallel` trials at once (its items dealt round-robin to that many
+    sub-lanes): long trials (hours of solver time) then use more of the cluster. The local lane
+    stays one trial at a time (one machine runs the local models)."""
+    if parallel <= 1:
+        return lanes
+    out: dict[str, list[dict]] = {}
+    for name, items in lanes.items():
+        if name == estimate.LOCAL_LANE:
+            out[name] = items
+            continue
+        for k in range(parallel):
+            if part := items[k::parallel]:
+                out[f"{name}#{k + 1}"] = part
+    return out
+
+
 async def reachable(model: ModelSpec) -> bool:
     """Does the local LLM server of this model answer and have the model (Ollama /api/tags lists it;
     OpenAI-compatible /models answers)?"""
@@ -352,6 +369,7 @@ async def run_bench(a) -> Path:
     for i in todo:
         kind = i["model"].split(":", 1)[0]
         lanes.setdefault(estimate.LOCAL_LANE if kind in estimate.LOCAL_KINDS else i["model"], []).append(i)
+    lanes = split_lanes(lanes, a.parallel_cloud)
     try:
         await asyncio.gather(*(lane(k, v) for k, v in lanes.items()))
     finally:
@@ -491,6 +509,8 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--utterances", type=int, help="first N utterances per pattern (default: all)")
     r.add_argument("--repeat", type=int, default=1)
     r.add_argument("--max-cost", type=float, default=3.0, help="per trial, USD")
+    r.add_argument("--parallel-cloud", type=int, default=1,
+                   help="trials of one cloud model at once (default 1); the local lane stays at one")
     r.add_argument("--max-runs", type=int, default=10,
                    help="runs one trial may submit; more ends the trial (run limit)")
     r.add_argument("--budget", help="spending cap per provider over the whole run, e.g. anthropic=100,openai=100")

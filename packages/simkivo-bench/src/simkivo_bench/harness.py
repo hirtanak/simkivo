@@ -70,6 +70,8 @@ INFRA = [
     ("retry", "unreachable"), ("retry", "overloaded"),
     # the model is not on the server for a while (Ollama updated or restarted on the LLM host)
     ("retry", "ollama http 404"),
+    # the judge model (local) did not answer in time: the trial is run again, not failed
+    ("retry", "readtimeout"), ("retry", "connecttimeout"),
     # a local server whose generation stopped (mlx-lm after a GPU out-of-memory) answers every request
     # with this until it is restarted
     ("pause", "generation thread died"),

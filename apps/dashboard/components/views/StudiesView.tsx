@@ -226,7 +226,7 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
           <span className="muted">
             {product.title} · optimise {study.objectives.map((k) =>
               `${kpiLabel(k)} ${better[k] === "higher" ? "↑" : "↓"}`).join(", ") || "–"}
-            {!study.objectives_set && " (product defaults)"}
+            {!study.objectives_set && " (product defaults when created)"}
             {" · baseline: "}{baseline ? <Link href={`/runs/${baseline.id}`}>{baseline.label}</Link> : "none"}
           </span>
           {study.description && <p className="secondary" style={{ margin: "4px 0 0" }}>{study.description}</p>}

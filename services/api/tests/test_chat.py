@@ -227,7 +227,7 @@ def test_study_chat_adds_trials_to_its_study(make_client):
         assert trial["chat_session_id"] == chat["id"] and trial["note"] == "asked in chat"
         assert f'study_id {st["id"]}' in seen_systems[0]
         ranked = last_tool(c, "rank_runs")["content"]
-        assert '"sort_by": "absorbed_energy_J"' in ranked and f"/studies?id={st['id']}" in ranked
+        assert '"sort_by": "max_crush_mm"' in ranked and f"/studies?id={st['id']}" in ranked
 
 
 def test_empty_answer_is_retried_not_ended(make_client):

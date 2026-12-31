@@ -124,7 +124,9 @@ def test_ssh_worker_commands(monkeypatch):
 
 
 def _doe_study(client, n=10):
-    st = client.post("/api/studies", json={"name": "Box", "product": "crashbox"}).json()
+    st = client.post("/api/studies", json={
+        "name": "Box", "product": "crashbox",
+        "objectives": ["absorbed_energy_J", "peak_force_kN"]}).json()
     doe = {"kind": "doe", "spec": {"n": n, "ranges": {"thickness": [1.4, 2.2]}, "seed": 3},
            "cluster": "dev"}
     runs = client.post(f"/api/studies/{st['id']}/trials", json=doe).json()["runs"]
@@ -132,7 +134,8 @@ def _doe_study(client, n=10):
     for run in runs:
         wait_state(client, run["id"], DONE)
         t = db.get(run["id"]).params["thickness"]
-        db.update(run["id"], kpis={"absorbed_energy_J": 2000 + 400 * (t - 1.4),
+        db.update(run["id"], kpis={"final_impactor_velocity_ms": -1.0,
+                                   "absorbed_energy_J": 2000 + 400 * (t - 1.4),
                                    "peak_force_kN": 150 + 300 * (t - 1.4) ** 2,
                                    "max_crush_mm": 80 - 20 * (t - 1.4), "mean_force_kN": 30.0})
     return st["id"], runs
@@ -187,7 +190,7 @@ def test_surrogate_api_train_predict_screen_and_verify(make_client):
         db = client.app.state.db
         for run in t["runs"]:
             wait_state(client, run["id"], DONE)
-            db.update(run["id"], kpis={"absorbed_energy_J": 2100.0, "peak_force_kN": 160.0})
+            db.update(run["id"], kpis={"final_impactor_velocity_ms": -1.0, "absorbed_energy_J": 2100.0, "peak_force_kN": 160.0})
         ver = client.get(base).json()["verification"]
         assert len(ver) == 2 and ver[0]["trial_seq"] == 2 and ver[0]["state"] == "COMPLETED"
         a = ver[0]["actual"]["absorbed_energy_J"]

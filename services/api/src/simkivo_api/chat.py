@@ -47,7 +47,7 @@ from .placement import AUTO, is_auto
 from .products import PRODUCTS
 from .runner import Runner, _public
 from .studies import MAX_TRIAL as MAX_STUDY
-from .studies import Studies, plan_designs, resolve_design
+from .studies import Studies, comparable, plan_designs, resolve_design
 
 log = logging.getLogger(__name__)
 llm_log = logging.getLogger("simkivo.llm")  # llm.jsonl: one record per LLM call
@@ -335,7 +335,8 @@ class Toolbox:
                 "baseline and the Pareto-optimal set for two objectives. Select runs by study (and "
                 "trial), ids or label prefix. Without sort_by, a study's objectives are used. With "
                 "constraints (the study's, or given here) only runs that satisfy them are ranked "
-                "first and form the Pareto set; the others follow with their violations.",
+                "first and form the Pareto set; the others follow with their violations. Failed runs, and "
+                "runs whose KPIs cannot be compared (e.g. the crash was not over), are in not_ranked.",
                 _obj({"product": {"type": "string", "enum": products},
                       "study_id": {"type": "string"},
                       "trial_id": {"type": "string", "description": "only this trial of the study"},
@@ -833,12 +834,14 @@ class Toolbox:
             if better.get(k, "none") == "none":
                 raise ValueError(f"{k!r} is not an objective of {product}; choose from {goals}")
         cons = self.studies.check_constraints(product, constraints) or []
-        done = [runs[i] for i in rank([r.kpis for r in runs], sort_by, better[sort_by])]
+        # only completed runs whose KPIs can be compared; a stopped run's KPIs are those so far
+        cands = [r for r in runs if comparable(r)]
+        done = [cands[i] for i in rank([r.kpis for r in cands], sort_by, better[sort_by])]
         if cons:  # feasible designs first, each part in KPI order
             done = ([r for r in done if feasible(r.kpis, cons)]
                     + [r for r in done if not feasible(r.kpis, cons)])
         base = (self._run(baseline_run_id) if baseline_run_id
-                else next((r for r in done if "baseline" in r.label.lower()), None))
+                else next((r for r in runs if r.state == "COMPLETED" and "baseline" in r.label.lower()), None))
 
         def pct(r: Run, k: str):
             p = change_pct(r.kpis.get(k), base.kpis.get(k) if base else None)
@@ -856,6 +859,10 @@ class Toolbox:
             "baseline_kpis": ({k: base.kpis.get(k) for k in filter(None, (sort_by, second_objective))}
                               if base else None),
             "pending": [r.label for r in runs if not r.is_terminal],
+            "not_ranked": [{"label": r.label, "id": r.id, "state": r.state,
+                            "violations": [{k: v[k] for k in ("kpi", "op", "value", "actual")}
+                                           for v in violations(r.kpis, PRODUCTS[product].valid_when) or []]}
+                           for r in runs if r.is_terminal and not comparable(r)][:30],
             "ranking": [{"rank": i + 1, "label": r.label, "id": r.id, sort_by: r.kpis[sort_by],
                          **({second_objective: r.kpis.get(second_objective)} if second_objective else {}),
                          # per objective: % change and whether that is better or worse, so the
@@ -1103,7 +1110,9 @@ How to work:
   (a higher peak force is worse even when it is "+%").
 - Judge differences honestly: KPI changes below about 0.5 % are within noise; say so rather
   than calling them improvements. In the crash box the absorbed energy is capped by the impact
-  energy (initial_kinetic_energy_J), so peak force, crush length and mass usually decide.
+  energy (initial_kinetic_energy_J), so peak force, crush length and mass usually decide. A design that throws the impactor back
+  absorbs little: when the task needs absorption, constrain energy_absorption_ratio (>=)
+  or residual_energy_ratio (<=, the impactor's remaining kinetic energy).
 - Units: crash box geometry in mm, impact speed in m/s, mass in kg; Ahmed body geometry in mm.
 - Say when a number is an estimate (check_design) rather than a simulation result.
 - Mention dashboard links as plain paths like /runs/<id> or /compare?ids=a,b.

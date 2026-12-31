@@ -95,6 +95,10 @@ class Product:
     kpi_columns: list[tuple[str, str, str]] = field(default_factory=list)
     # default objectives for studies and ranking, most important first (keys of kpi_columns)
     objectives: list[str] = field(default_factory=list)
+    # what the KPIs of a completed run must satisfy to be compared at all ({kpi, op, value}, as a
+    # study's constraints; a missing KPI does not): other runs are never ranked, in a front or
+    # training data
+    valid_when: list[dict] = field(default_factory=list)
     # 3D views for the viewer: (results dir, options) -> {view name: mesh json}
     meshes: Callable[[Path, dict], dict[str, dict]] | None = None
     # the full-resolution surface field kept for field surrogates (results/field.npz):
@@ -121,7 +125,7 @@ class Product:
             "options_schema": self.options.model_json_schema(),
             "defaults": {"params": self.params().model_dump(), "options": self.options().model_dump()},
             "kpi_columns": [{"key": k, "unit": u, "better": b} for k, u, b in self.kpi_columns],
-            "objectives": self.objectives, "walltime": self.walltime, "resumable": self.resumable,
+            "objectives": self.objectives, "valid_when": self.valid_when, "walltime": self.walltime, "resumable": self.resumable,
             "surface_field": self.field is not None and self.field_parts is not None,
             "trajectory": self.trajectory is not None and self.trajectory.initial is not None,
         }
@@ -613,8 +617,15 @@ PRODUCTS: dict[str, Product] = {
             initial=_crash_initial, initial_unknown=("force_kN",), sample=_crash_sample),
         kpi_columns=[("absorbed_energy_J", "J", "higher"), ("max_crush_mm", "mm", "lower"),
                      ("peak_force_kN", "kN", "lower"), ("mean_force_kN", "kN", "higher"),
-                     ("crush_force_efficiency", "", "higher")],
-        objectives=["absorbed_energy_J", "peak_force_kN"],
+                     ("crush_force_efficiency", "", "higher"),
+                     # absorbed / impact energy, and the impactor's kinetic energy at the end / at
+                     # the start: to ask for absorption with a constraint
+                     ("energy_absorption_ratio", "", "none"), ("residual_energy_ratio", "", "none")],
+        objectives=["max_crush_mm", "peak_force_kN"],
+        # the impactor has stopped (or rebounds): in a run that ends before, crush and peak force
+        # are those so far, and look better the earlier it ends. How much energy the tube must absorb is a requirement
+        # of the design: a constraint of the study (energy_absorption_ratio, residual_energy_ratio)
+        valid_when=[{"kpi": "final_impactor_velocity_ms", "op": "<=", "value": 0.0}],
     ),
     "ahmed": Product(
         name="ahmed", title="Ahmed body (external aero)", solver="openfoam",

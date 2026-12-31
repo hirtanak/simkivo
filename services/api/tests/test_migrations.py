@@ -100,3 +100,51 @@ def test_v010_label_prefix_studies_are_imported(tmp_path):
     assert {linked[r] for r in ids[:4]} == {(studies[0].id, trial.id)}
     # no prefix, or a group of one: left alone
     assert linked["x1"] == linked["y1"] == (None, None)
+
+
+def test_studies_keep_the_defaults_they_followed(tmp_path):
+    from alembic import command
+
+    engine = create_engine(f"sqlite:///{tmp_path / 's.db'}")
+    cfg = migrate._config(engine)
+    command.upgrade(cfg, "0022")
+    with engine.begin() as conn:
+        for sid, product, objectives in [("old", "crashbox", "[]"), ("null", "crashbox", "null"),
+                                         ("own", "crashbox", '["mean_force_kN"]'), ("car", "ahmed", "[]")]:
+            conn.exec_driver_sql(
+                "INSERT INTO studies (id, owner_id, name, product, objectives, description, status, "
+                "created_at, updated_at) VALUES (?, 'local', 'x', ?, ?, '', 'active', "
+                "'2026-12-01 00:00:00', '2026-12-01 00:00:00')", (sid, product, objectives))
+    command.upgrade(cfg, "head")
+    db = Database(f"sqlite:///{tmp_path / 's.db'}")
+    from simkivo_api.db import Study
+    with db.session() as s:
+        got = {i: (s.get(Study, i).objectives, s.get(Study, i).objectives_default)
+               for i in ("old", "null", "own", "car")}
+    legacy = (["absorbed_energy_J", "peak_force_kN"], True)
+    assert got == {"old": legacy, "null": legacy, "own": (["mean_force_kN"], False), "car": (["Cd", "Cl"], True)}
+
+
+def test_crash_runs_get_their_energy_ratios(tmp_path):
+    import json
+
+    from alembic import command
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'r.db'}")
+    cfg = migrate._config(engine)
+    command.upgrade(cfg, "0023")
+    old = {"ok": {"absorbed_energy_J": 2460.0, "initial_kinetic_energy_J": 2500.0,
+                  "final_impactor_velocity_ms": -1.0},
+           "zero": {"absorbed_energy_J": 0.0, "initial_kinetic_energy_J": 0.0},
+           "nan": {"absorbed_energy_J": float("nan"), "initial_kinetic_energy_J": 2500.0}, "none": {}}
+    with engine.begin() as conn:
+        for rid, kpis in old.items():
+            conn.exec_driver_sql(
+                "INSERT INTO runs (id, owner_id, label, product, params, options, cluster, ntasks, state, "
+                "kpis, build_info, created_at, updated_at) VALUES (?, 'local', 'x', 'crashbox', '{}', ?, "
+                "'dev', 4, 'COMPLETED', ?, '{}', '2026-12-01 00:00:00', '2026-12-01 00:00:00')",
+                (rid, json.dumps({"load": {"velocity_ms": 10.0}}), json.dumps(kpis)))
+    command.upgrade(cfg, "head")
+    db = Database(f"sqlite:///{tmp_path / 'r.db'}")
+    assert db.get("ok").kpis == {**old["ok"], "energy_absorption_ratio": 0.984, "residual_energy_ratio": 0.01}
+    assert all(not {"energy_absorption_ratio", "residual_energy_ratio"} & set(db.get(r).kpis) for r in ("zero", "nan", "none"))

@@ -1,7 +1,11 @@
+import pytest
 from conftest import FIXTURES, wait_state
 from simkivo_api.studies import refine_ranges
 
 DONE = {"COMPLETED", "FAILED", "ERROR"}
+
+
+STOPPED = {"final_impactor_velocity_ms": -1.0}  # the crash is over: the run can be ranked
 
 
 def _study(client, **kw):
@@ -24,7 +28,7 @@ def test_study_lifecycle(make_client):
     client, fake = make_client(FIXTURES / "crashbox")
     with client:
         st = _study(client, description="find a lighter box")
-        assert st["objectives"] == ["absorbed_energy_J", "peak_force_kN"]  # product defaults
+        assert st["objectives"] == ["max_crush_mm", "peak_force_kN"]  # product defaults
         assert st["objectives_set"] is False and st["trials"] == [] and st["runs"] == 0
 
         body = {"kind": "doe", "spec": {"n": 3, "ranges": {"thickness": [1.4, 2.2]}, "seed": 2},
@@ -43,7 +47,7 @@ def test_study_lifecycle(make_client):
         st = client.get(f"/api/studies/{st['id']}").json()
         assert st["baseline_run_id"] == runs[0]["id"]  # the first baseline becomes the study's
         assert (st["runs"], st["completed"], st["active"]) == (4, 4, 0)
-        assert st["trials"][0]["completed"] == 4 and st["best"]["kpi"] == "absorbed_energy_J"
+        assert st["trials"][0]["completed"] == 4 and st["best"]["kpi"] == "max_crush_mm"
         assert client.get(f"/api/runs?study_id={st['id']}").json().__len__() == 4
         listed = client.get("/api/studies").json()[0]
         assert listed["trial_seq"] == {t1["id"]: 1}
@@ -51,12 +55,14 @@ def test_study_lifecycle(make_client):
         # make the KPIs differ, then refine around the best designs of T1
         db = client.app.state.db
         for i, run in enumerate(runs[1:]):
-            db.update(run["id"], kpis={"absorbed_energy_J": 1000.0 + i, "peak_force_kN": 100.0})
-        best = runs[3]  # highest energy, same peak: the only Pareto design -> top_k instead
+            db.update(run["id"], kpis={**STOPPED, "max_crush_mm": 50.0 - i, "peak_force_kN": 100.0})
+        best = runs[3]  # least crush, same peak: the only Pareto design -> top_k instead
         body = {"kind": "refine", "parent_trial_id": t1["id"], "cluster": "dev",
                 "spec": {"n": 2, "top_k": 1, "shrink": 0.25}}
         prev = client.post(f"/api/studies/{st['id']}/trials/preview", json=body).json()
         assert prev["spec"]["elite_run_ids"] == [best["id"]]
+        assert prev["spec"]["objectives"] == ["max_crush_mm", "peak_force_kN"]  # what chose them
+        assert prev["spec"]["constraints"] == []
         lo, hi = prev["spec"]["ranges"]["thickness"]
         assert 1.4 <= lo < hi <= 2.2 and abs((hi - lo) - 0.2) < 1e-6  # 0.25 x 0.8
         t2 = client.post(f"/api/studies/{st['id']}/trials", json=body).json()["trial"]
@@ -116,7 +122,7 @@ def test_attach_detach_and_errors(make_client):
 def test_refine_on_a_wide_pareto_front_keeps_the_top_k(make_client):
     client, _ = make_client(FIXTURES / "crashbox")
     with client:
-        st = _study(client)
+        st = _study(client, objectives=["absorbed_energy_J", "peak_force_kN"])
         body = {"kind": "manual", "cluster": "dev", "spec": {"designs": [
             {"thickness": t} for t in (1.4, 1.6, 1.8, 2.0, 2.2)]}}
         r = client.post(f"/api/studies/{st['id']}/trials", json=body).json()
@@ -125,7 +131,7 @@ def test_refine_on_a_wide_pareto_front_keeps_the_top_k(make_client):
         # a pure trade-off: more energy always costs more peak force -> every design is Pareto
         db = client.app.state.db
         for run, t in zip(r["runs"], (1.4, 1.6, 1.8, 2.0, 2.2), strict=True):
-            db.update(run["id"], kpis={"absorbed_energy_J": 1000 * t, "peak_force_kN": 100 * t})
+            db.update(run["id"], kpis={**STOPPED, "absorbed_energy_J": 1000 * t, "peak_force_kN": 100 * t})
         prev = client.post(f"/api/studies/{st['id']}/trials/preview", json={
             "kind": "refine", "parent_trial_id": r["trial"]["id"], "cluster": "dev",
             "spec": {"n": 2, "top_k": 2, "shrink": 0.1}}).json()
@@ -142,7 +148,7 @@ def test_rank_runs_keeps_the_baseline_off_the_pareto_front(make_client):
 
     client, _ = make_client(FIXTURES / "crashbox")
     with client:
-        st = _study(client)
+        st = _study(client, objectives=["absorbed_energy_J", "peak_force_kN"])
         body = {"kind": "manual", "cluster": "dev", "include_baseline": True,
                 "spec": {"designs": [{"thickness": 1.8}, {"thickness": 2.0}]}}
         runs = client.post(f"/api/studies/{st['id']}/trials", json=body).json()["runs"]
@@ -151,7 +157,7 @@ def test_rank_runs_keeps_the_baseline_off_the_pareto_front(make_client):
         db = client.app.state.db
         # the baseline (runs[0]) would dominate the 2.0 mm design if it were a candidate
         for run, (e, f) in zip(runs, [(1000, 100), (990, 150), (1010, 160)], strict=True):
-            db.update(run["id"], kpis={"absorbed_energy_J": e, "peak_force_kN": f})
+            db.update(run["id"], kpis={**STOPPED, "absorbed_energy_J": e, "peak_force_kN": f})
         tb = Toolbox(client.app.state.runner, USER)
         out = asyncio.run(tb.rank_runs(study_id=st["id"]))
         assert out["sort_by"] == "absorbed_energy_J" and out["baseline"] == runs[0]["label"]
@@ -227,7 +233,7 @@ def test_a_run_cancelled_before_the_array_is_submitted_stays_out(make_client):
 def test_suggested_trial_from_a_model_of_the_completed_runs(make_client):
     client, _ = make_client(FIXTURES / "crashbox")
     with client:
-        st = _study(client)
+        st = _study(client, objectives=["absorbed_energy_J", "peak_force_kN"])
         sid = st["id"]
         suggest = {"kind": "suggest", "spec": {"q": 3, "seed": 4}, "cluster": "dev"}
         r = client.post(f"/api/studies/{sid}/trials/preview", json=suggest)
@@ -266,7 +272,7 @@ def test_constraints_on_results_decide_best_front_refine_and_suggest(make_client
                                                 "constraints": [{"kpi": "peak_force_kN", "op": "<", "value": 1}]})
         assert bad.status_code == 422
         cons = [{"kpi": "peak_force_kN", "op": "<=", "value": 200}]
-        st = _study(client, constraints=cons)
+        st = _study(client, constraints=cons, objectives=["absorbed_energy_J", "peak_force_kN"])
         sid = st["id"]
         assert st["constraints"] == [{"kpi": "peak_force_kN", "op": "<=", "value": 200.0}]
         ts = (1.4, 1.6, 1.8, 2.0, 2.2, 2.4)
@@ -277,7 +283,7 @@ def test_constraints_on_results_decide_best_front_refine_and_suggest(make_client
         db = client.app.state.db
         # more energy always costs more peak force; above 200 kN the designs break the limit
         for run, t in zip(r["runs"], ts, strict=True):
-            db.update(run["id"], kpis={"absorbed_energy_J": 1000 * t, "peak_force_kN": 100 * t})
+            db.update(run["id"], kpis={**STOPPED, "absorbed_energy_J": 1000 * t, "peak_force_kN": 100 * t})
         d = client.get(f"/api/studies/{sid}").json()
         assert d["feasible"] == 4 and d["completed"] == 6
         assert d["best"]["run_id"] == r["runs"][3]["id"]  # 2.0 mm: most energy within 200 kN
@@ -319,3 +325,94 @@ def test_constraints_on_results_decide_best_front_refine_and_suggest(make_client
         d = client.patch(f"/api/studies/{sid}", json={"constraints": []}).json()
         assert d["constraints"] == [] and d["feasible"] is None
         assert d["best"]["run_id"] == r["runs"][5]["id"]
+
+
+@pytest.mark.parametrize("objectives", [None, ["absorbed_energy_J", "peak_force_kN"]])
+def test_only_finished_crashes_are_ranked_and_learnt_from(make_client, objectives):
+    import asyncio
+
+    from conftest import USER
+    from simkivo_api.chat import Toolbox
+
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        st = _study(client, objectives=objectives)
+        ts = (1.4, 1.6, 1.8, 2.0, 2.2)
+        r = client.post(f"/api/studies/{st['id']}/trials", json={
+            "kind": "manual", "cluster": "dev", "spec": {"designs": [{"thickness": t} for t in ts]}}).json()
+        for run in r["runs"]:
+            wait_state(client, run["id"], DONE)
+        good = {"absorbed_energy_J": 2460.0, "max_crush_mm": 50.0, "peak_force_kN": 100.0, **STOPPED}
+        # better on every KPI, but: stopped early, failed, not a number, unknown
+        bad = {"absorbed_energy_J": 2500.0, "max_crush_mm": 0.2, "peak_force_kN": 1.0}
+        db = client.app.state.db
+        ids = [x["id"] for x in r["runs"]]
+        db.update(ids[0], kpis=good)
+        db.update(ids[1], kpis={**bad, "final_impactor_velocity_ms": 10.0})
+        db.update(ids[2], kpis={**bad, **STOPPED}, state="FAILED")
+        db.update(ids[3], kpis={**bad, "final_impactor_velocity_ms": None})
+        db.update(ids[4], kpis=bad)
+        d = client.get(f"/api/studies/{st['id']}").json()
+        assert d["best"]["run_id"] == d["trials"][0]["best"]["run_id"] == ids[0]
+        assert (d["completed"], d["not_comparable"], d["failed"]) == (4, 3, 1)
+        out = asyncio.run(Toolbox(client.app.state.runner, USER).rank_runs(study_id=st["id"]))
+        assert [x["id"] for x in out["ranking"]] == [ids[0]]
+        assert out["pareto_optimal"] == [r["runs"][0]["label"]]
+        assert {x["id"] for x in out["not_ranked"]} == set(ids[1:])
+        early = next(x for x in out["not_ranked"] if x["id"] == ids[1])
+        assert early["violations"][0]["kpi"] == "final_impactor_velocity_ms"
+        prev = client.post(f"/api/studies/{st['id']}/trials/preview", json={
+            "kind": "refine", "parent_trial_id": r["trial"]["id"], "cluster": "dev", "spec": {"n": 2}}).json()
+        assert prev["spec"]["elite_run_ids"] == [ids[0]]
+        sug = client.post(f"/api/studies/{st['id']}/trials/preview",
+                          json={"kind": "suggest", "cluster": "dev", "spec": {"q": 1}})
+        assert sug.status_code == 422 and "1 completed runs" in sug.json()["detail"]
+
+
+def test_a_new_product_default_leaves_studies_as_they_are(make_client, monkeypatch):
+    from simkivo_api.products import PRODUCTS
+
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        url = f"/api/studies/{_study(client)['id']}"
+        monkeypatch.setattr(PRODUCTS["crashbox"], "objectives", ["mean_force_kN"])
+        st = client.get(url).json()
+        assert st["objectives"] == ["max_crush_mm", "peak_force_kN"] and st["objectives_set"] is False
+        st = client.patch(url, json={"objectives": ["peak_force_kN"]}).json()
+        assert st["objectives"] == ["peak_force_kN"] and st["objectives_set"] is True
+        client.patch(url, json={"objectives": []})  # back to the defaults, the current ones
+        st = client.get(url).json()
+        assert st["objectives"] == ["mean_force_kN"] and st["objectives_set"] is False
+
+
+@pytest.mark.parametrize(("kpi", "op", "limit", "good", "bad"), [
+    ("energy_absorption_ratio", ">=", 0.9, 0.984, 0.0), ("residual_energy_ratio", "<=", 0.05, 0.016, 1.0)])
+def test_a_strong_rebound_breaks_a_constraint_on_the_energies(make_client, kpi, op, limit, good, bad):
+    import asyncio
+
+    from conftest import USER
+    from simkivo_api.chat import Toolbox
+
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        cons = [{"kpi": kpi, "op": op, "value": limit}]
+        st = _study(client, constraints=cons)
+        r = client.post(f"/api/studies/{st['id']}/trials", json={"kind": "manual", "cluster": "dev", "spec": {
+            "designs": [{"thickness": t} for t in (1.6, 1.8, 2.0)]}}).json()
+        ids = [x["id"] for x in r["runs"]]
+        for i in ids:
+            got = wait_state(client, i, DONE)["kpis"][kpi]  # from the solver's results
+            assert got > limit if op == ">=" else got < limit
+        db = client.app.state.db
+        absorbs = {"max_crush_mm": 54.2, "peak_force_kN": 150.0, kpi: good, **STOPPED}
+        rebounds = {"max_crush_mm": 40.0, "peak_force_kN": 125.0, "final_impactor_velocity_ms": -10.0}
+        db.update(ids[0], kpis=absorbs)
+        db.update(ids[1], kpis={**rebounds, kpi: bad})
+        db.update(ids[2], kpis=rebounds)  # not known: not feasible either
+        d = client.get(f"/api/studies/{st['id']}").json()
+        assert d["best"]["run_id"] == ids[0] and (d["completed"], d["feasible"]) == (3, 1)
+        out = asyncio.run(Toolbox(client.app.state.runner, USER).rank_runs(study_id=st["id"]))
+        assert out["pareto_optimal"] == [r["runs"][0]["label"]] and out["ranking"][0]["id"] == ids[0]
+        prev = client.post(f"/api/studies/{st['id']}/trials/preview", json={
+            "kind": "refine", "parent_trial_id": r["trial"]["id"], "cluster": "dev", "spec": {"n": 2}}).json()
+        assert prev["spec"]["elite_run_ids"] == [ids[0]] and prev["spec"]["constraints"] == cons

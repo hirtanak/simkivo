@@ -55,6 +55,8 @@ export interface Product {
   options_schema: JsonSchema;
   defaults: { params: Record<string, unknown>; options: Record<string, unknown> };
   kpi_columns: KpiColumn[];
+  /** what a completed run must satisfy to be ranked at all */
+  valid_when: Constraint[];
   /** default objectives for studies and ranking, most important first */
   objectives: string[];
   walltime: string;
@@ -430,7 +432,7 @@ export interface Study extends RunCounts {
   /** the signed-in user's access: owner, or as shared (editor / viewer) */
   role?: "owner" | "editor" | "viewer" | null;
   product: string;
-  /** the study's objectives, or the product's defaults when objectives_set is false */
+  /** stored with the study; objectives_set is false when they were the product's defaults then */
   objectives: string[];
   objectives_set: boolean;
   /** limits on result KPIs: only runs that meet all of them count as best or Pareto-optimal */

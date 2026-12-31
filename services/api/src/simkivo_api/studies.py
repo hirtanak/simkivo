@@ -175,7 +175,12 @@ def violation_total(kpis: dict, constraints: list[dict]) -> float:
 
 
 def _number(v: Any) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and not math.isnan(v)
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def comparable(run: Run) -> bool:
+    """A completed run whose KPIs can be ranked and learnt from (the product's valid_when)."""
+    return run.state == "COMPLETED" and feasible(run.kpis, PRODUCTS[run.product].valid_when)
 
 
 def scaled(runs: list[Run], keys: list[str], ranges: dict[str, list[float]]) -> np.ndarray:
@@ -216,7 +221,8 @@ class Studies:
     # studies ----------------------------------------------------------------------------
 
     def objectives(self, study: Study) -> list[str]:
-        """The study's objectives, or the product's defaults."""
+        """The study's objectives (stored when it is made, so that a new product default does not
+        change it); the product's defaults only where none are stored."""
         return list(study.objectives or PRODUCTS[study.product].objectives)
 
     @staticmethod
@@ -267,7 +273,9 @@ class Studies:
             owned_run(self.db, owner, baseline_run_id)
         with self.db.session() as s:
             st = Study(owner_id=owner, name=name.strip(), product=product,
-                       objectives=self._check_objectives(product, objectives),
+                       objectives=(self._check_objectives(product, objectives)
+                                   or list(PRODUCTS[product].objectives)),
+                       objectives_default=not objectives,
                        baseline_run_id=baseline_run_id, description=description, status="active",
                        budget=self._check_budget_fields(budget),
                        constraints=self.check_constraints(product, constraints))
@@ -449,7 +457,10 @@ class Studies:
     def update(self, owner: str, study_id: str, **fields: Any) -> Study:
         st = self.get(owner, study_id, "owner" if "budget" in fields else "edit")
         if "objectives" in fields:
-            fields["objectives"] = self._check_objectives(st.product, fields["objectives"])
+            # none given: back to the product's current defaults
+            fields["objectives_default"] = not fields["objectives"]
+            fields["objectives"] = (self._check_objectives(st.product, fields["objectives"])
+                                    or list(PRODUCTS[st.product].objectives))
         if "budget" in fields:
             fields["budget"] = self._check_budget_fields(fields["budget"])
         if "constraints" in fields:
@@ -521,7 +532,7 @@ class Studies:
         With constraints: the feasible designs; while none is feasible, the least violating."""
         better = PRODUCTS[study.product].better
         objs = self.objectives(study)
-        done = [r for r in runs if r.state == "COMPLETED" and r.id != study.baseline_run_id]
+        done = [r for r in runs if comparable(r) and r.id != study.baseline_run_id]
         if cons := self.constraints(study):
             ok = [r for r in done if feasible(r.kpis, cons)]
             if not ok:
@@ -557,6 +568,7 @@ class Studies:
             spec["ranges"] = refine_ranges(parent_ranges, [r.params for r in elite],
                                            float(spec.get("shrink", 0.5)))
             spec["elite_run_ids"] = [r.id for r in elite]
+            spec.update(objectives=self.objectives(st), constraints=self.constraints(st))  # chosen by
             base = base or parent.spec.get("base_run_id")
             spec["base_run_id"] = base
             spec.setdefault("n", 8)
@@ -615,7 +627,7 @@ class Studies:
         if not found:
             raise ValueError("no valid new design found inside the ranges")
         sign = {o: (1 if better[o] == "lower" else -1) for o in objs}
-        spec.update(q=q, seed=seed, ranges=ranges, training_runs=len(done), objectives=objs,
+        spec.update(q=q, seed=seed, ranges=ranges, training_runs=len(done), objectives=objs, constraints=cons,
                     predictions=[{o: [round(sign[o] * s.mean[j], 6), round(s.sd[j], 6)]
                                   for j, o in enumerate(objs)} | {"ei": round(s.ei, 6)}
                                  | ({"feasible_p": round(s.feasible_p, 3)} if cons else {})
@@ -629,7 +641,7 @@ class Studies:
                 outputs: list[str] = ()) -> tuple[list[str], dict[str, list[float]], list[Run]]:
         """What a model of the study learns from: the parameter keys (sorted), their ranges
         (given; else the union of the study's trial ranges; else what the runs varied) and the
-        completed runs that have every parameter and every KPI in `outputs`."""
+        completed, comparable runs that have every parameter and every KPI in `outputs`."""
         runs = self.db.list(None, study_id=st.id, limit=2000)
         if trial_ids:
             runs = [r for r in runs if r.trial_id in set(trial_ids)]
@@ -648,7 +660,7 @@ class Studies:
         if bad := sorted(set(ranges) - numeric_params(st.product)):
             raise ValueError(f"not numeric parameters of {st.product}: {bad}")
         keys = sorted(ranges)
-        done = [r for r in runs if r.state == "COMPLETED"
+        done = [r for r in runs if comparable(r)
                 and all(isinstance(r.params.get(k), (int, float)) for k in keys)
                 and all(_number(r.kpis.get(o)) for o in outputs)]
         if len(done) < (need := suggest_mod.min_runs(len(keys))):
@@ -782,7 +794,8 @@ class Studies:
         def counts(rs: list[Run]) -> dict:
             done = [r for r in rs if r.state == "COMPLETED"]
             return {"runs": len(rs), "completed": len(done),
-                    "feasible": sum(feasible(r.kpis, cons) for r in done) if cons else None,
+                    "feasible": sum(feasible(r.kpis, cons) for r in done if comparable(r)) if cons else None,
+                    "not_comparable": sum(not comparable(r) for r in done),
                     "failed": sum(r.state in ("FAILED", "ERROR", "CANCELLED")
                                   and r.id not in superseded for r in rs),
                     "active": sum(not r.is_terminal for r in rs)}
@@ -790,7 +803,7 @@ class Studies:
         def best(rs: list[Run]) -> dict | None:
             if not objs:
                 return None
-            designs = [r for r in rs if r.id != study.baseline_run_id
+            designs = [r for r in rs if comparable(r) and r.id != study.baseline_run_id
                        and (not cons or feasible(r.kpis, cons))]
             order = rank([r.kpis for r in designs], objs[0], better[objs[0]])
             if not order:
@@ -799,7 +812,7 @@ class Studies:
             return {"run_id": r.id, "label": r.label, "kpi": objs[0], "value": r.kpis[objs[0]]}
 
         d = study.to_dict() | {"role": self.role(owner, study), "objectives": objs, "constraints": cons,
-                               "objectives_set": bool(study.objectives),
+                               "objectives_set": bool(study.objectives) and not study.objectives_default,
                                **counts(runs), "best": best(runs),
                                "budget": self.budget_status(owner, study, runs)}
         trials = self.trials(study.id)

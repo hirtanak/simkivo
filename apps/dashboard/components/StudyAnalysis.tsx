@@ -6,7 +6,7 @@ import { useState } from "react";
 import ScatterChart, { type ScatterGroup, type ScatterPoint } from "@/components/ScatterChart";
 import { TERMINAL, type Constraint, type Product, type Run } from "@/lib/api";
 import { fmt, kpiLabel } from "@/lib/format";
-import { betterOf, changePct, constraintText, feasible, isImprovement, isObjective, num, objectiveKeys, pareto, rank, violations } from "@/lib/study";
+import { betterOf, changePct, comparable, constraintText, feasible, isImprovement, isObjective, num, objectiveKeys, pareto, rank, violations } from "@/lib/study";
 
 // Reference palette: the first three categorical slots validate for scatter (all pairs).
 const GROUPS: ScatterGroup[] = [
@@ -42,12 +42,14 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
 
   const isBaseline = (r: Run) => (baselineId ? r.id === baselineId
     : r.params?.stock === true || /\bbaseline\b/i.test(r.label));
-  const done = runs.filter((r) => r.state === "COMPLETED");
+  const completed = runs.filter((r) => r.state === "COMPLETED");
+  const done = completed.filter((r) => comparable(r, product));
+  const unranked = completed.length - done.length;
   const pending = runs.filter((r) => !TERMINAL.includes(r.state));
   const failed = runs.filter((r) => TERMINAL.includes(r.state) && r.state !== "COMPLETED");
   const numericParams = Object.entries(product.params_schema.properties ?? {})
     .filter(([, s]) => s.type === "number").map(([k]) => k);
-  const base = done.find(isBaseline);
+  const base = completed.find(isBaseline);
   const designs = done.filter((r) => !isBaseline(r));
   const ok = (r: Run) => feasible(r.kpis, constraints);
   const candidates = designs.filter(ok);
@@ -91,8 +93,9 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
     <div className="stack">
       <div className="row" style={{ justifyContent: "space-between" }}>
         <span className="muted">
-          {done.length} completed{pending.length ? `, ${pending.length} running or queued` : ""}
+          {completed.length} completed{pending.length ? `, ${pending.length} running or queued` : ""}
           {failed.length ? `, ${failed.length} failed` : ""}
+          {unranked > 0 && ` · ${unranked} not ranked (needs ${product.valid_when.map(constraintText).join(", ")})`}
           {constraints.length > 0 && ` · ${candidates.length} of ${designs.length} designs meet ${constraints.map(constraintText).join(", ")}`}
           {base ? ` · baseline: ${base.label}` : " · no completed baseline"}
         </span>

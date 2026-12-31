@@ -533,6 +533,7 @@ def main(argv: list[str] | None = None) -> None:
     st.add_argument("dir")
     rj = sub.add_parser("rejudge", help="judge the causes the judge could not judge during a run (run stopped)")
     rj.add_argument("dir")
+    rj.add_argument("--data", required=True, help="the run's data directory (holds the judge cache)")
     rp = sub.add_parser("report", help="re-evaluate a run with the current checks and rewrite its report")
     rp.add_argument("dir")
     rp.add_argument("--no-pdf", action="store_true")

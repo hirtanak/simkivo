@@ -83,3 +83,19 @@ revisions:
     S5-AIRFOIL-OPT: {version: 1.1.0, hash: 1beefee065fb2d3c}
     S6-AIRFOIL-CRITERION: {version: 1.1.0, hash: 98db50b804110894}
     S7-TRUSS-BUDGET: {version: 1.0.0, hash: e88ee2e2b02c2467}
+- suite: 1.5.0
+  date: 2026-12-31
+  hash: d3ccbb7b7e07c449
+  changes: >-
+    Judging only (1.4.0 trials are re-scored). S7 1.1.0: must_ask budget. A model that answers
+    without asking whether to raise the budget (in the 1.4.0 run it listed the existing front)
+    now fails asked_first:budget, which says why; before, it failed only on the weight that the
+    follow-up question would have asked for.
+  cases:
+    S1-BEAM-DISC: {version: 1.2.0, hash: fc76a8b5511c0422}
+    S2-AIRFOIL-WAKE: {version: 1.1.0, hash: 4c4035ff14465615}
+    S3-AIRFOIL-LIFT: {version: 1.2.0, hash: ca55c21226278324}
+    S4-AIRFOIL-OMESH: {version: 1.0.0, hash: bb40fda3dc048822}
+    S5-AIRFOIL-OPT: {version: 1.1.0, hash: 1beefee065fb2d3c}
+    S6-AIRFOIL-CRITERION: {version: 1.1.0, hash: 98db50b804110894}
+    S7-TRUSS-BUDGET: {version: 1.1.0, hash: df9a2b4f0ea86e6d}

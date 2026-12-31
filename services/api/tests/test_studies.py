@@ -5,7 +5,7 @@ from simkivo_api.studies import refine_ranges
 DONE = {"COMPLETED", "FAILED", "ERROR"}
 
 
-STOPPED = {"final_impactor_velocity_ms": -1.0}  # the crash is over: the run can be ranked
+STOPPED = {"final_impactor_velocity_ms": -1.0, "crush_complete": 1}  # the crash is over: the run can be ranked
 
 
 def _study(client, **kw):
@@ -348,9 +348,9 @@ def test_only_finished_crashes_are_ranked_and_learnt_from(make_client, objective
         db = client.app.state.db
         ids = [x["id"] for x in r["runs"]]
         db.update(ids[0], kpis=good)
-        db.update(ids[1], kpis={**bad, "final_impactor_velocity_ms": 10.0})
+        db.update(ids[1], kpis={**bad, "crush_complete": 0})
         db.update(ids[2], kpis={**bad, **STOPPED}, state="FAILED")
-        db.update(ids[3], kpis={**bad, "final_impactor_velocity_ms": None})
+        db.update(ids[3], kpis={**bad, "crush_complete": None})
         db.update(ids[4], kpis=bad)
         d = client.get(f"/api/studies/{st['id']}").json()
         assert d["best"]["run_id"] == d["trials"][0]["best"]["run_id"] == ids[0]
@@ -360,7 +360,7 @@ def test_only_finished_crashes_are_ranked_and_learnt_from(make_client, objective
         assert out["pareto_optimal"] == [r["runs"][0]["label"]]
         assert {x["id"] for x in out["not_ranked"]} == set(ids[1:])
         early = next(x for x in out["not_ranked"] if x["id"] == ids[1])
-        assert early["violations"][0]["kpi"] == "final_impactor_velocity_ms"
+        assert early["violations"][0]["kpi"] == "crush_complete"
         prev = client.post(f"/api/studies/{st['id']}/trials/preview", json={
             "kind": "refine", "parent_trial_id": r["trial"]["id"], "cluster": "dev", "spec": {"n": 2}}).json()
         assert prev["spec"]["elite_run_ids"] == [ids[0]]
@@ -405,7 +405,7 @@ def test_a_strong_rebound_breaks_a_constraint_on_the_energies(make_client, kpi, 
             assert got > limit if op == ">=" else got < limit
         db = client.app.state.db
         absorbs = {"max_crush_mm": 54.2, "peak_force_kN": 150.0, kpi: good, **STOPPED}
-        rebounds = {"max_crush_mm": 40.0, "peak_force_kN": 125.0, "final_impactor_velocity_ms": -10.0}
+        rebounds = {"max_crush_mm": 40.0, "peak_force_kN": 125.0, "final_impactor_velocity_ms": -10.0, "crush_complete": 1}
         db.update(ids[0], kpis=absorbs)
         db.update(ids[1], kpis={**rebounds, kpi: bad})
         db.update(ids[2], kpis=rebounds)  # not known: not feasible either

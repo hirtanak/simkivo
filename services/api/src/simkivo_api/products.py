@@ -101,6 +101,8 @@ class Product:
     # study's constraints; a missing KPI does not): other runs are never ranked, in a front or
     # training data
     valid_when: list[dict] = field(default_factory=list)
+    # KPIs that judge the run rather than measure it: a backfill replaces them in earlier runs
+    judged: tuple[str, ...] = ()
     # options -> what runs must share for their KPIs to be compared or learnt from together (load,
     # mesh, solver run); None: options are not told apart (e.g. a study varies them)
     condition: Callable[[dict], dict] | None = None
@@ -159,7 +161,8 @@ def _crash_kpis(res: Path, options: dict, params: dict | None = None) -> dict:
     out = kpi.engine_status(_read(res / "CRASHBOX_0001.out"))
     th = _read(res / "CRASHBOXT01.csv")
     if th:
-        out |= kpi.crash_kpis(th, o.load.mass_kg, o.load.velocity_ms, gap_mm=o.load.gap_mm)
+        out |= kpi.crash_kpis(th, o.load.mass_kg, o.load.velocity_ms, gap_mm=o.load.gap_mm,
+                               th_dt_ms=o.run.th_dt_ms, end_time_ms=o.run.end_time_ms)
     return out
 
 
@@ -635,13 +638,18 @@ PRODUCTS: dict[str, Product] = {
                      # the start: to ask for absorption with a constraint
                      ("energy_absorption_ratio", "", "none"), ("residual_energy_ratio", "", "none")],
         checks=[("energy_error_pct", "%"), ("energy_balance_error_pct", "%"), ("hourglass_energy_ratio", ""),
-                ("contact_energy_ratio", ""), ("added_mass_pct", "%"), ("force_work_ratio", ""),
-                ("peak_force_raw_kN", "kN"), ("contact_time_ms", "ms"), ("stop_time_ms", "ms")],
+                ("contact_energy_ratio", ""), ("contact_energy_max_ratio", ""), ("added_mass_pct", "%"),
+                ("base_force_work_ratio", ""),
+                ("peak_force_raw_kN", "kN"), ("contact_time_ms", "ms"), ("stop_time_ms", "ms"),
+                ("crush_stroke_tol_mm", "mm"), ("history_complete", ""), ("history_max_gap_ms", "ms"),
+                ("history_dropped_rows", "")],
         objectives=["max_crush_mm", "peak_force_kN"],
         # the impactor has stopped (or rebounds): in a run that ends before, crush and peak force
         # are those so far, and look better the earlier it ends. How much energy the tube must absorb is a requirement
         # of the design: a constraint of the study (energy_absorption_ratio, residual_energy_ratio)
-        valid_when=[{"kpi": "final_impactor_velocity_ms", "op": "<=", "value": 0.0}],
+        # Nor can a run be compared whose time history has holes. Both are in crush_complete (kpi.py)
+        valid_when=[{"kpi": "crush_complete", "op": ">=", "value": 1}],
+        judged=("crush_complete", "history_complete"),
         condition=_crash_condition,
     ),
     "ahmed": Product(

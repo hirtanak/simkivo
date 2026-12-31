@@ -117,8 +117,11 @@ def test_crush_stroke_counts_from_the_first_contact():
     assert k["final_impactor_velocity_ms"] == pytest.approx(-3.5)
     # without the gap the contact is known to one sample (0.1 mm)
     assert crash_kpis(_th(t, gap=5.0), 10, 10)["crush_stroke_mm"] == pytest.approx(50, abs=0.12)
+    assert crash_kpis(_th(t, gap=5.0), 10, 10)["crush_stroke_tol_mm"] == pytest.approx(0.1, abs=0.01)
+    assert k["crush_stroke_tol_mm"] == 0
     # a gap that the impulses contradict does not count
-    assert crash_kpis(_th(t, gap=5.0), 10, 10, gap_mm=1.0)["crush_stroke_mm"] == pytest.approx(50, abs=0.12)
+    off = crash_kpis(_th(t, gap=5.0), 10, 10, gap_mm=1.0)
+    assert off["crush_stroke_mm"] == pytest.approx(50, abs=0.12) and off["crush_stroke_tol_mm"] > 0
     # no gap: both are the same
     k = crash_kpis(_th(t), 10, 10, gap_mm=0.0)
     assert k["crush_stroke_mm"] == k["max_crush_mm"]
@@ -127,12 +130,57 @@ def test_crush_stroke_counts_from_the_first_contact():
 def test_runs_that_end_early():
     before = crash_kpis(_th(np.linspace(0, 0.4, 41), gap=5.0), 10, 10, gap_mm=5.0)
     assert before["crush_stroke_mm"] is None and before["contact_time_ms"] is None
-    assert before["stop_time_ms"] is None and before["force_work_ratio"] is None
+    assert before["stop_time_ms"] is None and before["base_force_work_ratio"] is None
     moving = crash_kpis(_th(np.linspace(0, 5, 501), gap=5.0), 10, 10, gap_mm=5.0)
     assert moving["stop_time_ms"] is None and moving["final_impactor_velocity_ms"] > 0
     # still moving, slowly: not rounded to a stop
     slow = crash_kpis(_th(np.linspace(0, 9.9998, 1001)), 10, 10)
-    assert 0 < slow["final_impactor_velocity_ms"] < 5e-4
+    assert 0 < slow["final_impactor_velocity_ms"] < 5e-4 and slow["crush_complete"] == 0
+    # not even when the stored speed is rounded to 0
+    slower = crash_kpis(_th(np.linspace(0, 10 - 4e-7, 1001)), 10, 10)
+    assert slower["final_impactor_velocity_ms"] == 0 and slower["crush_complete"] == 0
+    assert slower["stop_time_ms"] is None
+    assert crash_kpis(_th(np.linspace(0, 12, 1201)), 10, 10)["crush_complete"] == 1
+
+
+def test_stroke_does_not_depend_on_the_output_interval():
+    # 10 kN on 10 kg at 10 m/s: 50 mm after 10 ms, between two samples
+    coarse = crash_kpis(_th([0, 4, 8, 12]), 10, 10, gap_mm=0.0, th_dt_ms=4.0, end_time_ms=12.0)
+    assert coarse["crush_stroke_mm"] == pytest.approx(50) and coarse["stop_time_ms"] == pytest.approx(10)
+    assert coarse["max_crush_mm"] == 48 and coarse["crush_complete"] == 1  # the largest sample, as before
+
+
+def _without(text: str, lo: float, hi: float) -> str:
+    head, *rows = text.splitlines()
+    return "\n".join([head, *(r for r in rows if not lo <= float(r.split(",")[0]) < hi)])
+
+
+def test_incomplete_histories_are_not_complete():
+    full = _th(np.linspace(0, 14, 1401), gap=5.0)
+    args = {"gap_mm": 5.0, "th_dt_ms": 0.01, "end_time_ms": 14.0}
+    k = crash_kpis(full, 10, 10, **args)
+    assert (k["history_complete"], k["crush_complete"], k["history_dropped_rows"]) == (1, 1, 0) and "_warnings" not in k
+    # the start is lost: the travel is not known, and no number stands in for it
+    start = crash_kpis(_without(full, 0, 4), 10, 10, **args)
+    assert start["history_complete"] == start["crush_complete"] == 0 and "after the contact" in start["_warnings"][0]
+    assert start["max_crush_mm"] is start["crush_stroke_mm"] is start["mean_force_kN"] is start["contact_time_ms"] is None
+    hole = crash_kpis(_without(full, 3, 5), 10, 10, **args)
+    assert hole["crush_complete"] == 0 and hole["history_max_gap_ms"] == pytest.approx(2, abs=0.02)
+    assert "no samples between" in hole["_warnings"][0]
+    # the end is lost, after the impactor stopped
+    tail = crash_kpis(_without(full, 12, 99), 10, 10, **args)
+    assert tail["stop_time_ms"] and tail["crush_complete"] == 0 and "it ends at" in tail["_warnings"][0]
+    # one or two rows lost, or the first ones while the impactor flies freely: nothing changes
+    for lo, hi in ((5, 5.015), (0, 0.025)):
+        few = crash_kpis(_without(full, lo, hi), 10, 10, **args)
+        assert few["crush_complete"] == 1 and few["crush_stroke_mm"] == pytest.approx(k["crush_stroke_mm"], abs=0.01)
+        assert few["max_crush_mm"] == pytest.approx(k["max_crush_mm"], abs=0.01)
+    # a restart that writes rows again leaves a complete history; one that starts later does not
+    rows = full.splitlines()
+    again = crash_kpis("\n".join([*rows[:800], *rows[600:]]), 10, 10, **args)
+    assert (again["crush_complete"], again["history_dropped_rows"]) == (1, 200)
+    late = crash_kpis("\n".join([*rows[:800], *rows[900:]]), 10, 10, **args)
+    assert late["crush_complete"] == 0
 
 
 def test_history_with_uneven_repeated_and_broken_rows():
@@ -142,7 +190,7 @@ def test_history_with_uneven_repeated_and_broken_rows():
     k = crash_kpis(good, 10, 10, gap_mm=1.0)
     assert k["crush_stroke_mm"] == pytest.approx(50, abs=0.02)
     assert k["peak_force_raw_kN"] == pytest.approx(10, rel=1e-3)
-    assert k["force_work_ratio"] == pytest.approx(1, abs=0.03)
+    assert k["base_force_work_ratio"] == pytest.approx(1, abs=0.03)
     # a restart writes earlier rows again; a killed run leaves half a row; a value overflows
     rows = good.splitlines()
     broken = [*rows[:900], *rows[700:900], rows[900].replace(rows[900].split(",")[1], "nan"), *rows[901:], rows[-1][:20]]
@@ -167,7 +215,7 @@ def test_energy_checks():
     k = crash_kpis(_th(t), 10, 10)
     assert k["energy_balance_error_pct"] == pytest.approx(0, abs=1e-6)
     assert k["contact_energy_ratio"] == pytest.approx(1 / 9, abs=1e-4)
-    assert k["hourglass_energy_ratio"] == pytest.approx(0.01 / 0.9, abs=1e-4)
+    assert k["hourglass_energy_ratio"] == pytest.approx(5 / 432, abs=1e-4)  # largest over the internal energy at the end
     assert k["added_mass_pct"] == 0
     # 500 J at the start: 25 J too much is +5 %, the sign stays
     assert crash_kpis(_th(t, bump=("INTERNAL ENERGY", 25_000)), 10, 10)["energy_balance_error_pct"] == pytest.approx(5)

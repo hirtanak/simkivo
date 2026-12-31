@@ -146,5 +146,29 @@ def test_crash_runs_get_their_energy_ratios(tmp_path):
                 (rid, json.dumps({"load": {"velocity_ms": 10.0}}), json.dumps(kpis)))
     command.upgrade(cfg, "head")
     db = Database(f"sqlite:///{tmp_path / 'r.db'}")
-    assert db.get("ok").kpis == {**old["ok"], "energy_absorption_ratio": 0.984, "residual_energy_ratio": 0.01}
+    assert db.get("ok").kpis == {**old["ok"], "energy_absorption_ratio": 0.984, "residual_energy_ratio": 0.01,
+                                  "crush_complete": 1}
     assert all(not {"energy_absorption_ratio", "residual_energy_ratio"} & set(db.get(r).kpis) for r in ("zero", "nan", "none"))
+
+
+def test_crash_runs_whose_stored_speed_tells_get_crush_complete(tmp_path):
+    import json
+
+    from alembic import command
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'c.db'}")
+    cfg = migrate._config(engine)
+    command.upgrade(cfg, "0025")
+    # 0 was rounded to three digits: the impactor may still move, so that run is left without a value
+    speeds = {"rebound": -0.001, "moving": 0.001, "rounded": 0.0, "minus_zero": -0.0, "unknown": None}
+    with engine.begin() as conn:
+        for rid, v in speeds.items():
+            conn.exec_driver_sql(
+                "INSERT INTO runs (id, owner_id, label, product, params, options, cluster, ntasks, state, "
+                "kpis, build_info, created_at, updated_at) VALUES (?, 'local', 'x', 'crashbox', '{}', '{}', "
+                "'dev', 4, 'COMPLETED', ?, '{}', '2026-12-01 00:00:00', '2026-12-01 00:00:00')",
+                (rid, json.dumps({"final_impactor_velocity_ms": v})))
+    command.upgrade(cfg, "head")
+    db = Database(f"sqlite:///{tmp_path / 'c.db'}")
+    assert {r: db.get(r).kpis.get("crush_complete") for r in speeds} == {
+        "rebound": 1, "moving": 0, "rounded": None, "minus_zero": None, "unknown": None}

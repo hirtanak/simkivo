@@ -27,7 +27,7 @@ def _computed(client, sid, ts, options, scale=1.0, **params):
         wait_state(client, run["id"], DONE)
         client.app.state.db.update(run["id"], kpis={
             "max_crush_mm": scale * (80 - 20 * t), "peak_force_kN": scale * 100 * t, "absorbed_energy_J": 2460.0,
-            "final_impactor_velocity_ms": -1.0})
+            "crush_complete": 1})
     return r["trial"]["id"], [x["id"] for x in r["runs"]]
 
 
@@ -397,15 +397,15 @@ def test_a_baseline_that_cannot_be_compared_is_no_reference(make_client):
         sid = client.post("/api/studies", json={"name": "Short", "product": "crashbox"}).json()["id"]
         _, (base, a, b) = _computed(client, sid, (1.4, 1.6, 1.8), {})
         db = client.app.state.db
-        db.update(base, kpis={**db.get(base).kpis, "final_impactor_velocity_ms": 3.0})  # ended too early
+        db.update(base, kpis={**db.get(base).kpis, "crush_complete": 0})  # ended too early
         client.patch(f"/api/studies/{sid}", json={"baseline_run_id": base})
         tb = Toolbox(client.app.state.runner, USER)
         out = asyncio.run(tb.rank_runs(study_id=sid))
         assert {r["id"] for r in out["ranking"]} == {a, b} and out["baseline_kpis"] is None
         assert all(r["vs_baseline"] is None for r in out["ranking"])
-        assert "final_impactor_velocity_ms <= 0" in out["baseline_note"]
+        assert "crush_complete >= 1" in out["baseline_note"]
         out = asyncio.run(tb.compare_runs(base, [a]))
-        assert "final_impactor_velocity_ms <= 0" in out["baseline_note"]
+        assert "crush_complete >= 1" in out["baseline_note"]
         assert all(d["change_vs_baseline_pct"] is None for k in out["kpis"] for d in k["designs"])
         out = asyncio.run(tb.compare_runs(a, [base, b]))
         assert "baseline_note" not in out and len(out["not_comparable"]) == 1

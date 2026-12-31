@@ -15,6 +15,8 @@ import json
 import math
 import os
 import sys
+from datetime import UTC, datetime
+from importlib.metadata import version
 from pathlib import Path
 
 from .audit import Audit
@@ -283,13 +285,16 @@ def fields_command(argv: list[str]) -> int:
 def _same_kpi(a, b) -> bool:
     num = (int, float)
     if isinstance(a, num) and isinstance(b, num):  # a KPI may be stored with fewer digits
+        if (a > 0) != (b > 0):  # stopped or not, for a speed
+            return False
         return math.isclose(a, b, rel_tol=1e-3, abs_tol=2e-3)
     return a == b
 
 
 def kpis_command(argv: list[str]) -> int:
     """Add KPIs a completed run lacks (from a version that did not have them), read from its stored
-    results. A stored value is never changed; one that would come out differently now is reported."""
+    results. A stored value is not changed, and is reported when it would come out differently now; only
+    the product's judgements of a run (Product.judged) are replaced."""
     from sqlalchemy import select
 
     from .db import Run
@@ -306,7 +311,7 @@ def kpis_command(argv: list[str]) -> int:
     db = Database(f"sqlite:///{data / 'simkivo.db'}")
     with db.session() as s:
         runs = list(s.scalars(select(Run).where(Run.state == "COMPLETED")))
-    done = failed = complete = no_results = 0
+    done = failed = complete = no_results = unclear = judged = 0
     added: dict[str, int] = {}
     for run in runs:
         product = PRODUCTS.get(run.product)
@@ -324,28 +329,38 @@ def kpis_command(argv: list[str]) -> int:
             continue
         old = run.kpis or {}
         other = [f"{k} {old[k]} (now {v})" for k, v in now.items()
-                 if old.get(k) is not None and v is not None and not _same_kpi(old[k], v)]
+                 if k not in product.judged and not k.startswith("_") and old.get(k) is not None and v is not None
+                 and not _same_kpi(old[k], v)]
         if other:
             print(f"{run.id}: stored values kept, though they differ: {', '.join(other)}", file=sys.stderr)
         new = {k: v for k, v in now.items() if k not in old and v is not None}
-        if not new:
-            complete += 1
+        if missing := [k for k in product.judged if now.get(k) is None]:
+            unclear += 1  # its files are missing or too short; what was stored stays
+            print(f"{run.id}: cannot be judged from its files: no {', '.join(missing)}", file=sys.stderr)
+        verdict = {k: now[k] for k in product.judged if now.get(k) is not None and k in old and old[k] != now[k]}
+        if verdict:
+            judged += 1
+            print(f"{run.id}: judged again: {', '.join(f'{k} {old[k]} -> {v}' for k, v in verdict.items())}", file=sys.stderr)
+        if not new and not verdict:
+            complete += not missing
             continue
         if not args.dry_run:
             with db.session() as s:
                 r = s.get(Run, run.id)
                 if r is None:  # deleted meanwhile
                     continue
-                r.kpis = new | (r.kpis or {})
+                note = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "version": version("simkivo-api"),
+                        "keys": sorted(new | verdict)}
+                r.kpis = new | (r.kpis or {}) | verdict | {"_backfill": note}
                 s.commit()
-        done += 1
+        done += bool(new)
         for k in new:
             added[k] = added.get(k, 0) + 1
     print(f"KPIs {'would be ' if args.dry_run else ''}added to {done} runs ({complete} lack none, "
-          f"{no_results} without stored results, {failed} failed)"
+          f"{no_results} without stored results, {unclear} cannot be judged, {judged} judged differently, {failed} failed)"
           + (f": {', '.join(f'{k} {n}' for k, n in sorted(added.items()))}" if added else ""))
-    if done and not args.dry_run:
-        _cli_audit(db, "kpis.backfill", "runs", args.product or "all", runs=done, added=added)
+    if (done or judged) and not args.dry_run:
+        _cli_audit(db, "kpis.backfill", "runs", args.product or "all", runs=done, judged=judged, added=added)
     return 1 if failed else 0
 
 

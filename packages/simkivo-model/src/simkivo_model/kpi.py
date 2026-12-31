@@ -73,12 +73,42 @@ def _crash_arrays(head: list[str], data: np.ndarray, mass_kg: float, velocity_ms
     return {
         "time_ms": t,
         "force_kN": _moving_average(np.gradient(imp_base, t), n) / 1000.0,
-        "displacement_mm": np.concatenate(
+        # before the first sample the impactor flew freely if it has no impulse yet (_history says so)
+        "displacement_mm": velocity_ms * t[0] + np.concatenate(
             [[0.0], np.cumsum(0.5 * (v[1:] + v[:-1]) * np.diff(t))]),
         "velocity_ms": v,
         "internal_energy_J": data[:, col(lambda h: h.endswith(" IE"))] / 1000.0,  # mJ -> J
         "impactor_energy_J": 0.5 * mass_kg * v**2,
     }
+
+
+# output intervals that may be missing in one place (start, end or between two samples) of a time history
+# that still counts as complete: a stray broken row does no harm, as the impulses are cumulative
+MISSING_INTERVALS = 2
+
+
+def _history(head: list[str], data: np.ndarray, v: np.ndarray, velocity_ms: float, rows: int,
+             th_dt_ms: float | None, end_time_ms: float | None) -> dict:
+    """Whether the samples cover the run, from before the contact to its end, without a large hole.
+    The solver writes the first step after each th_dt_ms, so samples are up to one step further apart."""
+    t = data[:, 0]
+    gaps = np.diff(t)
+    dt = th_dt_ms or float(np.median(gaps))
+    step = float(data[:, head.index("TIME STEP")].max()) if "TIME STEP" in head else 0.1 * dt
+    allowed = (MISSING_INTERVALS + 1) * dt + step
+    k = int(gaps.argmax())
+    why = []
+    if t[0] > allowed or v[0] < velocity_ms * (1 - 1e-9):
+        why.append(f"it starts at {t[0]:.4g} ms" + (", after the contact" if v[0] < velocity_ms * (1 - 1e-9) else ""))
+    if gaps[k] > allowed:
+        why.append(f"no samples between {t[k]:.4g} and {t[k + 1]:.4g} ms")
+    if end_time_ms and t[-1] < end_time_ms - allowed:
+        why.append(f"it ends at {t[-1]:.4g} of {end_time_ms:.4g} ms")
+    out = {"history_complete": 0 if why else 1, "history_dropped_rows": rows - len(t),
+           "history_max_gap_ms": round(float(gaps[k]), 4)}
+    if why:
+        out["_warnings"] = ["the time history is incomplete (" + "; ".join(why) + "): the run is not compared with others"]
+    return out
 
 
 def _crash_checks(head: list[str], data: np.ndarray) -> dict:
@@ -104,8 +134,9 @@ def _crash_checks(head: list[str], data: np.ndarray) -> dict:
     if ie is not None and ie[-1] > 0:
         if contact is not None:
             out["contact_energy_ratio"] = round(float(contact[-1] / ie[-1]), 5)
+            out["contact_energy_max_ratio"] = round(float(np.abs(contact).max() / ie[-1]), 5)
         # shells with physical stabilization (QEPH) report theirs per part only
-        shares = [x[-1] for x in (hourglass, part("HE")) if x is not None]
+        shares = [np.abs(x).max() for x in (hourglass, part("HE")) if x is not None]
         if shares:
             out["hourglass_energy_ratio"] = round(float(max(shares) / ie[-1]), 5)
     # relative to the tube: the total mass is nearly all impactor
@@ -116,14 +147,21 @@ def _crash_checks(head: list[str], data: np.ndarray) -> dict:
 
 
 def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float = 0.3,
-               gap_mm: float | None = None) -> dict:
+               gap_mm: float | None = None, th_dt_ms: float | None = None,
+               end_time_ms: float | None = None) -> dict:
     """KPIs of a crash box run; {} when the history has fewer than two samples.
 
     max_crush_mm is the impactor's largest travel from its start, initial gap included.
     crush_stroke_mm counts from the first contact: the tube's largest shortening, before any spring-back
     (None when the impactor has not touched the tube). The contact lies between the last sample without
-    and the first with an impulse on the impactor; gap_mm places it there. In a run that ends before
-    the impactor stops, both are the values so far.
+    and the first with an impulse on the impactor; gap_mm places it there, otherwise the stroke is too
+    long by up to crush_stroke_tol_mm. The end is where the speed, linear between two samples,
+    reaches 0; max_crush_mm is the largest value at a sample, as in earlier versions. In a run that ends
+    before the impactor stops, both are the values so far.
+
+    th_dt_ms and end_time_ms (what the run was asked to write) tell whether the history is complete.
+    crush_complete: 1 when it is and the impactor has stopped, judged on unrounded values, else 0.
+    Without the start of the history the travel is not known: what follows from it is None.
     """
     try:
         head, data = _th_table(th_csv)
@@ -138,18 +176,30 @@ def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float
     initial_j = 0.5 * mass_kg * velocity_ms**2
     mean_kn = absorbed_j / crush if crush > 0 else 0.0  # J/mm = kN
     touched = np.flatnonzero(v < velocity_ms * (1 - 1e-9))
-    contact_ms = stroke = None
+    contact_ms = stroke = tol = stop_ms = None
+    deepest = crush
+    stopped = np.flatnonzero(v <= 0)
+    if len(stopped):
+        k = int(stopped[0])
+        stop_ms = float(a["time_ms"][k])
+        if k:
+            back = (stop_ms - float(a["time_ms"][k - 1])) * float(v[k - 1] / (v[k - 1] - v[k]))
+            stop_ms = float(a["time_ms"][k - 1]) + back
+            deepest = float(travel[k - 1]) + 0.5 * float(v[k - 1]) * back
     if len(touched):
         k = int(touched[0])
         before, after = (float(travel[k - 1]) if k else 0.0), float(travel[k])
-        at = before if gap_mm is None else min(max(gap_mm, before), after)
-        contact_ms, stroke = round(float(a["time_ms"][k]), 3), round(crush - at, 2)
-    stopped = np.flatnonzero(v <= 0)
+        known = gap_mm is not None and before - 1e-6 <= gap_mm <= after + 1e-6
+        contact_ms, tol = round(float(a["time_ms"][k]), 3), 0.0 if known else round(after - before, 3)
+        stroke = round(deepest - (gap_mm if known else before), 2)
     lost_j = initial_j - float(a["impactor_energy_J"][-1])
-    # work of the force-displacement curve as it is charted, over the energy the impactor lost
+    # work of the charted curve (force at the fixed base over the impactor's travel) against the energy
+    # the impactor lost. The two are not at the same point: a delay between them moves it away from 1
     f = a["force_kN"]
     work_j = float(np.sum(0.5 * (f[1:] + f[:-1]) * np.diff(travel)))
-    return {
+    rows = sum(1 for line in th_csv.splitlines() if line.strip()) - 1
+    history = _history(head, data, v, velocity_ms, rows, th_dt_ms, end_time_ms)
+    out = {
         "absorbed_energy_J": round(absorbed_j, 1),
         "initial_kinetic_energy_J": round(initial_j, 1),
         "energy_absorption_ratio": round(absorbed_j / initial_j, 4) if initial_j > 0 else None,
@@ -158,16 +208,21 @@ def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float
         "max_crush_mm": round(crush, 2),
         "crush_stroke_mm": stroke,
         "contact_time_ms": contact_ms,
-        "stop_time_ms": round(float(a["time_ms"][stopped[0]]), 3) if len(stopped) else None,
+        "crush_stroke_tol_mm": tol,
+        "stop_time_ms": round(stop_ms, 3) if stop_ms is not None else None,
+        "crush_complete": int(len(stopped) > 0 and history["history_complete"] == 1),
         "peak_force_kN": round(peak_kn, 2),
         "peak_force_raw_kN": round(float(raw.max()), 2),
         "mean_force_kN": round(mean_kn, 2),
         "crush_force_efficiency": round(mean_kn / peak_kn, 3) if peak_kn else None,
-        # digits enough that an impactor that still moves is not read as stopped (Product.valid_when)
         "final_impactor_velocity_ms": round(float(v[-1]), 6),
         "end_time_ms": round(float(a["time_ms"][-1]), 3),
-        "force_work_ratio": round(work_j / lost_j, 4) if lost_j > 1e-6 * initial_j else None,
-    } | _crash_checks(head, data)
+        "base_force_work_ratio": round(work_j / lost_j, 4) if lost_j > 1e-6 * initial_j else None,
+    } | _crash_checks(head, data) | history
+    if v[0] < velocity_ms * (1 - 1e-9):  # it had already hit the tube at the first sample
+        out |= dict.fromkeys(("max_crush_mm", "crush_stroke_mm", "crush_stroke_tol_mm", "contact_time_ms",
+                              "mean_force_kN", "crush_force_efficiency", "base_force_work_ratio"))
+    return out
 
 
 def _downsample(arrays: dict[str, np.ndarray], max_points: int) -> dict[str, list[float]]:

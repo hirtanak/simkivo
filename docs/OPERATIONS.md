@@ -150,7 +150,7 @@ To restore: stop the API (`scripts/services.sh stop`), copy a backup over `var/s
 uv run simkivo-api kpis backfill [--product crashbox] [--dry-run]
 ```
 
-adds KPIs that a newer version introduced to completed runs that lack them, read from the results in `var/runs/`. A stored value is never changed; where the current version would compute another one, the run is listed. Back up the database first. Runs without stored results stay as they are.
+adds KPIs that a newer version introduced to completed runs that lack them, read from the results in `var/runs/`. A stored value is not changed; where the current version would compute another one, the run is listed. Only the verdict whether a crash box run can be compared (`crush_complete`, `history_complete`) is replaced. What was added is noted in the run (`_backfill`: time, version, keys). Runs whose files are missing or too short to judge are counted separately. The upgrade to migration 0026 takes the verdict from the stored final speed; crash box runs with a stored speed of exactly 0 are not compared until this command has read their time history, so run it after that upgrade. Back up the database first. Runs without stored results stay as they are.
 
 ## Doctor
 

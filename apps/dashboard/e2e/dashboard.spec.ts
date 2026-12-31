@@ -88,13 +88,15 @@ test("studies: a trial over the run limit cannot be submitted", async ({ page })
 test("run detail: checks that the run has, and the crush from the first contact", async ({ page }) => {
   const api = new MockApi();
   const r = run("r1", "Box");
-  api.runs.push({ ...r, kpis: { ...r.kpis, max_crush_mm: 53.33, crush_stroke_mm: 52.83, energy_error_pct: -0.4, contact_energy_ratio: 0.0026 } },
+  api.runs.push({ ...r, kpis: { ...r.kpis, max_crush_mm: 53.33, crush_stroke_mm: 52.83, energy_error_pct: -0.4, contact_energy_ratio: 0.0026,
+    _warnings: ["the time history is incomplete (it starts at 4 ms): the run is not compared with others"] as never } },
                 run("r2", "Older box"));
   const errors = await open(page, api, "/runs/r1");
   await expect(page.locator(".tile", { hasText: "Crush from contact" })).toContainText("52.8mm");
   await expect(page.getByRole("heading", { name: "Checks" })).toBeVisible();
+  await expect(page.getByText(/time history is incomplete/)).toBeVisible();
   await expect(page.getByRole("row", { name: /Energy error in the solver log/ })).toContainText("-0.4 %");
-  await expect(page.getByRole("row", { name: "Impactor stops" })).toHaveCount(0);  // this run lacks it
+  await expect(page.getByRole("row", { name: /Impactor stops/ })).toHaveCount(0);  // this run lacks it
   await page.goto("/runs/r2");  // from a version without checks
   await expect(page.getByRole("heading", { name: "Older box" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Checks" })).toHaveCount(0);
@@ -408,13 +410,13 @@ test("studies: constraints on results grey out the designs that break them and c
 test("studies: a failed run and one that ended before the impactor stopped are not ranked", async ({ page }) => {
   const api = new MockApi();
   api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null, trials: [] });
-  const kpis = (crush: number, v: number) => ({ ...run("x", "x").kpis, max_crush_mm: crush, final_impactor_velocity_ms: v });
+  const kpis = (crush: number, v: number) => ({ ...run("x", "x").kpis, max_crush_mm: crush, crush_complete: v <= 0 ? 1 : 0 });
   api.runs.push(run("r1", "Box D01", { study_id: "s1", kpis: kpis(40, -1.1) }),
                 run("r2", "Box D02", { study_id: "s1", kpis: kpis(0.2, 10) }),
                 run("r3", "Box D03", { study_id: "s1", state: "FAILED", kpis: kpis(0.1, -1) }));
   const errors = await open(page, api, "/studies?id=s1");
   await expect(page.locator(".tile").first()).toContainText("Box D01");
-  await expect(page.getByText("2 completed, 1 failed · 1 not ranked (needs final_impactor_velocity_ms ≤ 0)")).toBeVisible();
+  await expect(page.getByText("2 completed, 1 failed · 1 not ranked (needs crush_complete ≥ 1)")).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -450,12 +452,12 @@ test("studies: a baseline that ended before the impactor stopped is no reference
   const api = new MockApi();
   api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null, trials: [], baseline_run_id: "r0",
                      conditions: [{ id: "b", label: "", run_ids: ["r0", "r1", "r2"] }] });
-  const kpis = (crush: number, v = -1.1) => ({ ...run("x", "x").kpis, max_crush_mm: crush, final_impactor_velocity_ms: v });
+  const kpis = (crush: number, v = -1.1) => ({ ...run("x", "x").kpis, max_crush_mm: crush, crush_complete: v <= 0 ? 1 : 0 });
   api.runs.push(run("r0", "Stock", { study_id: "s1", kpis: kpis(20, 3) }), run("r1", "Box D01", { study_id: "s1", kpis: kpis(32) }),
                 run("r2", "Box D02", { study_id: "s1", kpis: kpis(38) }));
   const errors = await open(page, api, "/studies?id=s1");
   await expect(page.locator(".tile").first()).toContainText("Box D01");
-  await expect(page.getByText("the baseline Stock cannot be compared with (needs final_impactor_velocity_ms ≤ 0)")).toBeVisible();
+  await expect(page.getByText("the baseline Stock cannot be compared with (needs crush_complete ≥ 1)")).toBeVisible();
   await expect(page.locator(".tile").first()).not.toContainText("%");
   expect(errors).toEqual([]);
 });
@@ -639,7 +641,7 @@ test("studies: train a surrogate, read its accuracy, screen designs and check tw
                      trials: [{ id: "t1", study_id: "s1", seq: 1, kind: "doe", label: "T1 doe", spec: {}, note: "" }] });
   api.runs = [1.5, 1.7, 1.9, 2.1, 2.2].map((t, i) => run(`r${i}`, `Box T1 D0${i + 1}`,
     { study_id: "s1", trial_id: "t1", params: { ...run("x", "x").params, thickness: t },
-      kpis: { max_crush_mm: 80 - 20 * (t - 1.4), final_impactor_velocity_ms: -1.1, peak_force_kN: 150 + 300 * (t - 1.4) ** 2 } }));
+      kpis: { max_crush_mm: 80 - 20 * (t - 1.4), crush_complete: 1, peak_force_kN: 150 + 300 * (t - 1.4) ** 2 } }));
   const errors = await open(page, api, "/studies?id=s1");
   await page.getByRole("tab", { name: "Surrogate" }).click();
   await expect(page.getByText("No surrogate yet.")).toBeVisible();

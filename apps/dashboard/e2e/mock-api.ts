@@ -10,7 +10,7 @@ type Study = Json & { id: string; name: string; product: string; budget: Json | 
 
 const NOW = "2026-12-01T10:00:00+00:00";
 const crashKpis = (e: number, f: number, crush = 20) => ({ absorbed_energy_J: e, peak_force_kN: f, max_crush_mm: crush,
-  final_impactor_velocity_ms: -1.1,  mean_force_kN: 120, crush_force_efficiency: 0.5 });
+  final_impactor_velocity_ms: -1.1, crush_complete: 1, mean_force_kN: 120, crush_force_efficiency: 0.5 });
 
 export function run(id: string, label: string, over: Partial<Run> = {}): Run {
   return { id, label, product: "crashbox", params: { width: 60, depth: 60, length: 200, thickness: 1.6, beads: [] },

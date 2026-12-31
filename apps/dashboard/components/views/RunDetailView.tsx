@@ -71,6 +71,7 @@ export default function RunDetailView() {
   const canResume = !!product?.resumable && run.state !== "COMPLETED" && !!run.job_id && terminal
     && !followUps.some((r) => r.restart_mode === "resume");
 
+  const warnings = (run.kpis?._warnings ?? []) as unknown as string[];
   const checks = (product?.checks ?? []).filter((c) => run.kpis?.[c.key] != null);
 
   return (
@@ -155,6 +156,8 @@ export default function RunDetailView() {
         </div>
       )}
 
+      {done && warnings.length > 0 && (
+        <p className="card" role="status" style={{ margin: 0, borderColor: "var(--status-warning)" }}>{warnings.join("; ")}</p>)}
       {checks.length > 0 && (
         <div className="card">
           <h2>Checks</h2>

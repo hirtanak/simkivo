@@ -231,9 +231,9 @@
   ],
   "valid_when": [
    {
-    "kpi": "final_impactor_velocity_ms",
-    "op": "<=",
-    "value": 0.0
+    "kpi": "crush_complete",
+    "op": ">=",
+    "value": 1
    }
   ],
   "walltime": "02:00:00",

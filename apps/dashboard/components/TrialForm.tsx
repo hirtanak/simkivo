@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, useJson, type Cluster, type Estimate, type JsonSchema, type Product, type Run, type Study, type Trial } from "@/lib/api";
+import { api, useJson, type Cluster, type Estimate, type JsonSchema, type LeftOut, type Product, type Run, type Study, type Trial } from "@/lib/api";
+import { leftOutText } from "@/lib/study";
 import { fmt } from "@/lib/format";
 
 type Kind = "doe" | "manual" | "refine" | "suggest" | "surrogate";
@@ -11,7 +12,7 @@ type Predictions = Record<string, [number, number] | number>[];
 interface Plan {
   designs: Record<string, unknown>[];
   spec: { ranges?: Record<string, [number, number]>; elite_run_ids?: string[];
-          predictions?: Predictions; objectives?: string[]; training_runs?: number; ignored_params?: string[] };
+          predictions?: Predictions; objectives?: string[]; training_runs?: number; ignored_params?: string[]; left_out?: LeftOut | null };
   estimate?: Estimate;
   options?: Record<string, unknown>;
   /** what decides which runs these compare with (load, mesh) */
@@ -237,9 +238,12 @@ export default function TrialForm({ study, product, trials, runs, parentId, pres
               Computed with: {Object.entries(plan.conditions).map(([k, v]) => `${k} ${typeof v === "number" ? fmt(v) : String(v)}`).join(", ")}
             </span>
           )}
+          {plan.spec.left_out && (
+            <span className="secondary" style={{ fontSize: 13 }}>{leftOutText(plan.spec.left_out)}</span>
+          )}
           {!!plan.spec.ignored_params?.length && (
             <span className="error" style={{ fontSize: 13 }}>
-              The earlier runs also differ in {plan.spec.ignored_params.join(", ")}: their most frequent value is used.
+              The earlier runs also differ in {plan.spec.ignored_params.join(", ")}: their most frequent combination is used.
             </span>
           )}
           {plan.spec.ranges && (

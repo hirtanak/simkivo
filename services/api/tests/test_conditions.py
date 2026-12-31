@@ -6,8 +6,9 @@ import numpy as np
 import pytest
 from conftest import FIXTURES, USER, wait_state
 from simkivo_api.chat import Toolbox
-from simkivo_api.conditions import background, condition_key, describe, labels
+from simkivo_api.conditions import background, condition_key, describe, labels, split_params
 from simkivo_api.db import Run, Surrogate
+from simkivo_api.suggest import feasibility
 from simkivo_api.surrogate import constraint_probability
 
 DONE = {"COMPLETED", "FAILED", "ERROR"}
@@ -152,9 +153,18 @@ def test_labels_and_ids_tell_close_values_apart():
 
 
 def test_background_of_a_model():
-    runs = [Run(params=p) for p in ({"t": 1, "w": 60, "beads": [1]}, {"t": 2, "w": 60, "beads": []},
-                                    {"t": 3, "w": 60, "beads": []}, {"t": 4, "w": 60})]
-    assert background(runs, ["t"]) == ({"beads": [], "w": 60}, ["beads"])
+    def runs(*sizes):
+        return [Run(product="crashbox", params={"thickness": t, "width": w, "depth": d}) for t, (w, d) in enumerate(sizes)]
+    # the most frequent combination, not the most frequent value of each: nobody ran 80 x 40
+    mixed = runs(*[(60, 40)] * 4, *[(80, 60)] * 3, *[(80, 50)] * 3)
+    fixed, varied = background(mixed, ["thickness"])
+    assert (fixed["width"], fixed["depth"], varied) == (60, 40, ["depth", "width"])
+    assert [len(g) for g in split_params(mixed, ["thickness"])] == [4, 3, 3]
+    assert len(split_params(mixed, ["thickness", "width", "depth"])) == 1
+    # a run from before a parameter existed had its default
+    old = Run(product="crashbox", params={"thickness": 1, "width": 60, "depth": 40})
+    new = Run(product="crashbox", params={**old.params, "length": 200.0, "beads": []})
+    assert background([old, new], ["thickness"])[1] == []
 
 
 def test_two_limits_of_one_kpi_are_an_interval():
@@ -163,6 +173,18 @@ def test_two_limits_of_one_kpi_are_an_interval():
     prob, broken = constraint_probability(mean, sd, cons)
     assert prob == pytest.approx([0.6827, 0.1573, 1.0], abs=1e-3)  # not 0.841 ** 2
     assert broken == pytest.approx([0, 1 / 11, 0])
+
+    class Model:  # of a constraint's margin, as suggest trials have them
+        def __init__(self, mean, sd):
+            self.out = np.array([mean]), np.array([sd])
+
+        def predict(self, xs):
+            return self.out
+    both = [Model(-1.0, 1.0), Model(-1.0, 1.0)]
+    x = np.zeros((1, 1))
+    assert feasibility(both, x, [("f", ">="), ("f", "<=")]) == pytest.approx([0.6827], abs=1e-3)
+    assert feasibility(both, x, [("f", "<="), ("f", "<=")]) == pytest.approx([0.8413], abs=1e-3)
+    assert feasibility(both, x, [("f", ">="), ("h", "<=")]) == pytest.approx([0.8413 ** 2], abs=1e-3)
 
 
 def test_a_baseline_under_other_conditions_is_no_reference(make_client):
@@ -261,7 +283,7 @@ def test_an_earlier_surrogate_with_mixed_or_lost_training_runs_is_not_checked(ma
             return status, shown["can_check"]
 
         kept = svc.surrogates.get(USER, sid, sg["id"]).trained_on
-        assert kept["options"]["element_size_mm"] == 2 and kept["fixed"]["width"] == 60
+        assert kept["options"]["element_size_mm"] == 2 and kept["fixed"]["width"] == 60 and kept["left_out"] is None
         assert stored(training_run_ids=[*fine, "gone"]) == (200, True)  # it knows what it learnt from
         assert stored(trained_on=None) == (422, False)  # an earlier one, and a run was deleted
         assert stored(training_run_ids=[*fine, *coarse]) == (422, False)  # mixed
@@ -298,3 +320,93 @@ def test_screening_picks_only_trusted_valid_designs(make_client, monkeypatch):
         monkeypatch.setattr("simkivo_api.surrogate.trust", lambda xs, train: (xs[:, 0], np.ones(len(xs), bool)))
         s, ts = screen()
         assert ts == [] and s["status"] == "none_valid"
+        # with predictions alike inside the limits, the more certain design is the closer one
+        client.patch(f"/api/studies/{sid}", json={"constraints": [
+            {"kpi": "peak_force_kN", "op": ">=", "value": 0}, {"kpi": "peak_force_kN", "op": "<=", "value": 1000}]})
+        monkeypatch.setattr("simkivo_api.surrogate.trust", lambda xs, train: (xs[:, 0], np.zeros(len(xs), bool)))
+        real = svc.model(sg_row := svc.get(USER, sid, sg["id"]))
+
+        class Unsure:
+            def predict(self, xs):
+                mean, sd = real.predict(xs)
+                sd[:, sg_row.outputs.index("peak_force_kN")] = 2000 + 8000 * xs[:, 0]
+                return mean, sd
+        monkeypatch.setattr(svc, "model", lambda _sg: Unsure())
+        s, ts = screen()
+        assert s["status"] == "closest" and min(ts) == pytest.approx(1.4, abs=0.01)
+
+
+def test_a_model_learns_from_designs_alike_in_what_it_does_not_know(make_client):
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        svc = client.app.state.studies
+        svc.surrogates.background = False
+        sid = client.post("/api/studies", json={"name": "Sizes", "product": "crashbox"}).json()["id"]
+        rng = {"ranges": {"thickness": [1.4, 2.2]}}
+        _computed(client, sid, (1.4, 1.8, 2.2), {}, width=80.0)
+        _computed(client, sid, (1.5, 1.9), {}, width=60.0)
+        # five runs, but no five that a model of the thickness could take for one function
+        r = _trial(client, sid, "suggest", {"q": 1, **rng}, path="/preview")
+        assert r.status_code == 422 and "3 completed runs (of 5) that agree" in r.json()["detail"]
+        assert "width" in r.json()["detail"]
+        # without given ranges the width is learnt as well
+        p = _trial(client, sid, "suggest", {"q": 1}, path="/preview").json()
+        assert set(p["spec"]["ranges"]) == {"thickness", "width"} and p["spec"]["training_runs"] == 5
+        assert "left_out" not in p["spec"]
+        # enough alike: only those, and their width; the others are said
+        _, wide = _computed(client, sid, (1.6, 2.0), {}, width=80.0)
+        p = _trial(client, sid, "suggest", {"q": 1, **rng}, path="/preview").json()
+        assert p["spec"]["training_runs"] == 5 and p["designs"][0]["width"] == 80
+        assert p["spec"]["left_out"] == {"runs": 2, "differ_in": ["width"]}
+        r = _trial(client, sid, "suggest", {"q": 1, **rng, "base_run_id": wide[0]}, path="/preview")
+        assert r.status_code == 200 and "width" not in r.json()["designs"][0]  # the base has it
+
+        # an earlier surrogate that mixed them is not checked with the solver
+        sg = client.post(f"/api/studies/{sid}/surrogates", json={"kind": "gp"}).json()
+        assert set(sg["inputs"]) == {"thickness", "width"}
+        with svc.db.session() as s:
+            row = s.get(Surrogate, sg["id"])
+            row.trained_on, row.inputs = None, ["thickness"]
+            assert svc.surrogates.trained_on(row) is None
+            s.rollback()
+
+
+def test_a_surrogate_outlives_its_training_runs(make_client):
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        svc = client.app.state.studies
+        svc.surrogates.background = False
+        sid = client.post("/api/studies", json={"name": "Gone", "product": "crashbox"}).json()["id"]
+        _, ids = _computed(client, sid, (1.4, 1.55, 1.7, 1.85, 2.0, 2.2), {})
+        sg = client.post(f"/api/studies/{sid}/surrogates", json={"kind": "gp"}).json()
+        url = f"/api/studies/{sid}/surrogates/{sg['id']}/screen"
+        before = client.post(url, json={"n": 500}).json()["designs"]
+        for i in ids:
+            svc.db.update(i, study_id=None)
+        assert client.post(url, json={"n": 500}).json()["designs"] == before
+        with svc.db.session() as s:  # made before the training points were kept
+            s.get(Surrogate, sg["id"]).trained_on = None
+            s.commit()
+        r = client.post(url, json={"n": 500})
+        assert r.status_code == 422 and "train a new surrogate" in r.json()["detail"]
+
+
+def test_a_baseline_that_cannot_be_compared_is_no_reference(make_client):
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        sid = client.post("/api/studies", json={"name": "Short", "product": "crashbox"}).json()["id"]
+        _, (base, a, b) = _computed(client, sid, (1.4, 1.6, 1.8), {})
+        db = client.app.state.db
+        db.update(base, kpis={**db.get(base).kpis, "final_impactor_velocity_ms": 3.0})  # ended too early
+        client.patch(f"/api/studies/{sid}", json={"baseline_run_id": base})
+        tb = Toolbox(client.app.state.runner, USER)
+        out = asyncio.run(tb.rank_runs(study_id=sid))
+        assert {r["id"] for r in out["ranking"]} == {a, b} and out["baseline_kpis"] is None
+        assert all(r["vs_baseline"] is None for r in out["ranking"])
+        assert "final_impactor_velocity_ms <= 0" in out["baseline_note"]
+        out = asyncio.run(tb.compare_runs(base, [a]))
+        assert "final_impactor_velocity_ms <= 0" in out["baseline_note"]
+        assert all(d["change_vs_baseline_pct"] is None for k in out["kpis"] for d in k["designs"])
+        out = asyncio.run(tb.compare_runs(a, [base, b]))
+        assert "baseline_note" not in out and len(out["not_comparable"]) == 1
+        assert out["kpis"][0]["designs"][1]["change_vs_baseline_pct"] is not None

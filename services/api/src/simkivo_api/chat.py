@@ -216,6 +216,16 @@ def _obj(props: dict, required: list[str] | None = None) -> dict:
             "additionalProperties": False}
 
 
+def _no_reference(run: Run) -> str | None:
+    """Why a run's KPIs are no reference for others; None: they are one."""
+    if comparable(run):
+        return None
+    if run.state != "COMPLETED":
+        return f"it is {run.state}"
+    return "its KPIs do not meet " + ", ".join(
+        f"{v['kpi']} {v['op']} {v['value']:g}" for v in violations(run.kpis, PRODUCTS[run.product].valid_when) or [])
+
+
 class Toolbox:
     def __init__(self, runner: Runner, owner: str, chat: ChatSession | None = None) -> None:
         self.runner, self.owner = runner, owner
@@ -589,13 +599,15 @@ class Toolbox:
         others = [self._run(i) for i in run_ids if i != baseline_run_id]
         if any(r.product != base.product for r in others):
             raise ValueError("runs belong to different products")
+        base_out = _no_reference(base)
+        out = [r.label for r in others if not comparable(r)]
         kpis = []
         for key, unit, better in PRODUCTS[base.product].kpi_columns:
             b = base.kpis.get(key)
             row = {"kpi": key, "unit": unit, "better": better, "baseline": b, "designs": []}
             for r in others:
                 v = r.kpis.get(key)
-                pct = change_pct(v, b)
+                pct = change_pct(v, b) if not base_out and comparable(r) else None
                 pct = round(pct, 1) if pct is not None else None
                 row["designs"].append({"run": r.label, "value": v, "change_vs_baseline_pct": pct,
                                        "verdict": verdict(pct, better)})
@@ -605,6 +617,9 @@ class Toolbox:
                 "designs": [{"id": r.id, "label": r.label, "state": r.state,
                              "changed_params": {k: v for k, v in r.params.items()
                                                 if base.params.get(k) != v}} for r in others],
+                **({"baseline_note": "no change is given, the baseline cannot be compared with: " + base_out}
+                   if base_out else {}),
+                **({"not_comparable": out} if out else {}),
                 "kpis": kpis, "compare_url": "/compare?ids=" + ",".join(ids)}
 
     async def check_design(self, product: str, params: dict | None = None,
@@ -849,7 +864,7 @@ class Toolbox:
                 else next((r for r in runs if r.state == "COMPLETED" and "baseline" in r.label.lower()), None))
 
         def same_as_base(r: Run) -> bool:
-            return base is not None and (condition_key(product, r.options)
+            return base is not None and comparable(base) and (condition_key(product, r.options)
                                          == condition_key(product, base.options))
         # a study compares only runs under the same conditions; runs named by the user are all
         # ranked, with the differences said
@@ -865,6 +880,8 @@ class Toolbox:
         if cons:  # feasible designs first, each part in KPI order
             done = ([r for r in done if feasible(r.kpis, cons)]
                     + [r for r in done if not feasible(r.kpis, cons)])
+        base_out = _no_reference(base) if base else None
+
         def pct(r: Run, k: str):
             p = change_pct(r.kpis.get(k), base.kpis.get(k) if base else None)
             return round(p, 2) if p is not None else None
@@ -879,7 +896,7 @@ class Toolbox:
         return {
             "sort_by": sort_by, "better": better[sort_by], "baseline": base.label if base else None,
             "baseline_kpis": ({k: base.kpis.get(k) for k in filter(None, (sort_by, second_objective))}
-                              if base else None),
+                              if base and not base_out else None),
             "pending": [r.label for r in runs if not r.is_terminal],
             "not_ranked": [{"label": r.label, "id": r.id, "state": r.state,
                             "violations": [{k: v[k] for k in ("kpi", "op", "value", "actual")}
@@ -891,9 +908,10 @@ class Toolbox:
                                     "most frequent ones are ranked; give trial_id for another"
                                     if other else "these runs were computed under different conditions: "
                                     "differences are not only due to the designs")} if conditions else {}),
-            **({"baseline_note": "the baseline was computed under other conditions than ranked runs: "
+            **({"baseline_note": "the baseline cannot be compared with: " + base_out} if base_out
+               else {"baseline_note": "the baseline was computed under other conditions than ranked runs: "
                                  "do not compare those with it, and no change is given for them"}
-               if base and any(not same_as_base(r) for r in done) else {}),
+               if base and done and any(not same_as_base(r) for r in done) else {}),
             "ranking": [{"rank": i + 1, "label": r.label, "id": r.id, sort_by: r.kpis[sort_by],
                          **({second_objective: r.kpis.get(second_objective)} if second_objective else {}),
                          # per objective: % change and whether that is better or worse, so the
@@ -1020,7 +1038,7 @@ class Toolbox:
                     "cluster": cluster, "ntasks": a.get("ntasks", 4), **_placement_note(placement),
                     "base_run": base.label if base else None,
                     **({k: planned[k] for k in ("conditions", "plan_id")} if call.name == "create_trial" else {}),
-                    "ignored_params": spec.get("ignored_params"),
+                    "ignored_params": spec.get("ignored_params"), "left_out": spec.get("left_out"),
                     "count": len(patches) + bool(a.get("include_baseline")),
                     "include_baseline": bool(a.get("include_baseline")),
                     "ranges": spec.get("ranges"), "designs": patches,

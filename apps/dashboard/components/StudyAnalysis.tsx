@@ -61,7 +61,8 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
     .filter(([, s]) => s.type === "number").map(([k]) => k);
   const anyBase = completed.find(isBaseline);
   // a baseline computed under other conditions is no reference for these designs
-  const base = anyBase && (!group || group.ids.has(anyBase.id)) ? anyBase : undefined;
+  const baseValid = !!anyBase && comparable(anyBase, product);
+  const base = anyBase && baseValid && (!group || group.ids.has(anyBase.id)) ? anyBase : undefined;
   const labelOf = (r: Run) => { const l = conditions.find((c) => c.run_ids.includes(r.id))?.label; return l ? ` (${l})` : ""; };
   const designs = done.filter((r) => !isBaseline(r));
   const ok = (r: Run) => feasible(r.kpis, constraints);
@@ -110,7 +111,8 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
           {failed.length ? `, ${failed.length} failed` : ""}
           {unranked > 0 && ` · ${unranked} not ranked (needs ${product.valid_when.map(constraintText).join(", ")})`}
           {constraints.length > 0 && ` · ${candidates.length} of ${designs.length} designs meet ${constraints.map(constraintText).join(", ")}`}
-          {base ? ` · baseline: ${base.label}` : anyBase ? ` · the baseline ${anyBase.label} was computed under other conditions${labelOf(anyBase)}: not compared` : " · no completed baseline"}
+          {base ? ` · baseline: ${base.label}` : anyBase && !baseValid ? ` · the baseline ${anyBase.label} cannot be compared with (needs ${product.valid_when.map(constraintText).join(", ")})`
+            : anyBase ? ` · the baseline ${anyBase.label} was computed under other conditions${labelOf(anyBase)}: not compared` : " · no completed baseline"}
         </span>
         <button className="primary" disabled={selected.length < 2}
                 onClick={() => router.push(`/compare?ids=${selected.join(",")}`)}>

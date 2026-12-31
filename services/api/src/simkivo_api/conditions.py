@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import Counter
 from collections.abc import Iterable
 from typing import Any
 
@@ -75,14 +74,27 @@ def describe(runs: Iterable[Run], single: bool = False) -> list[dict]:
     return [{"id": condition_id(g[0].product, g[0].options), "label": n, "run_ids": [r.id for r in g]} for n, g in zip(names, groups, strict=True)]
 
 
+def split_params(runs: Iterable[Run], inputs: Iterable[str]) -> list[list[Run]]:
+    """The runs grouped by all their parameters that are not `inputs`, taken together: a model with
+    these inputs takes the runs of one group for the same function. The most frequent first, on a
+    tie the one of the first run."""
+    skip, groups = set(inputs), {}
+    for r in runs:
+        groups.setdefault(json.dumps(_rest(r, skip), sort_keys=True), []).append(r)
+    return sorted(groups.values(), key=lambda g: -len(g))
+
+
+def _rest(run: Run, skip: set[str]) -> dict:
+    # a parameter newer than the run had its default
+    p = PRODUCTS.get(run.product)
+    return {k: v for k, v in {**(p.params().model_dump() if p else {}), **run.params}.items() if k not in skip}
+
+
 def background(runs: Iterable[Run], inputs: Iterable[str]) -> tuple[dict, list[str]]:
-    """The parameters a model with these inputs does not see: ({parameter: the runs' value, the
-    most frequent where they differ (on a tie the first run's)}, [those that differ])."""
-    skip, runs = set(inputs), list(runs)
-    typical, varied = {}, []
-    for k in sorted({k for r in runs for k in r.params} - skip):
-        seen = Counter(json.dumps(r.params[k], sort_keys=True) for r in runs if k in r.params)
-        typical[k] = json.loads(seen.most_common(1)[0][0])
-        if len(seen) > 1:
-            varied.append(k)
-    return typical, varied
+    """The parameters that are not `inputs`: (their most frequent combination, which some run has,
+    [those that differ between the runs])."""
+    groups = split_params(runs, skip := set(inputs))
+    if not groups:
+        return {}, []
+    sets = [_rest(g[0], skip) for g in groups]
+    return sets[0], sorted({k for s in sets for k in s if s[k] != sets[0].get(k)})

@@ -7,7 +7,7 @@ import TrialForm from "@/components/TrialForm";
 import { api, type Prediction, type Product, type Run, type Screen, type Study, type Surrogate, type Trial } from "@/lib/api";
 import { pollWhileVisible } from "@/lib/events";
 import { ago, fmt, kpiLabel } from "@/lib/format";
-import { constraintText } from "@/lib/study";
+import { constraintText, leftOutText } from "@/lib/study";
 
 const KIND_LABEL = { gp: "Gaussian process", nn: "Neural-network ensemble",
   "field-pod": "Surface field: POD + GP", "field-nn": "Surface field: neural (GPU)" } as const;
@@ -129,6 +129,7 @@ function Accuracy({ sg, runs }: { sg: Surrogate; runs: Run[] }) {
         Cross-validation: each of the {sg.training_run_ids.length} runs is predicted by a model that did not see it.
         R² near 1 and a small error mean the surrogate reproduces unseen runs; &quot;poor&quot; means do not rely on it;
         &quot;flat&quot; means the KPI hardly varies in this study.
+        {sg.trained_on?.left_out && ` ${leftOutText(sg.trained_on.left_out)}`}
       </span>
       <div className="table-wrap">
         <table className="data" style={{ width: "auto" }}>

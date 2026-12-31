@@ -9,6 +9,7 @@ import {
   api, deleteChat, useChat, useRuns, whoAmI, type Chat, type ChatConfig, type ChatMessage, type ChatPreview,
   type ChatSummary, type ChatToolCall, type Run,
 } from "@/lib/api";
+import { leftOutText } from "@/lib/study";
 import { subscribe } from "@/lib/events";
 import { ago, fmt } from "@/lib/format";
 
@@ -354,8 +355,9 @@ function ApprovalCard({ preview, call, onDecide }: { preview: ChatPreview; call:
             {preview.base_run !== undefined && <tr><td className="secondary">Based on</td><td>{preview.base_run ?? "product defaults"}</td></tr>}
             {preview.conditions && <tr><td className="secondary">Computed with</td><td className="num" style={{ whiteSpace: "normal" }}>
               {Object.entries(preview.conditions).map(([k, v]) => `${k} = ${String(v)}`).join(", ")}</td></tr>}
+            {preview.left_out && <tr><td className="secondary">Learns from</td><td style={{ whiteSpace: "normal" }}>{leftOutText(preview.left_out)}</td></tr>}
             {!!preview.ignored_params?.length && <tr><td className="secondary">Note</td><td style={{ whiteSpace: "normal" }}>
-              The earlier runs also differ in {preview.ignored_params.join(", ")}: their most frequent value is used.</td></tr>}
+              The earlier runs also differ in {preview.ignored_params.join(", ")}: their most frequent combination is used.</td></tr>}
             {changed.length > 0 && <tr><td className="secondary">{preview.base_run ? "Changes" : "Changes from defaults"}</td>
               <td className="num" style={{ whiteSpace: "normal" }}>{changed.map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(", ")}</td></tr>}
             {preview.estimated_cost_usd != null && <tr><td className="secondary">Estimated cost</td>

@@ -430,6 +430,20 @@ test("studies: a baseline under other conditions is neither ranked nor compared 
   expect(errors).toEqual([]);
 });
 
+test("studies: a baseline that ended before the impactor stopped is no reference", async ({ page }) => {
+  const api = new MockApi();
+  api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null, trials: [], baseline_run_id: "r0",
+                     conditions: [{ id: "b", label: "", run_ids: ["r0", "r1", "r2"] }] });
+  const kpis = (crush: number, v = -1.1) => ({ ...run("x", "x").kpis, max_crush_mm: crush, final_impactor_velocity_ms: v });
+  api.runs.push(run("r0", "Stock", { study_id: "s1", kpis: kpis(20, 3) }), run("r1", "Box D01", { study_id: "s1", kpis: kpis(32) }),
+                run("r2", "Box D02", { study_id: "s1", kpis: kpis(38) }));
+  const errors = await open(page, api, "/studies?id=s1");
+  await expect(page.locator(".tile").first()).toContainText("Box D01");
+  await expect(page.getByText("the baseline Stock cannot be compared with (needs final_impactor_velocity_ms ≤ 0)")).toBeVisible();
+  await expect(page.locator(".tile").first()).not.toContainText("%");
+  expect(errors).toEqual([]);
+});
+
 test("login: single sign-on button keeps where to go back, and shows why a sign-on failed", async ({ page }) => {
   const api = new MockApi();
   api.authConfig = { password: true, oidc: { name: "Lab login" } };
@@ -561,7 +575,7 @@ test("chat: the approval of a trial says the conditions it runs under", async ({
       conditions: { element_size_mm: 2, mesher: "gmsh" } } } });
   const errors = await open(page, api, "/chat?id=c8");
   await expect(page.getByText("element_size_mm = 2, mesher = gmsh")).toBeVisible();
-  await expect(page.getByText("The earlier runs also differ in beads: their most frequent value is used.")).toBeVisible();
+  await expect(page.getByText("The earlier runs also differ in beads: their most frequent combination is used.")).toBeVisible();
   expect(errors).toEqual([]);
 });
 

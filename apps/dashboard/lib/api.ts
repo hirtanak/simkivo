@@ -326,6 +326,7 @@ export interface ChatPreview {
   plan_id?: string;
   /** parameters in which the earlier runs differ although the trial does not vary them */
   ignored_params?: string[] | null;
+  left_out?: LeftOut | null;
   count?: number;
   study?: string;
   kind?: string;
@@ -430,6 +431,9 @@ export interface Estimate {
   budget: Budget; ok: boolean; problems: string[];
 }
 
+/** Runs a model could not learn from, because they differ in parameters that are not its inputs. */
+export interface LeftOut { runs: number; differ_in: string[] }
+
 /** Runs computed under the same conditions (load, mesh): only these compare. */
 export interface Condition { id: string; label: string; run_ids: string[] }
 
@@ -491,6 +495,8 @@ export interface Surrogate {
   error: string | null;
   created_at: string;
   finished_at: string | null;
+  /** what the training runs shared; null for earlier surrogates */
+  trained_on?: { fixed: Record<string, unknown>; left_out?: LeftOut | null } | null;
   /** detail only: designs run to check the surrogate */
   verification?: Verification[];
 }

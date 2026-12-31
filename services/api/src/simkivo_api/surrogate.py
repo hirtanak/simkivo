@@ -39,7 +39,7 @@ from scipy.stats import norm
 from sqlalchemy import select
 
 from .analysis import _num
-from .conditions import background, describe, split
+from .conditions import background, describe, split, split_params
 from .db import Database, Run, Study, Surrogate
 from .products import PRODUCTS
 from .suggest import GP, MIN_GAP
@@ -273,6 +273,11 @@ def metrics(actual: np.ndarray, pred: np.ndarray, outputs: list[str]) -> dict[st
     return out
 
 
+def _scaled(runs: list[Run], inputs: list[str], ranges: dict) -> list[list[float]]:
+    """The runs' inputs, scaled to [0, 1] in the ranges."""
+    return [[(r.params[k] - ranges[k][0]) / ((ranges[k][1] - ranges[k][0]) or 1.0) for k in inputs] for r in runs]
+
+
 def trust(xs: np.ndarray, x_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """(novelty, extrapolated) per point: novelty = distance to the nearest training run in
     typical spacings between training runs; extrapolated = outside the trained bounds or far."""
@@ -423,7 +428,9 @@ class Surrogates:
             sg = Surrogate(study_id=study_id, owner_id=user, kind=kind, status="training",
                            inputs=keys, ranges=ranges, outputs=outputs, objectives=objs,
                            training_run_ids=[r.id for r in done], metrics={}, cv={},
-                           worker=worker, device="", trained_on=self._shared(done, keys))
+                           worker=worker, device="", trained_on={
+                               **self._shared(done, keys), "x": _scaled(done, keys, ranges),
+                               "left_out": self.studies.left_out(st, keys, done)})
             s.add(sg)
             s.commit()
             s.refresh(sg)
@@ -482,16 +489,16 @@ class Surrogates:
 
     @staticmethod
     def _shared(runs: list[Run], inputs: list[str]) -> dict:
-        fixed, varied = background(runs, inputs)
-        return {"options": runs[-1].options, "fixed": fixed, "varied": varied}
+        return {"options": runs[-1].options, "fixed": background(runs, inputs)[0]}
 
     def trained_on(self, sg: Surrogate) -> dict | None:
-        """The options and other parameters of its training runs ({options, fixed, varied}); None:
-        they were computed under different conditions, or it is not known any more."""
+        """The options and other parameters of its training runs ({options, fixed, ...}); None:
+        they differ in their conditions or in parameters that are no inputs, or it is not known any more."""
         if sg.trained_on:
             return sg.trained_on
         runs = self.training_runs(sg)
-        if not runs or len(runs) < len(sg.training_run_ids) or len(split(runs)) > 1:
+        if not runs or len(runs) < len(sg.training_run_ids) or len(split(runs)) > 1 \
+                or len(split_params(runs, sg.inputs)) > 1:
             return None
         return self._shared(runs, sg.inputs)
 
@@ -517,9 +524,14 @@ class Surrogates:
             return self._cache[sg.id]
 
     def _x_train(self, sg: Surrogate) -> np.ndarray:
-        runs = {r.id: r for r in self.db.list(None, study_id=sg.study_id, limit=5000)}
-        return np.array([[(runs[i].params[k] - sg.ranges[k][0]) / ((sg.ranges[k][1] - sg.ranges[k][0]) or 1.0)
-                          for k in sg.inputs] for i in sg.training_run_ids if i in runs])
+        x = (sg.trained_on or {}).get("x")
+        if not x:  # made before they were kept
+            runs = {r.id: r for r in self.db.list(None, study_id=sg.study_id, limit=5000)}
+            x = _scaled([runs[i] for i in sg.training_run_ids if i in runs], sg.inputs, sg.ranges)
+        if not x:
+            raise ValueError("the surrogate's training runs no longer exist, so it is not known where its "
+                             "predictions hold: train a new surrogate")
+        return np.array(x, float)
 
     def trust_of(self, sg: Surrogate, xs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(novelty, extrapolated) of scaled designs against the surrogate's training runs."""
@@ -615,8 +627,9 @@ class Surrogates:
         status = "ok"
         if objs and not chosen:
             if known:  # no valid design probably meets the constraints: the closest valid ones
+                # by their predicted means, the more probable first where those are alike
                 rest = np.flatnonzero(trusted & (prob < 0.5))
-                chosen, complete2 = pick_from(list(rest[np.argsort(broken[rest], kind="stable")]))
+                chosen, complete2 = pick_from(list(rest[np.lexsort((-prob[rest], broken[rest]))]))
                 complete = complete and complete2
             status = "closest" if chosen else "none_valid" if complete else "check_limit"
         pick = rng.choice(n, min(n, SAMPLE), replace=False)

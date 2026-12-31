@@ -56,6 +56,7 @@ several reviewed phrasings by a CAE engineer, a designer outside CAE, and a busy
 set -a; . ./local.env; set +a; export SIMKIVO_LLM_MODE=hybrid
 
 simkivo-bench list                                   # the suite and its cases
+uv sync --group gmsh                                 # CFD-CYL is meshed with Gmsh, not installed by default
 simkivo-bench oracle --cluster dev-slurm             # correct settings without an LLM: must pass first
 
 simkivo-bench run --models anthropic:claude-opus-5-5,openai:gpt-6.2-sol,ollama:qwen3.5:35b-a3b-q4_K_M \
@@ -67,6 +68,13 @@ simkivo-bench report var/bench/reports/my-run        # re-evaluate and rewrite t
 simkivo-bench run --resume var/bench/reports/my-run --add-langs en   # add the English conversations
 ```
 
+- **Without Gmsh** the full suite `core` does not start: `oracle` and `run` check every selected case before
+  anything is stored, submitted or sent to a model. `--cases ST-BEAM,CFD-CH` runs the part that needs no
+  Gmsh. Its report names the cases ("2 of the suite's 3 cases"); do not compare its scores with those of the
+  full suite.
+- The plan and the oracle record the cases, the suite's hash and the mesher versions. An oracle made with
+  another case version or mesher version counts as missing, and a run is resumed only with the mesher
+  versions it was planned with.
 - Models are `kind:model` with kind `ollama`, `anthropic`, `openai` or `openai_compat` (a local server
   with an OpenAI-compatible Chat Completions API, such as mlx-lm or vLLM, at `SIMKIVO_OPENAI_COMPAT_URL`).
   Local models (`ollama`, `openai_compat`) share one lane and run one after another; each cloud model has

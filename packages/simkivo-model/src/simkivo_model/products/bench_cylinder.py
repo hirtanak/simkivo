@@ -13,7 +13,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field, model_validator
 
 from ..foam_dict import allrun, decompose, solve, write
-from ..meshers import require_gmsh
+from ..meshers import mesher_versions, require_gmsh
 
 DEPTH = 0.01  # extrusion depth [m]; forces are reported per metre of depth
 
@@ -168,7 +168,7 @@ runApplication checkMesh
 """ + solve("simpleFoam"))
     (out / "params.json").write_text(p.model_dump_json(indent=2))
     return {"solver": "openfoam", "command": "${SIMKIVO_SOLVERS:-/opt/solvers}/openfoam/run_case.sh",
-            "cells": cells, "estimates": estimates(p)}
+            "cells": cells, "estimates": estimates(p), "mesher": "gmsh", "mesher_versions": mesher_versions("gmsh")}
 
 
 def _table(text: str) -> tuple[list[str], list[list[float]]]:

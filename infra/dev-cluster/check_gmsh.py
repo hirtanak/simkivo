@@ -2,7 +2,8 @@
 neither installed by default nor released: earlier runs used it and must stay reproducible.
 
 - Crash box without beads: Gmsh and MeshNavo make the same grid, so OpenCourant gives the same KPIs.
-- Cylinder (DFG benchmark 2D-1): the drag coefficient of the reference solution, with OpenFOAM.
+- Cylinder (DFG benchmark 2D-1): drag, lift and pressure difference of the reference
+  solution within the tolerances of the LLM bench (CFD-CYL), with OpenFOAM, and a sound mesh.
 
     uv sync --group gmsh && uv run python infra/dev-cluster/check_gmsh.py
 """
@@ -23,7 +24,8 @@ RUN = {"end_time_ms": 20.0, "th_dt_ms": 0.01}
 CYLINDER = {"channel_length_m": 2.2, "channel_height_m": 0.41, "diameter_m": 0.1, "center_x_m": 0.2, "center_y_m": 0.2,
             "inlet_profile": "parabolic", "inlet_velocity_ms": 0.3, "kinematic_viscosity_m2s": 1e-3,
             "density_kgm3": 1.0, "ref_velocity_ms": 0.2}
-CD = 5.5795  # Schaefer & Turek 1996
+# Schaefer & Turek 1996; tolerances as in the LLM bench case CFD-CYL
+REFERENCE = {"Cd": (5.5795, 0.01 * 5.5795), "Cl": (0.0106, 0.002), "dp_front_rear_pa": (0.1175, 0.02 * 0.1175)}
 
 
 def ok(cond: bool, what: str) -> None:
@@ -70,9 +72,13 @@ async def main() -> None:
         info = build(case, "bench-cylinder", "--params", json.dumps(CYLINDER))
         texts = await solve(pbs, case, info["command"], [
             "postProcessing/forceCoeffs1/0/coefficient.dat", "postProcessing/forces1/0/force.dat",
-            "postProcessing/surfaceProbes/0/p"])
-        cd = bench_cylinder.kpis(*texts, bench_cylinder.CylinderParams.model_validate(CYLINDER))["Cd"]
-        ok(abs(cd / CD - 1) < 0.01, f"Cd {cd:.4f} (reference {CD})")
+            "postProcessing/surfaceProbes/0/p", "log.checkMesh", "log.simpleFoam"])
+        *texts, check_mesh, solver = texts
+        ok("Mesh OK." in check_mesh, "checkMesh")
+        ok("SIMPLE solution converged" in solver, "residuals converged")
+        kpis = bench_cylinder.kpis(*texts, bench_cylinder.CylinderParams.model_validate(CYLINDER))
+        for k, (ref, tol) in REFERENCE.items():
+            ok(abs(kpis[k] - ref) <= tol, f"{k} {kpis[k]:.5g} (reference {ref} +- {tol:.2g})")
     finally:
         await slurm.close()
         await pbs.close()

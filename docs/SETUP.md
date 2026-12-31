@@ -266,6 +266,18 @@ uv run simkivo-api user add USERNAME      # first login
 uv sync --group gmsh                       # a later `uv sync` without the group removes it again
 ```
 
+Simkivo 0.8.0 used Gmsh 4.15.2; the group installs 5.0.0, which makes other meshes of tubes with beads ([comparison](validation/0.9.0-release-qualification.md#gmsh-4152-and-500)). To repeat an earlier run exactly, use a checkout of `v0.8.0`.
+
+**From the wheels** of a release instead of a checkout (API, CLI and libraries; not the dashboard):
+
+```bash
+uv venv --python 3.12 simkivo && cd simkivo          # with the *.whl files of the release in ../dist
+uv pip install --python bin/python "simkivo-model[meshnavo] @ file://$(ls "$PWD"/../dist/simkivo_model-*.whl)" \
+  $(ls ../dist/*.whl | grep -v simkivo_model-)
+```
+
+Without the extra `meshnavo` everything works except the crash box, which says what is missing. For a machine without network or Rust, build the MeshNavo wheel once on a machine with the same platform and Python (`uv build` or `pip wheel meshnavo`) and install it with the others.
+
 Cases that need a mesher that is not installed are refused before a run is created; Simkivo never uses another mesher instead, because the meshes and so the results differ. `scripts/services.sh` starts what is installed and installs nothing. **After every update of the checkout (`git pull`), run `uv sync` (with `--group gmsh` if you added it), build the dashboard, then `scripts/services.sh restart`.**
 
 ### 6.2 A cluster to run on

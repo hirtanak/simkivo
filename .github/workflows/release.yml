@@ -32,6 +32,12 @@ jobs:
           uv build --all-packages -o dist
           rm dist/simkivo_gmsh-*  # GPL, for Gmsh: not distributed (docs/compliance/licensing-0.9.0.md)
           python3 scripts/check_dist.py dist --release
+      - name: Install these packages, without Gmsh
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libgl1 libxrender1
+          rustup toolchain install 1.100.1 --profile minimal
+          RUSTUP_TOOLCHAIN=1.100.1 scripts/check_wheel_install.sh dist --release
       - name: Dependency lists (SBOM, CycloneDX)
         run: |
           uv export --locked --format cyclonedx1.5 -o dist/sbom-python.cdx.json
@@ -42,6 +48,9 @@ jobs:
           name: dist
           path: dist/
           if-no-files-found: error
+
+  ci:  # the same checks as on main, on the tagged source
+    uses: ./.github/workflows/ci.yml
 
   # Gmsh is not part of the release, but no release goes out without its tests: earlier runs used it
   gmsh:
@@ -68,11 +77,11 @@ jobs:
           uv run --no-sync python -c "import gmsh, meshnavo, simkivo_gmsh"
           uv run --no-sync pytest -q
 
-  integration:  # solves cases meshed with Gmsh and MeshNavo on real schedulers
+  integration:  # solves on real schedulers, and MeshNavo against Gmsh
     uses: ./.github/workflows/integration.yml
 
   release:
-    needs: [build, gmsh, integration]
+    needs: [build, ci, gmsh, integration]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release

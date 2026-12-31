@@ -76,8 +76,8 @@ def test_the_default_install_and_release_leave_gmsh_out():
 def test_no_release_without_the_gmsh_tests():
     root = Path(__file__).parents[3] / ".github/workflows"
     release, integration = ((root / f).read_text() for f in ("release.yml", "integration.yml"))
-    assert "needs: [build, gmsh, integration]" in release
-    assert "infra/dev-cluster/check_gmsh.py" in integration
+    assert "needs: [build, ci, gmsh, integration]" in release
+    assert "infra/dev-cluster/check_gmsh.py" in integration and "scripts/qualify_meshnavo.py" in integration
 
 
 @needs_meshnavo
@@ -136,3 +136,46 @@ def test_the_meshnavo_case_does_not_load_gmsh(tmp_path):
     info = build_without("gmsh", "meshnavo", tmp_path)
     assert info["mesher"] == "meshnavo" and info["mesh"]["elements"] == 208
     assert (tmp_path / "CRASHBOX_0000.rad").exists()
+
+
+def test_a_mesher_that_is_installed_but_broken_is_reported(monkeypatch):
+    """E.g. a missing system library: known before a run is stored, not when it is built."""
+    import subprocess
+    import types
+
+    from simkivo_model import meshers
+
+    monkeypatch.setattr(meshers, "_installed", lambda p: "0.5.0" if p == "meshnavo" else "5.0.0")
+    monkeypatch.setattr(meshers, "find_spec", lambda name: name)
+    calls = []
+
+    def run(cmd, **_):
+        calls.append(cmd)
+        return types.SimpleNamespace(returncode=code, stderr="Traceback\nImportError: libGLU.so.1: cannot open")
+
+    monkeypatch.setattr(meshers.subprocess, "run", run)
+    meshers._probe.cache_clear()
+    try:
+        code = 1
+        for m in ("gmsh", "meshnavo"):
+            assert "does not work here: ImportError: libGLU.so.1" in meshers.problem(m)
+        code = 0
+        assert meshers.problem("gmsh") is None and meshers.problem("gmsh") is None
+        assert len(calls) == 3  # a working one is not tried again
+
+        def slow(cmd, **_):
+            raise subprocess.TimeoutExpired(cmd, 60)
+        monkeypatch.setattr(meshers.subprocess, "run", slow)
+        assert "60 s" in meshers.problem("meshnavo")
+    finally:
+        meshers._probe.cache_clear()
+
+
+def test_missing_parts_and_unknown_meshers(monkeypatch):
+    from simkivo_model import meshers
+
+    monkeypatch.setattr(meshers, "find_spec", lambda name: name)  # the adapter is there, Gmsh is not
+    monkeypatch.setattr(meshers, "_installed", {"meshnavo": "0.6.0"}.get)
+    assert "not installed" in meshers.problem("gmsh")
+    assert "0.6.0 is not supported" in meshers.problem("meshnavo")
+    assert "unknown mesher" in meshers.problem("netgen")

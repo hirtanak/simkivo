@@ -1,12 +1,18 @@
 # End-to-end check on the bundled Docker clusters: build Slurm and PBS, install OpenCourant,
 # run the cluster check, one crash box and one short OpenFOAM motorBike job.
 # A second job does the same on Kubernetes (kind), with the runner as the submission host.
-# Also the products meshed with Gmsh, which is not installed by default (check_gmsh.py).
+# Also the products meshed with Gmsh, which is not installed by default (check_gmsh.py), and MeshNavo
+# compared with Gmsh on ten crash boxes (scripts/qualify_meshnavo.py; report: artifact `qualification`).
 # About 10 min (mostly image builds), so it runs weekly, on demand and before every release.
 name: Integration (dev clusters)
 
 on:
   workflow_dispatch:
+    inputs:
+      refine_all:
+        description: "MeshNavo comparison: every design at 3 mm too, some at 2 mm (over an hour)"
+        type: boolean
+        default: false
   workflow_call:  # release.yml
   schedule:
     - cron: "17 3 * * 1"   # Mondays 03:17 UTC
@@ -70,9 +76,48 @@ jobs:
           # shellcheck disable=SC2016
           uv run simkivo --config examples/clusters.yaml submit dev-pbs --name motorbike --ntasks 2 --wait -- \
             '$SIMKIVO_SOLVERS/openfoam/run_motorbike.sh "$SIMKIVO_NPROCS" 20'
+      - name: As released, without Gmsh - a study through the API (Slurm and PBS)
+        run: |
+          uv sync --locked
+          python3 scripts/check_no_gmsh.py .venv/bin/python
+          uv run --no-sync python infra/dev-cluster/check_api_study.py dev-slurm
+          uv run --no-sync python infra/dev-cluster/check_api_study.py dev-pbs
       - name: Cluster logs on failure
         if: failure()
         run: docker compose -f infra/dev-cluster/compose.yaml logs --tail 200
+
+  qualification:
+    name: MeshNavo compared with Gmsh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System libraries for Gmsh and VTK
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            libglu1-mesa libgl1 libxrender1 libxcursor1 libxft2 libxinerama1 libxext6 libgomp1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Rust (for MeshNavo, no x86_64 wheel)
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
+      - run: uv sync --locked --group gmsh
+      - name: OpenCourant release (checked by SHA-256)
+        run: SIMKIVO_SOLVERS="$PWD/solvers" solvers/opencourant/install.sh
+      - name: Meshes and solves
+        env:
+          REFINE: ${{ inputs.refine_all && '--refine-all' || '' }}
+        run: SIMKIVO_SOLVERS="$PWD/solvers" uv run --no-sync python scripts/qualify_meshnavo.py -o qualification $REFINE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: qualification
+          path: qualification/
 
   kubernetes:
     runs-on: ubuntu-24.04
@@ -94,6 +139,8 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal
           echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
       - run: uv sync --locked
+      - name: No Gmsh in this job
+        run: python3 scripts/check_no_gmsh.py .venv/bin/python
       - name: Cluster (kind, on the runner image), account, shared volume and job image
         run: |
           sudo install -d -o "$(id -u)" -g "$(id -g)" /shared/k8s
@@ -124,6 +171,8 @@ jobs:
         run: |
           uv run python examples/p2_crashbox.py --config "$SIMKIVO_CLUSTERS" --cluster kind --only plain --ntasks 2
           uv run python examples/p2_crashbox.py --config "$SIMKIVO_CLUSTERS" --cluster kind --only plain --ntasks 4
+      - name: A study through the API
+        run: uv run python infra/dev-cluster/check_api_study.py kind --config "$SIMKIVO_CLUSTERS"
       - name: motorBike (OpenFOAM, 20 iterations) on two nodes
         run: |
           # shellcheck disable=SC2016

@@ -52,6 +52,7 @@ F = 完全指定、M = 重要条件の欠落、C = 途中変更。各パター�
 set -a; . ./local.env; set +a; export SIMKIVO_LLM_MODE=hybrid
 
 simkivo-bench list                                   # スイートとケース
+uv sync --group gmsh                                 # CFD-CYL は Gmsh を使う（既定では入らない）
 simkivo-bench oracle --cluster dev-slurm             # LLM を使わず正しい設定で解く（先に合格させる）
 
 simkivo-bench run --models anthropic:claude-opus-5-5,openai:gpt-6.2-sol,ollama:qwen3.5:35b-a3b-q4_K_M \
@@ -63,6 +64,11 @@ simkivo-bench report var/bench/reports/my-run        # 採点し直してレポ�
 simkivo-bench run --resume var/bench/reports/my-run --add-langs en   # 英語の会話を追加
 ```
 
+- **Gmsh がないと、スイート `core` 全体は始まらない。** `oracle` と `run` は、保存、ジョブの投入、モデルの呼び出しの
+  前に、選んだケースをすべて確認する。Gmsh の要らないケースだけなら `--cases ST-BEAM,CFD-CH` で実行できる。
+  レポートにはケース名と「スイート 3 ケース中 2 ケース」が載る。その点数を、スイート全体の点数と比べてはいけない。
+- 計画と oracle には、ケース、スイートのハッシュ、メッシャーの版を記録する。ケースかメッシャーの版が違う oracle は、
+  ないものとして扱う。中断したランは、計画したときと同じ版のメッシャーでだけ再開できる。
 - モデルは `種類:モデル` で、種類は `ollama`・`anthropic`・`openai`・`openai_compat`（OpenAI 互換の Chat
   Completions API を持つローカルのサーバー。mlx-lm や vLLM など。URL は `SIMKIVO_OPENAI_COMPAT_URL`）。ローカルの
   モデル（`ollama`、`openai_compat`）は 1 本の列で順番に動き、クラウドのモデルはそれぞれ別の列で動く。

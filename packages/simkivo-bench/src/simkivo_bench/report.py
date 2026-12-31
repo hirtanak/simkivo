@@ -448,6 +448,10 @@ def subtitle(manifest: dict, lang: str) -> str:
     langs = manifest["selection"]["langs"]
     names = {"en": ("English", "英語"), "ja": ("Japanese", "日本語")}
     cases = ", ".join(f"{c} ({v['title']})" for c, v in manifest["cases"].items())
+    total = manifest.get("suite_cases", len(manifest["cases"]))
+    if total != len(manifest["cases"]):  # scores of a part of the suite are not those of the suite
+        cases += (f" ({len(manifest['cases'])} of the suite's {total} cases)" if en
+                  else f"（スイート {total} ケース中 {len(manifest['cases'])} ケース）")
     dial = (" and ".join(names[x][0] for x in langs) if en else "・".join(names[x][1] for x in langs))
     solver = manifest.get("solvers", {}).get("openfoam", "")
     if en:

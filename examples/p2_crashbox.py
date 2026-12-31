@@ -1,6 +1,6 @@
-"""P2 demo: crash box variants -> CadQuery -> Gmsh -> OpenCourant deck -> cluster -> KPIs.
+"""P2 demo: crash box variants -> CadQuery -> MeshNavo or Gmsh -> OpenCourant deck -> cluster -> KPIs.
 
-    uv run python examples/p2_crashbox.py --cluster dev-slurm
+    uv run python examples/p2_crashbox.py --cluster dev-slurm [--mesher gmsh]
 """
 
 from __future__ import annotations
@@ -25,16 +25,16 @@ LOAD = ImpactLoad(mass_kg=50, velocity_ms=10)
 RUN = RunControl(end_time_ms=20)
 
 
-def build(name: str, p: CrashBoxParams, root: Path, size: float) -> tuple[Path, dict]:
+def build(name: str, p: CrashBoxParams, root: Path, size: float, mesher: str = DEFAULT) -> tuple[Path, dict]:
     case = root / name
     case.mkdir(parents=True, exist_ok=True)
-    load_mesher(DEFAULT)  # before CadQuery, which the export loads
+    load_mesher(mesher)  # before CadQuery, which the export loads
     export(p, str(case / "midsurface.step"))
-    mesh = mesh_step_shell(case / "midsurface.step", size)[0]
+    mesh, info = mesh_step_shell(case / "midsurface.step", size, mesher)
     starter, _ = write_deck(case, "CRASHBOX", mesh, p.thickness, load=LOAD, run=RUN,
                             title=f"crashbox {name}")
     (case / "params.json").write_text(p.model_dump_json(indent=2))
-    return starter, mesh.quality()
+    return starter, mesh.quality() | {"mesher": info["mesher_versions"]}
 
 
 async def run_case(cluster: Cluster, name: str, case: Path, ntasks: int) -> dict:
@@ -57,6 +57,7 @@ async def main() -> None:
     ap.add_argument("--config", default="examples/clusters.yaml")
     ap.add_argument("--ntasks", type=int, default=4)
     ap.add_argument("--size", type=float, default=5.0, help="element size [mm]")
+    ap.add_argument("--mesher", choices=("meshnavo", "gmsh"), default=DEFAULT)
     ap.add_argument("--out", default="runs/crashbox")
     ap.add_argument("--only", nargs="*", help="variant names")
     a = ap.parse_args()
@@ -65,8 +66,9 @@ async def main() -> None:
     names = a.only or list(VARIANTS)
     meshes = {}
     for n in names:
-        _, meshes[n] = build(n, VARIANTS[n], root, a.size)
-        print(f"[build] {n}: {meshes[n]['elements']} shells, quad {meshes[n]['quad_ratio']:.0%}")
+        _, meshes[n] = build(n, VARIANTS[n], root, a.size, a.mesher)
+        print(f"[build] {n}: {meshes[n]['elements']} shells, quad {meshes[n]['quad_ratio']:.0%}, "
+              f"mesher {meshes[n]['mesher']}")
 
     cluster = Cluster.from_config(load_config(a.config), a.cluster)
     try:

@@ -6,12 +6,14 @@ Importing this module loads neither of them, and a case loads only the one it us
 
 from __future__ import annotations
 
+import functools
 import re
+import subprocess
 import sys
 from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 if TYPE_CHECKING:
     from .shell_mesh import ShellMesh
@@ -21,11 +23,20 @@ DEFAULT: Mesher = "meshnavo"
 MESHNAVO_VERSIONS = ">=0.5.0,<0.6"  # as in pyproject.toml
 
 
+class MesherUnavailable(ValueError):
+    """This installation cannot mesh the case: missing, unsupported or not working."""
+
+
 def _installed(package: str) -> str | None:
     try:
         return version(package)
     except PackageNotFoundError:
         return None
+
+
+def installed(package: str) -> str | None:
+    """The installed version of a package, None without it."""
+    return _installed(package)
 
 
 def mesher_versions(mesher: str | None = DEFAULT) -> dict[str, str | None]:
@@ -36,16 +47,37 @@ def mesher_versions(mesher: str | None = DEFAULT) -> dict[str, str | None]:
 def problem(mesher: str) -> str | None:
     """Why cases with this mesher cannot be built in this installation; None when they can."""
     try:
-        require_gmsh() if mesher == "gmsh" else require_meshnavo()
+        _require(mesher)
+        _probe(mesher, _installed(mesher))
     except ValueError as e:
         return str(e)
     return None
 
 
+def _require(mesher: str) -> None:
+    if mesher not in get_args(Mesher):
+        raise ValueError(f"unknown mesher {mesher!r} (gmsh or meshnavo)")
+    require_gmsh() if mesher == "gmsh" else require_meshnavo()
+
+
+@functools.cache  # a working mesher is tried once per version; one that fails, each time
+def _probe(mesher: str, found: str | None) -> None:
+    """Load the mesher in a process of its own: a missing system library or an extension built for another
+    platform shows only there. Not in this process, because of the import order on macOS (load_mesher)."""
+    code = "import gmsh; gmsh.initialize(); gmsh.finalize()" if mesher == "gmsh" else "import meshnavo"
+    try:
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=False)
+        why = (r.stderr.strip().splitlines() or [f"exit code {r.returncode}"])[-1] if r.returncode else None
+    except subprocess.TimeoutExpired:
+        why = "it did not load within 60 s"
+    if why:
+        raise MesherUnavailable(f"the mesher {mesher!r} {found} is installed but does not work here: {why}")
+
+
 def require_gmsh() -> None:
     """ValueError when the package that meshes with Gmsh is not installed."""
-    if find_spec("simkivo_gmsh") is None:
-        raise ValueError("this case is meshed with Gmsh, which is not installed. Gmsh is GPL/AGPL software and is "
+    if find_spec("simkivo_gmsh") is None or _installed("gmsh") is None:
+        raise MesherUnavailable("this case is meshed with Gmsh, which is not installed. Gmsh is GPL/AGPL software and is "
                          "left out on purpose; to add it for your own use, run `uv sync --group gmsh` in the "
                          "Simkivo directory (package simkivo-gmsh; see docs/compliance/licensing-0.9.0.md)")
 
@@ -54,10 +86,10 @@ def require_meshnavo() -> str:
     """The installed MeshNavo version; ValueError when it is missing or not supported."""
     found = _installed("meshnavo")
     if found is None:
-        raise ValueError("the mesher 'meshnavo' is not installed: run `uv sync` in the Simkivo "
+        raise MesherUnavailable("the mesher 'meshnavo' is not installed: run `uv sync` in the Simkivo "
                          "directory (or install simkivo-model[meshnavo])")
     if not re.fullmatch(r"0\.5\.\d+(\.post\d+)?", found):  # no pre-releases
-        raise ValueError(f"MeshNavo {found} is not supported (needs {MESHNAVO_VERSIONS}): "
+        raise MesherUnavailable(f"MeshNavo {found} is not supported (needs {MESHNAVO_VERSIONS}): "
                          "run `uv sync`")
     return found
 
@@ -66,16 +98,12 @@ def load_mesher(mesher: str) -> None:
     """Call before CadQuery is loaded: Gmsh 5.0.0 crashes on macOS when CadQuery came first (see
     simkivo_gmsh.shell). There that order is an error here instead of a crash, e.g. for a Gmsh case after a
     MeshNavo case in one process. ValueError when the chosen mesher is missing or not supported."""
+    _require(mesher)
     if mesher == "gmsh":
-        require_gmsh()
         if sys.platform == "darwin" and "OCP" in sys.modules and "gmsh" not in sys.modules:
             raise RuntimeError("Gmsh must be loaded before CadQuery on macOS: build this case in a new process, "
                                "or import simkivo_gmsh.shell first")
         import simkivo_gmsh.shell  # noqa: F401
-    elif mesher == "meshnavo":
-        require_meshnavo()
-    else:
-        raise ValueError(f"unknown mesher {mesher!r} (gmsh or meshnavo)")
 
 
 def mesh_step_shell(step_path: str | Path, size: float, mesher: str = DEFAULT) -> tuple[ShellMesh, dict[str, Any]]:

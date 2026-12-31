@@ -272,6 +272,18 @@ uv run simkivo-api user add USERNAME      # 最初のログインを作成
 uv sync --group gmsh                       # あとで --group なしの `uv sync` を実行すると外れる
 ```
 
+Simkivo 0.8.0 の Gmsh は 4.15.2 でした。このグループで入る 5.0.0 は、ビード付きの管で違うメッシュを作ります（[比較](validation/0.9.0-release-qualification.md#gmsh-4152-and-500)、英語）。以前のランを厳密に再現するには、`v0.8.0` のチェックアウトを使ってください。
+
+**リリースの wheel から導入する場合**（API、CLI、ライブラリ。Dashboard は含まれない）：
+
+```bash
+uv venv --python 3.12 simkivo && cd simkivo          # リリースの *.whl を ../dist に置いておく
+uv pip install --python bin/python "simkivo-model[meshnavo] @ file://$(ls "$PWD"/../dist/simkivo_model-*.whl)" \
+  $(ls ../dist/*.whl | grep -v simkivo_model-)
+```
+
+追加指定 `meshnavo` を付けない場合は、クラッシュボックス以外が使えます。クラッシュボックスは、何が足りないかを示して止まります。ネットワークや Rust のない機械には、同じプラットフォームと Python の機械で MeshNavo の wheel を 1 回作り（`pip wheel meshnavo`）、ほかの wheel と一緒に導入します。
+
 導入していないメッシャーが必要なケースは、ランを作る前に断ります。メッシュが違えば結果も変わるため、別のメッシャーに自動で切り替えることはありません。`scripts/services.sh` は導入済みのものを起動するだけで、何も導入しません。**チェックアウトを更新（`git pull`）したら、毎回 `uv sync`（Gmsh を追加した場合は `--group gmsh` 付き）を実行し、Dashboard をビルドしてから `scripts/services.sh restart` を実行します。**
 
 ### 6.2 計算に使うクラスタ

@@ -153,8 +153,9 @@ def test_records_that_name_both_meshers(monkeypatch):
 
 
 def test_rekey_with_mesher_versions(make_client, monkeypatch, tmp_path):
-    """Entries from before the versions were recorded move to the installed versions' key; recorded
-    versions stay with the result, so a result of another Gmsh is not taken for today's."""
+    """Entries from before the versions were recorded move to the installed versions' key only when the
+    operator says so; recorded versions stay with the result, so a result of another Gmsh is not taken for
+    today's."""
     from simkivo_api import result_cache
 
     cache_dir = tmp_path / "cache"
@@ -171,7 +172,8 @@ def test_rekey_with_mesher_versions(make_client, monkeypatch, tmp_path):
         del meta["mesher_versions"], meta["options"]["mesher"]
         (entry / "meta.json").write_text(json.dumps(meta))
         entry.rename(cache_dir / "old-key")
-        moved = result_cache.ResultCache(cache_dir).rekey()
+        assert result_cache.ResultCache(cache_dir).rekey() == []  # which Gmsh made it is not known
+        moved = result_cache.ResultCache(cache_dir).rekey(assume_installed=True)
         assert [old for old, _ in moved] == ["old-key"]
         assert json.loads((cache_dir / moved[0][1] / "meta.json").read_text())["mesher_versions"] == {"gmsh": "5.0.0"}
         again = wait_state(client, client.post("/api/runs", json=body).json()["id"], DONE)

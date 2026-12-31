@@ -10,7 +10,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import platform
 import sys
 from pathlib import Path
 
@@ -59,6 +61,17 @@ BENCH = {"bench-beam": (bench_beam, bench_beam.BeamParams, bench_beam.BeamOption
 
 # Per-part force coefficients reported for every motorBike case (patch regexes)
 MOTORBIKE_PARTS = {"rider": "motorBike_rider-.*", "helmet": "motorBike_rider-(helmet|visor).*"}
+
+
+def provenance(case: Path, mesher: str | None) -> dict:
+    """What the case was built with and a hash of its files, to tell later whether another build is the
+    same. The hash leaves out the CAD file, which carries the time."""
+    names = ["simkivo-model", "cadquery", "cadquery-ocp", *(["simkivo-gmsh"] if mesher == "gmsh" else [])]
+    h = hashlib.sha256()
+    for f in sorted(p for p in case.rglob("*") if p.is_file() and p.suffix != ".step"):
+        h.update(str(f.relative_to(case)).encode() + b"\0" + f.read_bytes())
+    return {"versions": {n: meshers.installed(n) for n in names} | {"python": platform.python_version()},
+            "platform": f"{platform.system()} {platform.machine()}", "case_sha256": h.hexdigest()}
 
 
 def build_crashbox(out: Path, params: dict, size: float, load: dict, run: dict,
@@ -191,6 +204,7 @@ def main(argv: list[str] | None = None) -> None:
             res = build_motorbike_splash(Path(a.out), js(a.params))
     except (ValidationError, ValueError) as e:
         sys.exit(f"error: {e}")
+    res["provenance"] = provenance(Path(a.out), res.get("mesher"))
     print(json.dumps(res, indent=2, default=str))
 
 

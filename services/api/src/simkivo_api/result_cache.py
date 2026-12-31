@@ -78,6 +78,7 @@ class Entry:
     failure: str | None
     run_id: str
     results: Path
+    mesher_versions: dict[str, str | None]  # empty: no mesher, or not recorded
 
 
 class ResultCache:
@@ -96,7 +97,7 @@ class ResultCache:
             return None
         m = json.loads(meta.read_text())
         return Entry(key, m["state"], m["kpis"], m.get("error"), m.get("failure"), m["run_id"],
-                     self.root / key / "results")
+                     self.root / key / "results", m.get("mesher_versions") or {})
 
     def put(self, key: str, run: Any, results: Path) -> None:
         """Store a finished run's result (first one wins: a key's result never changes)."""
@@ -110,7 +111,7 @@ class ResultCache:
                 "state": run.state, "kpis": run.kpis or {}, "error": run.error, "failure": run.failure,
                 "run_id": run.id, "product": run.product, "cluster": run.cluster,
                 "params": run.params, "options": run.options, "ntasks": run.ntasks,
-                "mesher_versions": _built_with(run) or mesher_versions(_mesher(run.product, run.options)),
+                "mesher_versions": _built_with(run) or {},
             }, indent=1, default=str))
             try:
                 tmp.rename(self.root / key)
@@ -120,14 +121,16 @@ class ResultCache:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
 
-    def import_run(self, run: Any, results: Path, states: tuple[str, ...] = STORED_STATES) -> str | None:
+    def import_run(self, run: Any, results: Path, states: tuple[str, ...] = STORED_STATES,
+                   assume_installed: bool = False) -> str | None:
         """Store a run made earlier (e.g. before the cache was on) under today's key, with its KPIs
         read again from its result files by today's product code. Its parameters and options are
         validated again, so fields added since get their defaults (which must reproduce what the
         code did before). Assumes the run's case is what today's code writes for them (the
         operator's judgement: do not import runs that failed because of a bug fixed since). The key
-        gets the mesher versions the run was built with; a run from before they were recorded
-        counts as built with the installed ones."""
+        gets the version of the mesher the run was built with. A meshed run from before versions were
+        recorded is left out, because nothing tells which it was; assume_installed: the operator knows
+        that it was the installed one."""
         from types import SimpleNamespace
 
         from .products import PRODUCTS
@@ -138,6 +141,10 @@ class ResultCache:
         params = product.params.model_validate(run.params).model_dump()
         options = product.options.model_validate(product.stored(run.options)).model_dump()
         versions = _built_with(run)
+        if versions is None and product.mesher(options):
+            if not assume_installed:
+                return None
+            versions = mesher_versions(product.mesher(options))
         key = case_key(run.product, run.cluster, params, options, versions)
         kpis = PRODUCTS[run.product].kpis(results, run.options, run.params)
         if (run.kpis or {}).get("_usage"):
@@ -148,9 +155,10 @@ class ResultCache:
                                       build_info={"mesher_versions": versions}), results)
         return key
 
-    def rekey(self) -> list[tuple[str, str]]:
+    def rekey(self, assume_installed: bool = False) -> list[tuple[str, str]]:
         """After a change of the model code every key changes: store each entry again under
-        today's key (KPIs read again from its files). Returns (old, new) for the moved ones."""
+        today's key (KPIs read again from its files). Returns (old, new) for the moved ones.
+        assume_installed: see import_run."""
         from types import SimpleNamespace
 
         moved = []
@@ -160,7 +168,7 @@ class ResultCache:
                                   id=m["run_id"], product=m["product"], cluster=m["cluster"],
                                   params=m["params"], options=m["options"], ntasks=m.get("ntasks"),
                                   build_info={"mesher_versions": m.get("mesher_versions")})
-            new = self.import_run(run, d / "results")
+            new = self.import_run(run, d / "results", assume_installed=assume_installed)
             if new and new != d.name:
                 moved.append((d.name, new))
         return moved

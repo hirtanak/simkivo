@@ -32,7 +32,9 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from simkivo_api.products import PRODUCTS
 from simkivo_llm import allowed, current_mode
+from simkivo_model.meshers import MesherUnavailable, mesher_versions
 
 from . import estimate
 from .checks import Check, as_dicts, evaluate, score
@@ -114,6 +116,46 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+# --- what the cases need ---
+
+def preflight(suite, cases: list[str]) -> dict[str, dict]:
+    """Case -> version of the mesher its product uses. Ends the program when a case is not in the suite or
+    cannot be meshed in this installation: before anything runs, because a tool that is missing here is
+    not a failure of the model. No case is left out on its own: scores hold for the cases named."""
+    if unknown := [c for c in cases if c not in suite.cases]:
+        sys.exit(f"no case {', '.join(unknown)} in suite {suite.id} (cases: {', '.join(suite.cases)})")
+    versions, missing = {}, {}
+    for cid in cases:
+        product = PRODUCTS[suite.cases[cid].product]
+        options = product.options().model_dump()
+        try:
+            product.require_mesher(options)
+        except MesherUnavailable as e:
+            missing[cid] = str(e)
+        versions[cid] = mesher_versions(product.mesher(options))
+    if missing:
+        rest = [c for c in cases if c not in missing]
+        sys.exit("\n".join(f"{c}: {why}" for c, why in missing.items())
+                 + (f"\nor choose the other cases: --cases {','.join(rest)} (their scores are not comparable "
+                    "with those of the full selection)" if rest else ""))
+    return versions
+
+
+def oracle_for(oracle_data: dict | None, suite, versions: dict[str, dict]) -> tuple[dict | None, str]:
+    """The oracle's rows of these cases, or None and why it does not hold for them: other case versions
+    or another mesher."""
+    if oracle_data is None:
+        return None, "no oracle for this cluster"
+    rows = [r for r in oracle_data["rows"] if r["case"] in versions]
+    have = {(r["case"], r["case_hash"]) for r in rows}
+    for cid, mesher in versions.items():
+        if (cid, suite.cases[cid].content_hash) not in have:
+            return None, f"the oracle of this cluster does not have the current {cid}"
+        if (oracle_data.get("meshers") or {}).get(cid, {}) != mesher:
+            return None, f"the oracle of this cluster solved {cid} with another mesher version than {mesher}"
+    return {**oracle_data, "rows": rows, "ok": all(r["ok"] for r in rows)}, ""
+
+
 # --- oracle ------------------------------------------------------------------------------
 
 def _oracle_params(case: Case, pattern: str) -> dict[str, Any]:
@@ -127,6 +169,7 @@ def _oracle_params(case: Case, pattern: str) -> dict[str, Any]:
 
 async def oracle(env: BenchEnv, suite, cluster: str, cases: list[str]) -> dict:
     """Solve each case with the correct settings and the product's default options (no LLM)."""
+    versions = preflight(suite, cases)
     jobs = []
     for cid in cases:
         case = suite.cases[cid]
@@ -152,7 +195,8 @@ async def oracle(env: BenchEnv, suite, cluster: str, cases: list[str]) -> dict:
                          "value": value if isinstance(value, (int, float)) else float("nan"),
                          "reference": refs[q], "unit": spec.unit, "tolerance": spec.tolerance.model_dump(),
                          "ok": ok, "run_id": run.id, "state": run.state, "options": run.options})
-    return {"cluster": cluster, "date": _now(), "ok": all(r["ok"] for r in rows), "rows": rows}
+    return {"cluster": cluster, "date": _now(), "meshers": versions,
+            "suite": {"id": suite.id, "version": suite.version, "hash": suite.content_hash}, "ok": all(r["ok"] for r in rows), "rows": rows}
 
 
 # --- the run directory -------------------------------------------------------------------
@@ -267,6 +311,10 @@ async def run_bench(a) -> Path:
             sel["langs"] = sorted(set(sel["langs"]) | set(langs), key=["ja", "en"].index)
             rd.save_plan(plan)
         cluster = plan["cluster"]
+        versions = preflight(suite, sel["cases"])
+        if plan.setdefault("meshers", versions) != versions:
+            sys.exit(f"the run was planned with the meshers {plan['meshers']}, this installation has {versions}: "
+                     "install the same versions, or start a new run")
     else:
         suite = load_suite(a.suite)
         cases = a.cases.split(",") if a.cases else list(suite.cases)
@@ -275,11 +323,12 @@ async def run_bench(a) -> Path:
         rd = RunDir(Path(a.out or Path(a.data).parent / "reports" / datetime.now().strftime("%Y%m%d-%H%M%S")))
         if (rd.path / "plan.json").exists():
             sys.exit(f"{rd.path} already has a plan: use --resume {rd.path}")
+        versions = preflight(suite, cases)
         sel = {"cases": cases, "patterns": a.patterns.split(",") if a.patterns else None, "langs": langs,
                "utterances": a.utterances, "repeat": a.repeat}
         plan = {"created": _now(), "suite": {"id": suite.id, "version": suite.version, "hash": suite.content_hash},
                 "cluster": a.cluster, "setup_cluster": a.setup_cluster, "models": models, "selection": sel,
-                "judge": a.judge,
+                "judge": a.judge, "meshers": versions,
                 "trials": plan_items(suite, models, cases, sel["patterns"], langs, a.utterances, a.repeat)}
         rd.save_plan(plan)
         cluster = a.cluster
@@ -312,8 +361,9 @@ async def run_bench(a) -> Path:
     env.monitor.start()
     oracle_file = data / f"oracle-{cluster}.json"
     oracle_data = json.loads(oracle_file.read_text()) if oracle_file.exists() else None
+    oracle_data, why = oracle_for(oracle_data, suite, versions)
     if oracle_data is None:
-        print("warning: no oracle for this cluster; run `simkivo-bench oracle` first", flush=True)
+        print(f"warning: {why}; run `simkivo-bench oracle` first", flush=True)
     elif not oracle_data["ok"]:
         sys.exit("the oracle failed on this cluster: fix the environment before benchmarking models")
     limits = Limits(max_cost_usd=a.max_cost, max_runs=a.max_runs)
@@ -440,7 +490,7 @@ def rebuild(rd: RunDir, suite, scheduler: str | None = None, judge: dict | None 
         "models": {m: {"kind": ms.kind, "model": ms.model, **ms.settings()}
                    for m in plan["models"] for ms in [ModelSpec.parse(m)]},
         "judge": judge or old.get("judge") or {"model": plan.get("judge", DEFAULT_JUDGE)},
-        "selection": sel, "planned_trials": len(plan["trials"]), "finished_trials": len(trials),
+        "selection": sel, "meshers": plan.get("meshers"), "suite_cases": len(suite.cases), "planned_trials": len(plan["trials"]), "finished_trials": len(trials),
         "pending_trials": len(pending(rd)), "llm_mode": current_mode(),
         "estimates": [json.loads(x) for x in (Path(rd.path.parent.parent) / "estimates.jsonl").read_text().splitlines()
                       if json.loads(x).get("run") == rd.path.name]
@@ -471,8 +521,9 @@ def status(rd: RunDir) -> None:
 async def run_oracle(a) -> None:
     suite = load_suite(a.suite)
     data = Path(a.data)
-    env = BenchEnv(data, a.clusters, Judge(a.judge))
     cases = a.cases.split(",") if a.cases else list(suite.cases)
+    preflight(suite, cases)
+    env = BenchEnv(data, a.clusters, Judge(a.judge))
     t0 = time.time()
     res = await oracle(env, suite, a.cluster, cases)
     (data / f"oracle-{a.cluster}.json").write_text(json.dumps(res, indent=2))
@@ -529,6 +580,10 @@ def main(argv: list[str] | None = None) -> None:
                     help="run states to import (default COMPLETED; FAILED only if the failure is the case's own)")
     rk = sub.add_parser("cache-rekey", help="store the cached results again under today's keys (after a model change)")
     rk.add_argument("--cache", required=True)
+    for p in (ci, rk):
+        p.add_argument("--assume-installed-mesher", action="store_true",
+                       help="take meshed runs that do not say which mesher version made them for ones of the "
+                            "installed version (default: left out)")
     st = sub.add_parser("status")
     st.add_argument("dir")
     rj = sub.add_parser("rejudge", help="judge the causes the judge could not judge during a run (run stopped)")
@@ -555,14 +610,15 @@ def main(argv: list[str] | None = None) -> None:
     elif a.cmd == "status":
         status(RunDir(Path(a.dir)))
     elif a.cmd == "cache-import":
-        cache_import(Path(a.data_dir), Path(a.cache), a.study, tuple(a.states.split(",")))
+        cache_import(Path(a.data_dir), Path(a.cache), a.study, tuple(a.states.split(",")),
+                     a.assume_installed_mesher)
     elif a.cmd == "rejudge":
         rd = RunDir(Path(a.dir))
         judge = Judge(rd.plan["judge"], cache=Path(a.data) / "judge-cache.json")
         print(asyncio.run(rejudge(rd, load_suite(rd.plan["suite"]["id"]), judge)), "causes judged again")
     elif a.cmd == "cache-rekey":
         from simkivo_api.result_cache import ResultCache
-        moved = ResultCache(Path(a.cache)).rekey()
+        moved = ResultCache(Path(a.cache)).rekey(a.assume_installed_mesher)
         print(f"{len(moved)} entries stored under new keys (the old ones are kept)")
     else:
         rd = RunDir(Path(a.dir))
@@ -571,7 +627,8 @@ def main(argv: list[str] | None = None) -> None:
             print(m, {k: s[k] for k in ("trials", "pass_at_1", "critical_rate", "axes")})
 
 
-def cache_import(data_dir: Path, cache_dir: Path, studies: list[str] | None, states: tuple[str, ...]) -> None:
+def cache_import(data_dir: Path, cache_dir: Path, studies: list[str] | None, states: tuple[str, ...],
+                 assume_installed: bool = False) -> None:
     from simkivo_api.db import Database
     from simkivo_api.result_cache import ResultCache
 
@@ -581,7 +638,7 @@ def cache_import(data_dir: Path, cache_dir: Path, studies: list[str] | None, sta
         else db.list(None, None, 100000)
     done = 0
     for r in runs:
-        key = cache.import_run(r, data_dir / "runs" / r.id / "results", states)
+        key = cache.import_run(r, data_dir / "runs" / r.id / "results", states, assume_installed)
         if key:
             done += 1
             print(f"{r.id} {r.product} {r.state} -> {key}")

@@ -21,7 +21,7 @@ Decision of the owner, 2026-12-31: Simkivo neither distributes Gmsh nor supports
 - The crash box is meshed with MeshNavo (MIT OR Apache-2.0) by default. No run changes its mesher: runs from before 0.9.0 used Gmsh, and repeating or extending them needs Gmsh. Without it such a case is refused, because another mesher gives other meshes and other results.
 - `bench_cylinder` needs Gmsh and is refused without it.
 - Every release is still tested with Gmsh (all tests, and cases solved on the dev clusters), so that earlier runs stay reproducible. These tests run in CI; nothing of Gmsh goes into the release.
-- The source of `simkivo-gmsh` stays in the repository under GPL-3.0-only. Anyone can add it for their own use (`uv sync --group gmsh`), on their own responsibility.
+- "Left out" is about the packages (wheels and source distributions) attached to the release and about what `uv sync` installs. The source of `simkivo-gmsh` stays in the repository, and so in the Git tag and in the source archives GitHub makes of it, under GPL-3.0-only. It contains no part of Gmsh. Anyone can add it for their own use (`uv sync --group gmsh`), on their own responsibility.
 
 What to consider with Gmsh added:
 

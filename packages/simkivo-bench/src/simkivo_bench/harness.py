@@ -75,6 +75,8 @@ INFRA = [
     # a local server whose generation stopped (mlx-lm after a GPU out-of-memory) answers every request
     # with this until it is restarted
     ("pause", "generation thread died"),
+    # a case needs a mesher this installation lacks (the preflight finds it before a run starts)
+    ("pause", "mesherunavailable"),
 ]
 
 

@@ -6,6 +6,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:  # release.yml
 
 permissions:
   contents: read
@@ -44,20 +45,42 @@ jobs:
         env:
           SIMKIVO_REQUIRE_MESHNAVO: "1"  # fail instead of skipping the MeshNavo tests
         run: uv run --group gmsh pytest -q
-      - name: Default install, without Gmsh (GPL/AGPL)
+
+  python-default:
+    name: Python as released (without Gmsh)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System libraries for CadQuery and VTK (none for Gmsh)
         run: |
-          uv sync --locked
-          uv run --no-sync python -c "import importlib.util as u, sys; sys.exit(any(map(u.find_spec, ('gmsh', 'simkivo_gmsh'))))"
-          uv run --no-sync python -c "import simkivo_api.main"
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libgl1 libxrender1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Rust (for MeshNavo)
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
+      - run: uv sync --locked
+      - name: No Gmsh (GPL/AGPL)
+        run: python3 scripts/check_no_gmsh.py .venv/bin/python
+      - name: Tests (those that mesh with Gmsh are skipped, with the reason)
+        env:
+          SIMKIVO_REQUIRE_MESHNAVO: "1"
+        run: uv run --no-sync pytest -q -rs
+      - name: Start and restart, as documented
+        run: |
           uv run --no-sync simkivo-model crashbox -o "$RUNNER_TEMP/crashbox"
-          uv run --no-sync pytest -q packages/simkivo-model  # the tests that need Gmsh are skipped
-          # the documented way to start and restart must not bring Gmsh back
           scripts/services.sh start api
           curl -fsS http://127.0.0.1:8000/api/health
           scripts/services.sh restart api
           curl -fsS http://127.0.0.1:8000/api/health
           scripts/services.sh stop api
-          uv run --no-sync python -c "import importlib.util as u, sys; sys.exit(any(map(u.find_spec, ('gmsh', 'simkivo_gmsh'))))"
+          python3 scripts/check_no_gmsh.py .venv/bin/python  # still none
 
   packages:
     name: Packages (licenses + install from wheels)

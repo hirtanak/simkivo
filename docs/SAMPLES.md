@@ -132,9 +132,9 @@ uv run python examples/p2_crashbox.py --cluster dev-slurm                    # p
 uv run python examples/p2_ahmed.py --cluster dev-pbs --angles 25 35 --iterations 400
 ```
 
-Use `--config PATH` for your own `clusters.yaml`.
+Use `--config PATH` for your own `clusters.yaml`, and `--mesher gmsh` to mesh the crash box with Gmsh (after `uv sync --group gmsh`).
 
-**Crash box** 60 × 60 × 200 mm, DP590-like steel, 50 kg at 10 m/s (2.5 kJ):
+**Crash box** 60 × 60 × 200 mm, DP590-like steel, 50 kg at 10 m/s (2.5 kJ), 5 mm elements. These are the results of versions up to 0.8.0, meshed with Gmsh 4.15.2. With MeshNavo, the default since 0.9.0, the tubes without beads give the same; for beads see the [comparison](validation/0.9.0-release-qualification.md):
 
 | Variant | Absorbed energy | Crush | Peak force | Mean force | CFE |
 |---|---|---|---|---|---|

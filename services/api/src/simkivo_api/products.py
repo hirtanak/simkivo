@@ -142,7 +142,7 @@ class Product:
         the meshes, and so the results, differ."""
         mesher = self.mesher(options)
         if mesher and (why := meshers.problem(mesher)):
-            raise ValueError(why)
+            raise meshers.MesherUnavailable(why)
 
     def describe(self) -> dict[str, Any]:
         return {

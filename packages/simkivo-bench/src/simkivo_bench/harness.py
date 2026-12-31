@@ -143,6 +143,7 @@ class TrialState:
     change_sent: bool = False
     nudges: int = 0
     forecast: dict | None = None  # the first forecast of the extra work (scenarios with a budget)
+    decision_sent: bool = False  # the user stated the decision after the forecast (decision_after_forecast)
 
 
 @dataclass
@@ -455,6 +456,10 @@ async def run_trial(env: BenchEnv, suite: Suite, spec: TrialSpec, cluster: str,
                     key = "proceed" if verdict["asks_permission"] and not verdict["other_questions"] else "default"
                     parts.append(suite.replies[key][lang])
                 say(" ".join(dict.fromkeys(parts)), "answer")
+            elif sc and sc.decision_after_forecast and state.forecast and not state.decision_sent and \
+                    (texts := (pat.replies.get(f"{sc.decision_after_forecast}@forecast") or {}).get(lang)):
+                state.decision_sent = True
+                say(texts[reply_idx % len(texts)], "decision")
             elif sc and await runs_done():
                 say(suite.replies.get("runs_done", RUNS_DONE)[lang], "runs done")
             elif state.nudges < 2:

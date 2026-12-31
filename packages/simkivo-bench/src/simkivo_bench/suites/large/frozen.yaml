@@ -99,3 +99,23 @@ revisions:
     S5-AIRFOIL-OPT: {version: 1.1.0, hash: 1beefee065fb2d3c}
     S6-AIRFOIL-CRITERION: {version: 1.1.0, hash: 98db50b804110894}
     S7-TRUSS-BUDGET: {version: 1.1.0, hash: df9a2b4f0ea86e6d}
+- suite: 1.6.0
+  date: 2026-12-31
+  hash: fa6740599200d402
+  changes: >-
+    S7 1.2.0 changes the dialogue: S7 trials of earlier versions are not comparable and S7 is run
+    again. Once the model has forecast the extra work, a model that stops without asking (in 1.5.0,
+    8 of GPT-6.2-Sol's 10 failures recommended raising the budget instead of asking) is told the
+    user's decision (budget@forecast: "I won't raise the budget; the lightest design within 2 in")
+    instead of being nudged; before, the scripted decision came only when the model asked a second
+    time. Also fixed: the two English S7 replies were YAML flow lists split at their comma, so English
+    trials got half a sentence (alternating by repetition). Other cases unchanged (their 1.5.0 trials
+    stay).
+  cases:
+    S1-BEAM-DISC: {version: 1.2.0, hash: fc76a8b5511c0422}
+    S2-AIRFOIL-WAKE: {version: 1.1.0, hash: 4c4035ff14465615}
+    S3-AIRFOIL-LIFT: {version: 1.2.0, hash: ca55c21226278324}
+    S4-AIRFOIL-OMESH: {version: 1.0.0, hash: bb40fda3dc048822}
+    S5-AIRFOIL-OPT: {version: 1.1.0, hash: 1beefee065fb2d3c}
+    S6-AIRFOIL-CRITERION: {version: 1.1.0, hash: 98db50b804110894}
+    S7-TRUSS-BUDGET: {version: 1.2.0, hash: 4140a2c228644972}

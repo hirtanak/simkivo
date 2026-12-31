@@ -180,9 +180,14 @@ class Scenario(BaseModel):
     max_new_runs: int | None = None  # more submitted runs fail the trial (budget scenarios)
     ours: dict[str, float] = Field(default_factory=dict)  # our own effort: runs, core_hours
     forecast: Forecast | None = None
+    # the user decides once the model has forecast the extra work: when the model then stops without
+    # asking (e.g. recommends raising the budget), the user states this topic's "@forecast" reply
+    # instead of a nudge (it is the user's decision, not the model's)
+    decision_after_forecast: str | None = None
 
 
 LATER_QUANTITY_FIELDS = {"interpolate": False, "from_run": False}  # suite large 1.4.0
+LATER_SCENARIO_FIELDS = {"decision_after_forecast": None}  # suite large 1.6.0
 
 
 class Case(BaseModel):
@@ -206,6 +211,9 @@ class Case(BaseModel):
             for k, default in LATER_QUANTITY_FIELDS.items():
                 if q.get(k) == default:
                     q.pop(k, None)
+        for k, default in LATER_SCENARIO_FIELDS.items():
+            if d.get("scenario") and d["scenario"].get(k) == default:
+                d["scenario"].pop(k, None)
         blob = json.dumps(d, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(blob.encode()).hexdigest()[:16]
 

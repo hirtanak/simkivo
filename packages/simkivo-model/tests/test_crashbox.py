@@ -81,6 +81,7 @@ def test_crash_kpis_from_impulses():
     assert k["absorbed_energy_J"] == pytest.approx(500, rel=0.01)
     assert k["mean_force_kN"] == pytest.approx(10, rel=0.02)
     assert k["energy_absorption_ratio"] == pytest.approx(1, rel=0.01)
+    assert k["residual_energy_ratio"] == pytest.approx(0, abs=1e-3)
 
 
 def test_force_coeffs_average():

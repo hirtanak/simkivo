@@ -385,7 +385,9 @@ def test_a_new_product_default_leaves_studies_as_they_are(make_client, monkeypat
         assert st["objectives"] == ["mean_force_kN"] and st["objectives_set"] is False
 
 
-def test_a_rebound_that_absorbs_little_breaks_the_absorption_constraint(make_client):
+@pytest.mark.parametrize(("kpi", "op", "limit", "good", "bad"), [
+    ("energy_absorption_ratio", ">=", 0.9, 0.984, 0.0), ("residual_energy_ratio", "<=", 0.05, 0.016, 1.0)])
+def test_a_strong_rebound_breaks_a_constraint_on_the_energies(make_client, kpi, op, limit, good, bad):
     import asyncio
 
     from conftest import USER
@@ -393,18 +395,19 @@ def test_a_rebound_that_absorbs_little_breaks_the_absorption_constraint(make_cli
 
     client, _ = make_client(FIXTURES / "crashbox")
     with client:
-        cons = [{"kpi": "energy_absorption_ratio", "op": ">=", "value": 0.9}]
+        cons = [{"kpi": kpi, "op": op, "value": limit}]
         st = _study(client, constraints=cons)
         r = client.post(f"/api/studies/{st['id']}/trials", json={"kind": "manual", "cluster": "dev", "spec": {
             "designs": [{"thickness": t} for t in (1.6, 1.8, 2.0)]}}).json()
         ids = [x["id"] for x in r["runs"]]
         for i in ids:
-            assert wait_state(client, i, DONE)["kpis"]["energy_absorption_ratio"] > 0.9  # from the solver's results
+            got = wait_state(client, i, DONE)["kpis"][kpi]  # from the solver's results
+            assert got > limit if op == ">=" else got < limit
         db = client.app.state.db
-        absorbs = {"max_crush_mm": 54.2, "peak_force_kN": 150.0, "energy_absorption_ratio": 0.984, **STOPPED}
+        absorbs = {"max_crush_mm": 54.2, "peak_force_kN": 150.0, kpi: good, **STOPPED}
         rebounds = {"max_crush_mm": 40.0, "peak_force_kN": 125.0, "final_impactor_velocity_ms": -10.0}
         db.update(ids[0], kpis=absorbs)
-        db.update(ids[1], kpis={**rebounds, "energy_absorption_ratio": 0.0})
+        db.update(ids[1], kpis={**rebounds, kpi: bad})
         db.update(ids[2], kpis=rebounds)  # not known: not feasible either
         d = client.get(f"/api/studies/{st['id']}").json()
         assert d["best"]["run_id"] == ids[0] and (d["completed"], d["feasible"]) == (3, 1)

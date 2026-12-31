@@ -213,6 +213,11 @@
     "key": "energy_absorption_ratio",
     "unit": "",
     "better": "none"
+   },
+   {
+    "key": "residual_energy_ratio",
+    "unit": "",
+    "better": "none"
    }
   ],
   "objectives": [

@@ -1111,7 +1111,8 @@ How to work:
 - Judge differences honestly: KPI changes below about 0.5 % are within noise; say so rather
   than calling them improvements. In the crash box the absorbed energy is capped by the impact
   energy (initial_kinetic_energy_J), so peak force, crush length and mass usually decide. A design that throws the impactor back
-  absorbs little: when the task needs absorption, constrain energy_absorption_ratio (>=).
+  absorbs little: when the task needs absorption, constrain energy_absorption_ratio (>=)
+  or residual_energy_ratio (<=, the impactor's remaining kinetic energy).
 - Units: crash box geometry in mm, impact speed in m/s, mass in kg; Ahmed body geometry in mm.
 - Say when a number is an estimate (check_design) rather than a simulation result.
 - Mention dashboard links as plain paths like /runs/<id> or /compare?ids=a,b.

@@ -70,6 +70,8 @@ def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float
         "absorbed_energy_J": round(absorbed_j, 1),
         "initial_kinetic_energy_J": round(initial_j, 1),
         "energy_absorption_ratio": round(absorbed_j / initial_j, 4) if initial_j > 0 else None,
+        # the impactor's kinetic energy at the end, in either direction
+        "residual_energy_ratio": round(float(a["velocity_ms"][-1] / velocity_ms) ** 2, 4) if velocity_ms else None,
         "max_crush_mm": round(crush, 2),
         "peak_force_kN": round(peak_kn, 2),
         "mean_force_kN": round(mean_kn, 2),

@@ -125,7 +125,7 @@ def test_studies_keep_the_defaults_they_followed(tmp_path):
     assert got == {"old": legacy, "null": legacy, "own": (["mean_force_kN"], False), "car": (["Cd", "Cl"], True)}
 
 
-def test_crash_runs_get_their_energy_absorption_ratio(tmp_path):
+def test_crash_runs_get_their_energy_ratios(tmp_path):
     import json
 
     from alembic import command
@@ -133,17 +133,18 @@ def test_crash_runs_get_their_energy_absorption_ratio(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'r.db'}")
     cfg = migrate._config(engine)
     command.upgrade(cfg, "0023")
-    old = {"ok": {"absorbed_energy_J": 2460.0, "initial_kinetic_energy_J": 2500.0},
+    old = {"ok": {"absorbed_energy_J": 2460.0, "initial_kinetic_energy_J": 2500.0,
+                  "final_impactor_velocity_ms": -1.0},
            "zero": {"absorbed_energy_J": 0.0, "initial_kinetic_energy_J": 0.0},
            "nan": {"absorbed_energy_J": float("nan"), "initial_kinetic_energy_J": 2500.0}, "none": {}}
     with engine.begin() as conn:
         for rid, kpis in old.items():
             conn.exec_driver_sql(
                 "INSERT INTO runs (id, owner_id, label, product, params, options, cluster, ntasks, state, "
-                "kpis, build_info, created_at, updated_at) VALUES (?, 'local', 'x', 'crashbox', '{}', '{}', "
+                "kpis, build_info, created_at, updated_at) VALUES (?, 'local', 'x', 'crashbox', '{}', ?, "
                 "'dev', 4, 'COMPLETED', ?, '{}', '2026-12-01 00:00:00', '2026-12-01 00:00:00')",
-                (rid, json.dumps(kpis)))
+                (rid, json.dumps({"load": {"velocity_ms": 10.0}}), json.dumps(kpis)))
     command.upgrade(cfg, "head")
     db = Database(f"sqlite:///{tmp_path / 'r.db'}")
-    assert db.get("ok").kpis == {**old["ok"], "energy_absorption_ratio": 0.984}
-    assert all("energy_absorption_ratio" not in db.get(r).kpis for r in ("zero", "nan", "none"))
+    assert db.get("ok").kpis == {**old["ok"], "energy_absorption_ratio": 0.984, "residual_energy_ratio": 0.01}
+    assert all(not {"energy_absorption_ratio", "residual_energy_ratio"} & set(db.get(r).kpis) for r in ("zero", "nan", "none"))

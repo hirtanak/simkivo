@@ -99,7 +99,7 @@ async def check(step: str, app) -> None:
         if (q := db.get("queued")).state in ("ERROR", "FAILED", "COMPLETED"):
             break
         await asyncio.sleep(0.1)
-    ok(q.state == "ERROR" and "--group gmsh" in (q.error or ""), f"the queued run is not built with another mesher ({q.state}: {(q.error or str())[-250:]})")
+    ok(q.state == "ERROR" and "--group gmsh" in (q.error or ""), f"the queued run is not built with another mesher ({q.state}: {(q.error or '')[-250:]})")
     ok(db.get("queued").options["mesher"] == "gmsh", "and says now what it meant")
     p = st.plan("local", "s1", "manual", {"designs": [{"thickness": 1.7}]})
     ok(p["options"]["mesher"] == "meshnavo" and p["conditions"]["mesher_version"] == meshers.installed("meshnavo"), "new designs use MeshNavo")

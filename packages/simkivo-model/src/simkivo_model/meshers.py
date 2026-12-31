@@ -60,13 +60,27 @@ def _require(mesher: str) -> None:
     require_gmsh() if mesher == "gmsh" else require_meshnavo()
 
 
+# load the adapter and mesh one square with the library behind it
+_TRY = {
+    "gmsh": """import simkivo_gmsh.shell, gmsh
+gmsh.initialize(["gmsh", "-v", "0"], readConfigFiles=False)
+gmsh.model.occ.addRectangle(0, 0, 0, 1, 1)
+gmsh.model.occ.synchronize()
+gmsh.model.mesh.generate(2)
+assert len(gmsh.model.mesh.getElements(2)[1][0])
+gmsh.finalize()""",
+    "meshnavo": """import meshnavo, simkivo_model.step_shell
+square = [(0., 0.), (1., 0.), (1., 1.), (0., 1.)]
+assert len(meshnavo.polygon(square, [1, 2, 3, 4], levels=1, recombine=True).nodes)""",
+}
+
+
 @functools.cache  # a working mesher is tried once per version; one that fails, each time
 def _probe(mesher: str, found: str | None) -> None:
-    """Load the mesher in a process of its own: a missing system library or an extension built for another
+    """Load the mesher and make a tiny mesh in a process of its own: a missing system library or an extension built for another
     platform shows only there. Not in this process, because of the import order on macOS (load_mesher)."""
-    code = "import gmsh; gmsh.initialize(); gmsh.finalize()" if mesher == "gmsh" else "import meshnavo"
     try:
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=False)
+        r = subprocess.run([sys.executable, "-c", _TRY[mesher]], capture_output=True, text=True, timeout=60, check=False)
         why = (r.stderr.strip().splitlines() or [f"exit code {r.returncode}"])[-1] if r.returncode else None
     except subprocess.TimeoutExpired:
         why = "it did not load within 60 s"

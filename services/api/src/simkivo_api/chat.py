@@ -78,9 +78,15 @@ def default_kind() -> str:
     """The provider new chats use: SIMKIVO_LLM_TYPE if the mode allows it, else the first one the
     mode allows (Ollama offline and hybrid, the Claude API online)."""
     kind = os.environ.get("SIMKIVO_LLM_TYPE")
-    if kind and kind in allowed_kinds():
+    if kind and kind in chat_kinds():
         return kind
     return "anthropic" if current_mode() == "online" else "ollama"
+
+
+def chat_kinds() -> list[str]:
+    """The providers a chat can use: those the mode allows; a server with an OpenAI-compatible API
+    only once its address is set (its default is this API's own port)."""
+    return [k for k in allowed_kinds() if k != "openai_compat" or os.environ.get("SIMKIVO_OPENAI_COMPAT_URL")]
 
 
 def default_model(kind: str) -> str:
@@ -88,6 +94,8 @@ def default_model(kind: str) -> str:
         return os.environ.get("SIMKIVO_CLAUDE_MODEL", "claude-opus-5-5")
     if kind == "openai":
         return os.environ.get("SIMKIVO_OPENAI_MODEL", "gpt-6.2-sol")
+    if kind == "openai_compat":  # no usual name: "" = as the server lists them
+        return os.environ.get("SIMKIVO_OPENAI_COMPAT_MODEL", "")
     return DEFAULT_MODEL
 
 
@@ -808,7 +816,8 @@ class Toolbox:
         if not product or not sort_by:
             raise ValueError("give product and sort_by (or study_id)")
         if study:
-            runs = self.runner.db.list(self.owner, study_id=study.id, trial_id=trial_id, limit=2000)
+            # everyone's runs of the study (_study checked that this user may read it)
+            runs = self.runner.db.list(None, study_id=study.id, trial_id=trial_id, limit=2000)
             if trial_id and baseline_run_id and all(r.id != baseline_run_id for r in runs):
                 runs.append(self._run(baseline_run_id))
         elif run_ids:

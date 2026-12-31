@@ -1,3 +1,4 @@
+import pytest
 from conftest import FIXTURES, PASSWORD, LoggedInClient, wait_state
 
 BOB = "bob"
@@ -100,6 +101,24 @@ def test_a_study_chat_is_private_until_its_owner_shares_it_read_only(make_client
     assert bob.get(f"/api/chats/{chat['id']}").status_code == 404
     solo = owner.post("/api/chats").json()
     assert owner.patch(f"/api/chats/{solo['id']}", json={"shared": True}).status_code == 422
+
+
+def test_chat_ranks_all_runs_of_a_shared_study(make_client, tmp_path):
+    import asyncio
+
+    from simkivo_api.chat import Toolbox
+    owner, _, st, runs, _ = setup(make_client, tmp_path)
+    app = owner.app.state
+
+    def rank():
+        tb = Toolbox(app.runner, BOB)
+        tb.studies.groups_of = app.auth.groups
+        return asyncio.run(tb.rank_runs(study_id=st["id"]))
+    with pytest.raises(ValueError, match="not found"):  # not shared yet
+        rank()
+    owner.put(f"/api/studies/{st['id']}/members",
+              json={"members": [{"type": "user", "principal": BOB, "role": "viewer"}]})
+    assert {r["id"] for r in rank()["ranking"]} == {r["id"] for r in runs}
 
 
 def test_only_admins_see_and_change_users(make_client, tmp_path):

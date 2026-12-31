@@ -84,3 +84,50 @@ def test_online_chat_runs_tools_through_claude_and_replays_thinking(make_client,
         # 2 requests x (1200 in x $4 + 80 out x $20) per MTok
         assert c["usage"]["cost_usd"] == round(2 * (1200 * 4 + 80 * 20) / 1e6, 6)
         assert made == ["claude-opus-5-5"]
+
+
+class CompatLLM(ScriptedLLM):
+    def __init__(self, model, listed):
+        super().__init__([say("hi")])
+        self.model, self.listed = model, listed
+
+    async def list_models(self):
+        if self.listed is None:
+            raise OSError("connection refused")
+        return self.listed
+
+
+def test_a_local_openai_compatible_server_is_offered_once_its_address_is_set(make_client, monkeypatch):
+    for k in ("SIMKIVO_LLM_MODE", "SIMKIVO_OPENAI_COMPAT_URL", "SIMKIVO_OPENAI_COMPAT_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+    listed = [["mlx/a", "mlx/b"]]
+    client, _ = make_client(None, llm=lambda kind, model: CompatLLM(model, listed[0]))
+
+    def offered():
+        return {p["name"]: p for p in client.get("/api/chat/config").json()["providers"]}.get("openai_compat")
+    with client:
+        assert offered() is None
+        r = client.post("/api/chats", json={"provider": "openai_compat", "model": "mlx/a"})
+        assert r.status_code == 422 and "SIMKIVO_OPENAI_COMPAT_URL" in r.json()["detail"]
+
+        monkeypatch.setenv("SIMKIVO_OPENAI_COMPAT_URL", "http://studio:8082/v1")
+        p = offered()
+        assert p["available"] and not p["online"] and p["models"] == ["mlx/a", "mlx/b"] and p["default_model"] == "mlx/a"
+        chat = client.post("/api/chats", json={"provider": "openai_compat", "model": "mlx/b"}).json()
+        client.post(f"/api/chats/{chat['id']}/messages", json={"text": "hello"})
+        assert wait_chat(client, chat["id"], {"idle", "error"})["status"] == "idle"
+        r = client.post("/api/chats", json={"provider": "openai_compat"})  # no model named, none set
+        assert r.status_code == 422 and "name a model" in r.json()["detail"]
+        monkeypatch.setenv("SIMKIVO_OPENAI_COMPAT_MODEL", "mlx/b")
+        assert offered()["default_model"] == "mlx/b"
+        assert client.post("/api/chats", json={"provider": "openai_compat"}).json()["model"] == "mlx/b"
+
+
+def test_an_openai_compatible_server_that_is_down_is_not_offered(make_client, monkeypatch):
+    monkeypatch.delenv("SIMKIVO_LLM_MODE", raising=False)
+    monkeypatch.delenv("SIMKIVO_OPENAI_COMPAT_MODEL", raising=False)
+    monkeypatch.setenv("SIMKIVO_OPENAI_COMPAT_URL", "http://studio:8082/v1")
+    client, _ = make_client(None, llm=lambda kind, model: CompatLLM(model, None))
+    with client:
+        ps = client.get("/api/chat/config").json()["providers"]
+        assert [(p["name"], p["available"]) for p in ps] == [("ollama", True), ("openai_compat", False)]

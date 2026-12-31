@@ -13,6 +13,20 @@ def test_password_hashing():
     assert not verify_password("wrong", h) and not verify_password("x", "garbage")
 
 
+def test_every_failed_login_costs_one_hash(make_client, monkeypatch):
+    """Not more for a name that does not exist: the time would tell which names do."""
+    import hashlib
+
+    client, _ = make_client(None)
+    with client:
+        auth, scrypt, calls = client.app.state.auth, hashlib.scrypt, []
+        monkeypatch.setattr(hashlib, "scrypt", lambda *a, **k: calls.append(k["n"]) or scrypt(*a, **k))
+        for name in (USER, "nobody"):
+            calls.clear()
+            assert auth.login(name, name, "not the password") is None
+            assert calls == [2**14], name
+
+
 def test_requires_login_and_csrf(make_client):
     client, _ = make_client(None)
     with client:

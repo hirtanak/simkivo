@@ -30,6 +30,7 @@ export default function RunDetailView() {
   const { runs: allRuns } = useRuns();
   const [log, setLog] = useState("");
   const [fetchError, setFetchError] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const [restarting, setRestarting] = useState<"retry" | "resume" | null>(null);
   const termCfg = useTerminalConfig();
 
@@ -69,11 +70,6 @@ export default function RunDetailView() {
   const noAccount = !!account?.personal && !account.verified;
   const canResume = !!product?.resumable && run.state !== "COMPLETED" && !!run.job_id && terminal
     && !followUps.some((r) => r.restart_mode === "resume");
-  async function remove() {
-    if (!confirm(`Delete run "${run!.label}" and its local results?`)) return;
-    await api(`/runs/${id}`, { method: "DELETE" });
-    router.push("/");
-  }
 
   return (
     <div className="stack">
@@ -103,7 +99,7 @@ export default function RunDetailView() {
           {(run.state === "ERROR" || run.state === "FAILED") && run.job_id && !followUps.some((r) => r.restart_mode === "resume") && (
             <button className={run.failure === "fetch" || run.failure === "lost" ? "primary" : undefined} onClick={refetch}
                     title="Copy this job's results from the cluster and evaluate them again; no new job">Fetch results again</button>)}
-          {terminal && <button onClick={remove}>Delete</button>}
+          {terminal && <button onClick={() => setDeleting(true)}>Delete…</button>}
           {shell && (
             <button disabled={noAccount}
                     title={noAccount ? "Set up your account on this cluster on the Clusters page first"
@@ -127,6 +123,7 @@ export default function RunDetailView() {
               <Link href={`/runs/${r.id}`}>{r.label}</Link> <StatusBadge state={r.state} /></span>))}
         </div>
       )}
+      {deleting && <DeleteCard run={run} onCancel={() => setDeleting(false)} onDone={() => router.push("/")} />}
       {restarting && (
         <RestartCard run={run} mode={restarting} defaultWalltime={run.walltime ?? product?.walltime ?? ""}
                      onCancel={() => setRestarting(null)}
@@ -266,6 +263,43 @@ function ParamTable({ obj }: { obj: Record<string, unknown> }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+function DeleteCard({ run, onCancel, onDone }: { run: Run; onCancel: () => void; onDone: () => void }) {
+  const remote = !!run.workdir && !!run.job_id;
+  const [files, setFiles] = useState(remote);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function go() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/runs/${run.id}${files ? "?cluster_files=true" : ""}`, { method: "DELETE" });
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card stack" style={{ gap: 10, maxWidth: 720 }}>
+      <strong>Delete this run</strong>
+      <span className="secondary" style={{ fontSize: 13 }}>The run and its results on this server are deleted. This cannot be undone.</span>
+      {remote && (
+        <label className="row" style={{ gap: 8, alignItems: "flex-start", flexWrap: "nowrap" }}>
+          <input type="checkbox" checked={files} onChange={(e) => setFiles(e.target.checked)} />
+          <span>Also delete the job directory on {run.cluster}
+            <br /><span className="muted" style={{ fontSize: 13, wordBreak: "break-all" }}>{run.workdir} (kept while another run uses it)</span></span>
+        </label>)}
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="row">
+        <button className="primary" disabled={busy} onClick={go}>{busy ? "Deleting…" : "Delete run"}</button>
+        <button className="ghost" onClick={onCancel}>Keep</button>
+      </div>
+    </div>
   );
 }
 

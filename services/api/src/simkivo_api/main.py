@@ -52,7 +52,7 @@ from .audit import Audit, action_for, outcome_of, to_csv
 from .audit import note as audit_note
 from .auth import COOKIE, CSRF_HEADER, SESSION_TTL_S, Auth, load_secret, sso_session_s
 from .autostop import AutoStop
-from .chat import MCP, ChatService, default_kind, default_model
+from .chat import MCP, ChatService, chat_kinds, default_kind, default_model
 from .cloud import CloudService
 from .cluster_access import ClusterPolicy
 from .cluster_monitor import ClusterMonitor
@@ -1164,11 +1164,25 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
             raise HTTPException(422, str(e)) from e
 
     @app.delete("/api/runs/{run_id}", status_code=204)
-    def delete_run(request: Request, run: RunDep, user: UserDep) -> None:
+    async def delete_run(request: Request, run: RunDep, user: UserDep, cluster_files: bool = False) -> None:
+        """Deletes the run and its local results. With cluster_files also its job directory on the
+        cluster (kept while another run uses it); if that fails, nothing is deleted."""
         run_for_change(request, run, user, owner_only=True)
         if not run.is_terminal:
             raise HTTPException(409, "cancel the run first")
-        shutil.rmtree(request.app.state.runner.run_dir(run.id), ignore_errors=True)
+        if cluster_files:
+            try:
+                removed = await request.app.state.runner.delete_job_dir(run)
+            except ValueError as e:
+                raise HTTPException(409, str(e)) from e
+            except CONNECTION_ERRORS as e:
+                logging.getLogger(__name__).warning("run %s: job directory not deleted: %s", run.id, e)
+                raise HTTPException(502, f"the job directory could not be deleted, and the run was kept: {e}") from e
+            audit_note(request, job_dir=run.workdir if removed else None)
+            now = request.app.state.db.get(run.id)
+            if now is not None and not now.is_terminal:  # fetched again meanwhile
+                raise HTTPException(409, "the run is active again")
+        await asyncio.to_thread(shutil.rmtree, request.app.state.runner.run_dir(run.id), ignore_errors=True)
         request.app.state.db.delete(run.id)
         request.app.state.broker.publish({"type": "deleted", "id": run.id, "owner": run.owner_id})
 
@@ -1542,10 +1556,13 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                   study_id: str | None = None) -> dict:
         """A chat is bound to one provider for its lifetime; the LLM mode decides which exist."""
         kind = (body.provider if body else None) or default_kind()
-        if kind not in allowed_kinds():
-            raise HTTPException(422, f"LLM provider '{kind}' is not available in "
-                                     f"SIMKIVO_LLM_MODE={current_mode()}")
+        if kind not in chat_kinds():
+            why = "needs SIMKIVO_OPENAI_COMPAT_URL" if kind in allowed_kinds() else \
+                f"is not available in SIMKIVO_LLM_MODE={current_mode()}"
+            raise HTTPException(422, f"LLM provider '{kind}' {why}")
         model = (body.model if body else None) or default_model(kind)
+        if not model:
+            raise HTTPException(422, f"name a model of '{kind}' (or set SIMKIVO_OPENAI_COMPAT_MODEL)")
         return request.app.state.chats.store.create(user, model, study_id=study_id,
                                                     provider=kind).to_dict()
 
@@ -1554,9 +1571,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         """The LLM mode and, per allowed provider, its models and prices. Nothing is asked of a
         provider the mode does not allow."""
         providers = []
-        for kind in allowed_kinds():
-            if kind == "openai_compat":
-                continue  # not implemented yet
+        for kind in chat_kinds():
             try:
                 p = request.app.state.chats.provider_for(kind)
             except Exception as e:  # noqa: BLE001 - e.g. SDK not installed: list it as unavailable
@@ -1564,14 +1579,18 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
                 providers.append({"name": kind, "online": is_online(kind), "available": False,
                                   "error": "not installed or not configured; see the API log"})
                 continue
-            models = [p.model]
+            models = [p.model] if p.model else []
             if hasattr(p, "list_models"):
                 try:
-                    models = await p.list_models()
+                    models = await asyncio.wait_for(p.list_models(), 10)
                 except Exception as e:  # noqa: BLE001 - LLM server down: still report the default
-                    logging.getLogger(__name__).warning("listing models failed: %s", e)
+                    logging.getLogger(__name__).warning("listing models failed: %s: %s", type(e).__name__, e)
+            if not models:  # no default to fall back to
+                providers.append({"name": kind, "online": p.online, "available": False,
+                                  "error": "the server lists no models; see the API log"})
+                continue
             providers.append({"name": kind, "online": p.online, "available": True,
-                              "default_model": p.model, "models": models,
+                              "default_model": p.model or models[0], "models": models,
                               "pricing_usd_per_mtok": {"input": p.pricing.input,
                                                        "output": p.pricing.output}})
         return {"mode": current_mode(), "default_provider": default_kind(), "providers": providers}
@@ -1776,6 +1795,11 @@ async def _purge_audit(audit: Audit) -> None:
         await asyncio.sleep(86400)
 
 
+USAGE = """usage: simkivo-api            start the API server (SIMKIVO_HOST, SIMKIVO_PORT)
+       simkivo-api COMMAND    user | token | db | backup | doctor | logs | fields | autosim
+       simkivo-api COMMAND --help"""
+
+
 def run() -> None:
     import sys
 
@@ -1791,6 +1815,11 @@ def run() -> None:
         from . import cli
 
         sys.exit(getattr(cli, f"{sys.argv[1]}_command")(sys.argv[2:]))
+    if len(sys.argv) > 1:  # only a call without arguments starts the server
+        wants_help = sys.argv[1] in ("-h", "--help", "help")
+        print(("" if wants_help else f"simkivo-api: unknown command {sys.argv[1]!r}\n") + USAGE,
+              file=sys.stdout if wants_help else sys.stderr)
+        sys.exit(0 if wants_help else 2)
     import uvicorn
 
     logs.setup_logging(Path(os.environ.get("SIMKIVO_DATA", "var")))

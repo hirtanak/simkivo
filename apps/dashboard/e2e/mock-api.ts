@@ -29,6 +29,8 @@ export class MockApi {
       pricing_usd_per_mtok: { input: 0, output: 0 } }] };
   maxRuns = 1000;
   servers: Json[] = [];
+  /** what deleting a job directory on the cluster answers instead of 204 */
+  jobDirError = "";
   role = "member";
   users: Json[] = [];
   members: Record<string, Json[]> = {};
@@ -200,6 +202,11 @@ export class MockApi {
     if (path === "/runs" && method === "GET") {
       const sid = url.searchParams.get("study_id");
       return ok(this.runs.filter((r) => !sid || r.study_id === sid));
+    }
+    if ((g = m(/^\/runs\/(\w+)$/)) && method === "DELETE") {
+      if (this.jobDirError && url.searchParams.get("cluster_files")) return ok({ detail: this.jobDirError }, 502);
+      this.runs = this.runs.filter((x) => x.id !== g![1]);
+      return ok(null, 204);
     }
     if ((g = m(/^\/runs\/(\w+)$/)) && method === "GET") {
       const r = this.runs.find((x) => x.id === g![1]);

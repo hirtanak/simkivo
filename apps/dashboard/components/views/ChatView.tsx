@@ -36,6 +36,9 @@ const EXAMPLES = [
   "Ahmed body のスラント角 25° と 35° の Cd/Cl を比較して",
 ];
 
+const PROVIDER_LABEL: Record<string, string> = { ollama: "Local LLM (Ollama)", openai_compat: "Local LLM (OpenAI-compatible server)",
+  anthropic: "Claude API (online)", openai: "OpenAI API (online)" };
+
 export default function ChatView() {
   const params = useSearchParams();
   const router = useRouter();
@@ -147,7 +150,7 @@ export default function ChatView() {
           <label className="field">Model
             <select value={choice} onChange={(e) => setChoice(e.target.value)}>
               {(config?.providers ?? []).filter((p) => p.available).map((p) => (
-                <optgroup key={p.name} label={p.online ? "Claude API (online)" : "Local LLM (offline)"}>
+                <optgroup key={p.name} label={PROVIDER_LABEL[p.name] ?? p.name}>
                   {(p.models ?? []).map((m) => <option key={m} value={`${p.name}|${m}`}>{m}</option>)}
                 </optgroup>
               ))}
@@ -199,7 +202,7 @@ export default function ChatView() {
         )}
         {blocked && (
           <p className="error" style={{ margin: "0 0 8px" }}>
-            This chat uses {chat!.provider === "anthropic" ? "the Claude API (online)" : chat!.provider === "openai" ? "the OpenAI API (online)" : chat!.provider},
+            This chat uses {chat!.provider === "anthropic" ? "the Claude API (online)" : chat!.provider === "openai" ? "the OpenAI API (online)" : PROVIDER_LABEL[chat!.provider] ?? chat!.provider},
             which the server&apos;s LLM mode ({config!.mode}) does not allow. It stays readable; start a new chat to continue.
           </p>
         )}

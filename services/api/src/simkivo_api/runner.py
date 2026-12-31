@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 from simkivo_scheduler import Cluster, JobSpec, JobState, Resources
+from simkivo_scheduler.adapters.base import shell_path
 from simkivo_scheduler.config import Config
 from simkivo_scheduler.transport import CONNECTION_ERRORS, TransportError
 from sqlalchemy import select
@@ -32,6 +33,7 @@ from .result_cache import ResultCache, case_key
 log = logging.getLogger(__name__)
 RESULT_ARCHIVE = "_simkivo_results.tgz"
 NO_DIR, NO_RESULTS = 64, 65  # exit codes of the command that packs them
+NOT_A_JOB_DIR = 66  # exit code of the command that deletes a job directory
 WALLTIME = re.compile(r"^(\d+-)?\d{1,4}:[0-5]\d:[0-5]\d$")  # [D-]HH:MM:SS
 FAILURE_TEXT = {
     "walltime": "stopped at the wall-clock limit ({walltime})",
@@ -43,6 +45,19 @@ FAILURE_TEXT = {
     "unsatisfiable": "can never start: {ntasks} ranks need more cores or nodes than the cluster "
                      "has, so it was cancelled",
 }
+
+
+def delete_command(workdir: str, root: str) -> str:
+    """Shell command that deletes a job directory: only one below the cluster's job root (links
+    resolved) that holds a job script. An element of a job array (<job>/d3) takes the array's
+    directory with it when it was the last one."""
+    wd = shlex.quote(workdir)
+    job = '"${d%/*}"' if re.search(r"/d\d+$", workdir) else '"$d"'
+    return (f"[ -e {wd} ] || exit 0; d=$(cd {wd} && pwd -P) && root=$(cd {shell_path(root)} && pwd -P) || exit 1; "
+            f"job={job}; "
+            f'case "$job" in "$root"/?*) ;; *) exit {NOT_A_JOB_DIR} ;; esac; '
+            f'[ -f "$job/job.sh" ] || exit {NOT_A_JOB_DIR}; cd / && rm -rf -- "$d" || exit 1; '
+            'if [ "$job" != "$d" ] && [ -z "$(ls -d "$job"/d[0-9]* 2>/dev/null)" ]; then rm -rf -- "$job"; fi')
 
 
 class LostCluster(RuntimeError):
@@ -524,20 +539,22 @@ class Runner:
             self._set(run_id, state="fetching", notice=None)
             res_dir = await self._fetch(run, cluster)
             product = PRODUCTS[run.product]
-            kpis = product.kpis(res_dir, run.options, run.params)
+            # reading results takes seconds when they are large: in a thread, or every request waits
+            kpis = await asyncio.to_thread(product.kpis, res_dir, run.options, run.params)
             if st.state == JobState.COMPLETED and kpis.get("normal_termination") is False:
                 # files written by compute nodes over NFS can reach the scheduler after the job
                 # is reported done (seen on CycleCloud): look once more before calling it failed
                 await asyncio.sleep(self.refetch_delay)
                 res_dir = await self._fetch(run, cluster)
-                kpis = product.kpis(res_dir, run.options, run.params)
-            if usage := job_usage(res_dir, run.ntasks,
-                                  self.config.clusters[run.cluster].price_per_core_hour, run.job_id):
+                kpis = await asyncio.to_thread(product.kpis, res_dir, run.options, run.params)
+            if usage := await asyncio.to_thread(
+                    job_usage, res_dir, run.ntasks,
+                    self.config.clusters[run.cluster].price_per_core_hour, run.job_id):
                 kpis["_usage"] = usage
             # charts and 3D views are extras: a broken or missing result file costs the view,
             # not the run (its state comes from the solver and the KPIs)
             try:
-                (res_dir / "series.json").write_text(json.dumps(product.series(res_dir, run.options)))
+                await asyncio.to_thread(self._write_series, run, res_dir)
             except Exception:
                 log.warning("run %s: charts not available", run_id, exc_info=True)
                 kpis["_warnings"] = [*kpis.get("_warnings", []), "charts could not be built"]
@@ -553,7 +570,7 @@ class Runner:
                     log.warning("run %s: surface field not saved", run_id, exc_info=True)
             final = st.state.value
             if st.reason == "gone":  # nobody says how it ended: the job script's last line does
-                final = "COMPLETED" if job_finished(res_dir, run.job_id) \
+                final = "COMPLETED" if await asyncio.to_thread(job_finished, res_dir, run.job_id) \
                     and kpis.get("normal_termination") is not False else "FAILED"
             if st.state == JobState.COMPLETED and kpis.get("normal_termination") is False:
                 final = "FAILED"
@@ -608,21 +625,31 @@ class Runner:
             raise TransportError(f"packing them failed ({out.returncode}): {out.stderr.strip()[-300:]}")
         res_dir = self.run_dir(run.id) / "results"
         new, archive = res_dir.with_name("results.new"), res_dir.with_name(RESULT_ARCHIVE)
+
+        def unpack() -> None:
+            if archive.exists():
+                with tarfile.open(archive) as tar:
+                    tar.extractall(new, filter="data")
+            shutil.rmtree(res_dir, ignore_errors=True)
+            new.rename(res_dir)
         shutil.rmtree(new, ignore_errors=True)
         new.mkdir(parents=True)
+        archive.unlink(missing_ok=True)  # left by a server that was stopped
         try:
             if out.returncode == NO_RESULTS:  # the job died before it wrote anything
                 log.warning("run %s: no result files", run.id)
             else:
                 await cluster.transport.get(f"{run.workdir}/{RESULT_ARCHIVE}", archive)
-                with tarfile.open(archive) as tar:
-                    tar.extractall(new, filter="data")
-            shutil.rmtree(res_dir, ignore_errors=True)
-            new.rename(res_dir)
+            await asyncio.to_thread(unpack)
         finally:
             archive.unlink(missing_ok=True)
             shutil.rmtree(new, ignore_errors=True)
         return res_dir
+
+    @staticmethod
+    def _write_series(run: Run, res_dir: Path) -> None:
+        series = PRODUCTS[run.product].series(res_dir, run.options)
+        (res_dir / "series.json").write_text(json.dumps(series))
 
     def _write_meshes(self, run: Run, res_dir: Path) -> None:
         """One JSON per 3D view; views.json lists them (the first is the default)."""
@@ -752,6 +779,33 @@ class Runner:
             self.start(run)
             moved.append({"run_id": r.id, "from": record["moved"]["from"], "to": name})
         return moved
+
+    async def delete_job_dir(self, run: Run) -> bool:
+        """Delete a finished run's job directory on the cluster. False if it has none, or another run
+        (a resume) uses it. ValueError where it must not be deleted; TransportError if it could not."""
+        if not (run.workdir and run.job_id):
+            return False
+        with self.db.session() as s:
+            if s.scalars(select(Run).where(Run.cluster == run.cluster, Run.workdir == run.workdir,
+                                           Run.id != run.id)).first() is not None:
+                return False
+        if run.cluster not in self.config.clusters:
+            raise ValueError(f"cluster {run.cluster!r} is no longer connected; its files cannot be deleted from here")
+        cluster = self.cluster(run.cluster)
+        # a run that ended as ERROR or CANCELLED here may have a job that still writes there
+        st = await cluster.status(run.job_id)
+        if st.reason == "no_answer":
+            raise TransportError(st.detail or "the scheduler does not answer")
+        if not st.state.is_terminal and st.reason != "gone":
+            raise ValueError(f"job {run.job_id} is still {st.state.value} on {run.cluster}; its files are kept")
+        out = await cluster.transport.run(
+            delete_command(run.workdir, self.config.clusters[run.cluster].workdir_root), check=False)
+        if out.returncode == NOT_A_JOB_DIR:
+            raise ValueError(f"{run.workdir} is not a job directory under this cluster's job root; delete it by hand")
+        if out.returncode:
+            raise TransportError(f"deleting {run.workdir} failed: {out.stderr.strip()[-300:] or out.returncode}")
+        log.info("run %s: deleted %s on %s", run.id, run.workdir, run.cluster)
+        return True
 
     async def cancel(self, run_id: str) -> Run:
         run = self.db.get(run_id)

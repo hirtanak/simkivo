@@ -40,9 +40,51 @@ def edge_uses(mesh) -> Counter:
                    for el in cells for a, b in zip(el, np.roll(el, -1)))
 
 
+@pytest.fixture
+def halving(monkeypatch):
+    """The way for shells with other than four-sided faces, also for the tubes."""
+    monkeypatch.setattr(step_shell, "_edge_divisions", lambda faces, size: None)
+
+
+@pytest.mark.parametrize("params", [PLAIN, BEADED, CrashBoxParams(beads=[Bead(z=60, faces="xy")])])
+@pytest.mark.parametrize("size", [5.0, 10.0, 15.0])
+def test_each_edge_is_divided_by_its_length(tmp_path, params, size):
+    path = tmp_path / "m.step"
+    export(params, str(path))
+    s = read_step_shell(path, size)
+    assert (s.method, s.levels, len(s.triangles)) == ("edges", None, 0)
+    q = ShellMesh(s.nodes, s.quads, s.triangles).quality()
+    assert q["edge_mean"] == pytest.approx(size, rel=0.15)
+    gmsh = mesh_shell(path, size)
+    assert q["edge_min"] > 0.8 * gmsh.quality()["edge_min"]  # the time step of the solver follows it
+    assert q["elements"] == pytest.approx(gmsh.n_elements, rel=0.25)
+    uses = edge_uses(s)
+    assert set(uses.values()) == {1, 2}
+    free = {n for e, k in uses.items() if k == 1 for n in e}
+    assert set(np.round(s.nodes[np.array(sorted(free)) - 1, 2], 6)) == {0.0, 200.0}
+    assert len(np.unique(np.round(s.nodes, 6), axis=0)) == len(s.nodes)
+
+
+def test_without_recombination_the_grid_has_triangles(tmp_path):
+    path = step(midsurface(BEADED), tmp_path / "m.step")
+    quads, tris = read_step_shell(path, 10.0), read_step_shell(path, 10.0, recombine=False)
+    assert (len(tris.quads), len(tris.triangles)) == (0, 2 * len(quads.quads))
+    assert tris.area_mm2 == pytest.approx(quads.area_mm2)
+
+
+def test_other_faces_are_halved(tmp_path):
+    import cadquery as cq
+
+    base, top = [(0, 0, 0), (40, 0, 0), (40, 40, 0), (0, 40, 0)], (20, 20, 30)
+    faces = [cq.Face.makeFromWires(cq.Wire.makePolygon([a, b, top], close=True))
+             for a, b in zip(base, base[1:] + base[:1])]
+    s = read_step_shell(step(cq.Shell.makeShell(faces), tmp_path / "p.step"), 5.0)
+    assert s.method == "halving" and (s.faces, s.shared_edges, s.boundary_segments) == (4, 4, 4 << s.levels)
+
+
 @pytest.mark.parametrize("params", [PLAIN, BEADED])
 @pytest.mark.parametrize("size", [5.0, 10.0, 15.0])
-def test_mean_edge_is_the_closest_to_the_element_size(tmp_path, params, size):
+def test_mean_edge_is_the_closest_to_the_element_size(tmp_path, params, size, halving):
     path = tmp_path / "m.step"
     export(params, str(path))
     s = read_step_shell(path, size)
@@ -61,12 +103,12 @@ def test_mean_edge_is_the_closest_to_the_element_size(tmp_path, params, size):
 
 def test_plain_tube_and_a_rotated_one(tmp_path):
     s = read_step_shell(step(midsurface(PLAIN), tmp_path / "a.step"), 8.0)
-    assert (len(s.nodes), len(s.quads), len(s.triangles), s.levels) == (1088, 1024, 0, 4)
-    assert (s.faces, s.shared_edges, s.boundary_segments) == (4, 4, 128)
+    assert (len(s.nodes), len(s.quads), len(s.triangles)) == (832, 800, 0)  # 4 faces of 8 x 25
+    assert (s.faces, s.shared_edges, s.boundary_segments) == (4, 4, 64)
     assert s.area_mm2 == pytest.approx(48000)
     turned = midsurface(PLAIN).rotate((0, 0, 0), (1, 1, 0), 33).translate((50, -99, 12))
     r = read_step_shell(step(turned, tmp_path / "b.step"), 8.0)
-    assert (len(r.nodes), len(r.quads), r.shared_edges) == (1088, 1024, 4)
+    assert (len(r.nodes), len(r.quads), r.shared_edges) == (832, 800, 4)
     assert r.area_mm2 == pytest.approx(48000)
 
 
@@ -81,16 +123,19 @@ def test_millimetres_whatever_the_unit_of_the_file(tmp_path):
     np.testing.assert_array_equal(b.quads, a.quads)
 
 
-def test_too_many_elements_are_refused(tmp_path):
+def test_too_many_elements_are_refused(tmp_path, monkeypatch):
     path = step(midsurface(BEADED), tmp_path / "m.step")
     with pytest.raises(ValueError, match="element size 0.3 mm exceeds the element limit.*larger elements"):
+        read_step_shell(path, 0.3)
+    with monkeypatch.context() as m, pytest.raises(ValueError, match="exceeds the element limit"):
+        m.setattr(step_shell, "_edge_divisions", lambda faces, size: None)
         read_step_shell(path, 0.3)
     for bad in (0, -1, float("nan")):
         with pytest.raises(ValueError, match="finite and positive"):
             read_step_shell(path, bad)
 
 
-def test_the_last_depth_within_the_limit_is_used_while_it_is_the_closest(tmp_path):
+def test_the_last_depth_within_the_limit_is_used_while_it_is_the_closest(tmp_path, halving):
     path = step(midsurface(PLAIN), tmp_path / "m.step")
     # depth 7 (131,072 triangles) has a mean edge of 1.016 mm, depth 8 (524,288) would have 0.508 mm
     with patch.object(step_shell, "_face_mesh", wraps=step_shell._face_mesh) as meshed:
@@ -135,7 +180,7 @@ def test_a_broken_mesh_is_not_accepted(tmp_path, flip, message):
         return m
 
     with patch.object(step_shell.meshnavo, "polygon", corrupt), pytest.raises(ValueError, match=message):
-        read_step_shell(path, 60.0)
+        read_step_shell(path, 25.0)
 
 
 def test_edge_check_with_narrow_and_wide_keys():

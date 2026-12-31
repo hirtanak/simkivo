@@ -3,17 +3,26 @@
 # Derived from MeshNavo's SimKivo integration code (originally MIT OR Apache-2.0).
 # MIT is selected for this file; see packages/simkivo-model/LICENSES/MeshNavo-MIT.txt
 # and docs/compliance/meshnavo-integration.md (source identity and owner confirmation).
-# Changed for Simkivo: target mean element edge length instead of a longest-edge upper bound.
+# Changed for Simkivo: target mean element edge length instead of a longest-edge upper bound;
+# shells of four-sided faces are divided edge by edge.
 """Read planar, straight-edged STEP shells with CadQuery and mesh them with MeshNavo.
 
-CAD topology supplies vertex and edge identity. Each face is meshed with the
-same dyadic subdivision depth so both uses of a shared edge have identical
-node IDs in the assembled mesh. The depth is the one whose mean element edge
-is closest to the element size: each step halves every edge, so the mean can
-be off by a third, and elements keep the proportions of their CAD face.
+CAD topology supplies vertex and edge identity, so both uses of a shared edge
+have identical node IDs in the assembled mesh. There are two ways to divide it:
+
+- "edges", when every face is a convex quadrilateral: each edge gets the number
+  of elements that fits its length. Opposite edges of a face get the same
+  number, and so do all edges linked that way through the shell. Each face is
+  a grid of equal blocks; MeshNavo meshes one square block, which is mapped
+  onto them.
+- "halving", for all other shells: MeshNavo meshes each face with the same
+  dyadic subdivision depth, the one whose mean element edge is closest to the
+  element size. Each step halves every edge, so the mean can be off by a
+  third, and elements keep the proportions of their CAD face.
 """
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from math import gcd
 from pathlib import Path
 
 import meshnavo
@@ -33,7 +42,8 @@ class StepShell:
     boundary_segments: int
     area_mm2: float
     max_edge_mm: float
-    levels: int
+    method: str  # "edges" or "halving"
+    levels: int | None  # subdivision depth of "halving"
 
 
 @dataclass(frozen=True)
@@ -207,6 +217,11 @@ def _mean_edge(meshes, uses):
     return total / count
 
 
+def _too_many(size):
+    return ValueError(f"element size {size:g} mm exceeds the element limit of the MeshNavo mesher "
+                      f"({_MAX_TRIANGLES:,} triangles before recombination): use larger elements")
+
+
 def _mesh_outlines(faces, outlines, size, recombine):
     """Mesh each distinct outline at the depth whose mean edge is closest to `size`."""
     uses = Counter(outlines)
@@ -219,8 +234,7 @@ def _mesh_outlines(faces, outlines, size, recombine):
             # without meshing it, keep the depth before when that is at least as close.
             if coarser is not None and coarser[0] <= size - (coarser[0] + size) / 2:
                 return levels - 1, coarser[1]
-            raise ValueError(f"element size {size:g} mm exceeds the element limit of the MeshNavo mesher "
-                             f"({_MAX_TRIANGLES:,} triangles before recombination): use larger elements")
+            raise _too_many(size)
         meshes = {outline: _face_mesh(face, levels, recombine) for outline, face in distinct.items()}
         off = _mean_edge(meshes, uses) - size
         if off <= 0:
@@ -230,6 +244,74 @@ def _mesh_outlines(faces, outlines, size, recombine):
         coarser = off, meshes
         levels += 1
         triangles *= 4
+
+
+def _edge_divisions(faces, size):
+    """Elements along each CAD edge when every face is a convex quadrilateral, else None."""
+    parent = {}
+
+    def root(edge):
+        parent.setdefault(edge, edge)
+        while parent[edge] != edge:
+            edge = parent[edge]
+        return edge
+
+    lengths = {}
+    for face, _, _ in faces:
+        sides = np.roll(face.xy, -1, axis=0) - face.xy
+        after = np.roll(sides, -1, axis=0)
+        if len(face.edges) != 4 or np.any(sides[:, 0] * after[:, 1] - sides[:, 1] * after[:, 0] <= 0):
+            return None
+        lengths.update(zip(face.edges, np.linalg.norm(sides, axis=1), strict=True))
+        for a, b in (face.edges[0::2], face.edges[1::2]):
+            parent[root(a)] = root(b)
+    linked = defaultdict(list)
+    for edge, length in lengths.items():
+        linked[root(edge)].append(length)
+    # halves go up, also when rounding errors (e.g. of a turned shell) leave them just below
+    return {edge: max(1, int(np.mean(linked[root(edge)]) / size + 0.5 + 1e-6)) for edge in lengths}
+
+
+def _grid_mesh(face, nu, nv, recombine):
+    """A four-sided face as a grid of nu x nv elements, the same number on opposite edges."""
+    n = gcd(nu, nv)
+    n &= -n  # the largest block MeshNavo can halve down to single elements
+    block = meshnavo.polygon([(0., 0.), (1., 0.), (1., 1.), (0., 1.)], [1, 2, 3, 4],
+                             levels=n.bit_length() - 1, recombine=recombine)
+    order = np.argsort(block.node_ids)
+    ij = np.rint(block.nodes[:, :2] * n).astype(np.int64)
+    corners = np.stack(np.meshgrid(np.arange(0, nu, n), np.arange(0, nv, n), indexing="ij"), axis=-1).reshape(-1, 1, 2)
+
+    def cells(ids):
+        at = ij[order[np.searchsorted(block.node_ids, ids, sorter=order)]]  # (cells, corners, 2)
+        at = corners[:, None] + at[None]
+        return (at[..., 0] * (nv + 1) + at[..., 1]).reshape(-1, ids.shape[1])
+
+    u = np.arange(nu + 1)[:, None, None] / nu
+    v = np.arange(nv + 1)[None, :, None] / nv
+    a, b, c, d = face.xy
+    xy = (1 - u) * (1 - v) * a + u * (1 - v) * b + u * v * c + (1 - u) * v * d
+    points = np.concatenate([xy.reshape(-1, 2), np.zeros(((nu + 1) * (nv + 1), 1))], axis=1)
+    node = np.arange(len(points)).reshape(nu + 1, nv + 1)
+    return _PlanarMesh(points, (node[:, 0], node[-1], node[:, -1], node[0]),
+                       (cells(block.triangles), cells(block.quads)))
+
+
+def _mesh_faces(faces, size, recombine):
+    """-> (method, levels, mesh of each face, elements along each edge)"""
+    divisions = _edge_divisions(faces, size)
+    if divisions is None:
+        # Levels, recombination and edge tags are determined by this call and
+        # the ordered outline. Reuse exact local inputs only, within this shell.
+        outlines = [face.xy.tobytes() for face, _, _ in faces]
+        levels, meshes = _mesh_outlines(faces, outlines, size, recombine)
+        return ("halving", levels, [meshes[outline] for outline in outlines],
+                {edge: 1 << levels for face, _, _ in faces for edge in face.edges})
+    counts = [(divisions[face.edges[0]], divisions[face.edges[1]]) for face, _, _ in faces]
+    if sum(2 * nu * nv for nu, nv in counts) > _MAX_TRIANGLES:
+        raise _too_many(size)
+    return ("edges", None, [_grid_mesh(face, *n, recombine) for (face, _, _), n in zip(faces, counts, strict=True)],
+            divisions)
 
 
 def _check_edge_incidence(triangles, quads, boundary_chains, node_count):
@@ -284,13 +366,10 @@ def read_step_shell(path: str | Path, size: float, *, recombine: bool = True) ->
     vertices, edge_chains = {}, {}
     edge_uses = defaultdict(list)
     area = max_edge = 0.
-    # Levels, recombination and edge tags are determined by this call and
-    # the ordered outline. Reuse exact local inputs only, within this shell.
-    outlines = [face.xy.tobytes() for face, _, _ in faces]
-    levels, planar_meshes = _mesh_outlines(faces, outlines, size, recombine)
+    method, levels, planar_meshes, divisions = _mesh_faces(faces, size, recombine)
 
     for face_index, (face, u, v) in enumerate(faces):
-        mesh = planar_meshes[outlines[face_index]]
+        mesh = planar_meshes[face_index]
         points = face.xyz[0] + mesh.points[:, :1] * u + mesh.points[:, 1:2] * v
         local_to_global = np.zeros(len(points), dtype=np.int64)
         welded = points.copy()
@@ -312,7 +391,7 @@ def read_step_shell(path: str | Path, size: float, *, recombine: bool = True) ->
             rows = mesh.edge_rows[i]
             projection = (points[rows] - face.xyz[i]) @ direction
             rows = rows[np.argsort(projection, kind="stable")]
-            if len(rows) != (1 << levels) + 1:
+            if len(rows) != divisions[edge] + 1:
                 raise ValueError(f"STEP face {face_index + 1}: unexpected edge subdivision")
             if start > end:
                 rows = rows[::-1]
@@ -395,4 +474,4 @@ def read_step_shell(path: str | Path, size: float, *, recombine: bool = True) ->
         raise ValueError("STEP mesh area differs from CAD")
 
     return StepShell(np.concatenate(node_blocks), quads, triangles, len(faces),
-                     shared, boundary_segments, area, max_edge, levels)
+                     shared, boundary_segments, area, max_edge, method, levels)

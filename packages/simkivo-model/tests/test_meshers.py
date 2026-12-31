@@ -93,5 +93,5 @@ def test_the_gmsh_case_does_not_load_meshnavo(tmp_path):
                     reason="optional: uv sync --group meshnavo")
 def test_the_meshnavo_case_does_not_load_gmsh(tmp_path):
     info = build_without("gmsh", "meshnavo", tmp_path)
-    assert info["mesher"] == "meshnavo" and info["mesh"]["elements"] == 256
+    assert info["mesher"] == "meshnavo" and info["mesh"]["elements"] == 208
     assert (tmp_path / "CRASHBOX_0000.rad").exists()

@@ -1,7 +1,9 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 hirtanak
+# Derived from the MeshNavo integration geometry and rejection tests (originally MIT OR Apache-2.0).
+# MIT is selected for this file; see packages/simkivo-model/LICENSES/MeshNavo-MIT.txt
+# and docs/compliance/meshnavo-integration.md.
 """The MeshNavo mesher of the crash box (optional; CI sets SIMKIVO_REQUIRE_MESHNAVO so it always runs)."""
-
-# The geometry and rejection tests come from the MeshNavo project (MIT OR Apache-2.0),
-# Copyright (c) 2026 hirtanak, used under the MIT licence (LICENSES/MeshNavo-MIT.txt).
 
 import json
 import os

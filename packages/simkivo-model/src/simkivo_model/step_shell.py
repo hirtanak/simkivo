@@ -1,8 +1,9 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 hirtanak
-# From the MeshNavo project (its SimKivo integration code), used here under the MIT licence
-# (LICENSES/MeshNavo-MIT.txt). Changed for Simkivo: the element size is a target for the mean
-# edge length instead of an upper bound of the longest edge.
+# Derived from MeshNavo's SimKivo integration code (originally MIT OR Apache-2.0).
+# MIT is selected for this file; see packages/simkivo-model/LICENSES/MeshNavo-MIT.txt
+# and docs/compliance/meshnavo-integration.md (source identity and owner confirmation).
+# Changed for Simkivo: target mean element edge length instead of a longest-edge upper bound.
 """Read planar, straight-edged STEP shells with CadQuery and mesh them with MeshNavo.
 
 CAD topology supplies vertex and edge identity. Each face is meshed with the

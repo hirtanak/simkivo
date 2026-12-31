@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -203,6 +204,36 @@ async def test_deploy_skips_a_read_only_solvers_root(tmp_path):
     lines = []
     await deploy_solvers(make_cluster("slurm", t), tmp_path, log=lines.append)
     assert "read-only" in lines[-1] and not any("rm -rf" in c for c in t.commands)
+
+
+async def test_deployed_solvers_are_readable_for_every_account(tmp_path):
+    from simkivo_scheduler.check import DEPLOY_DIRS, MARKER, deploy_solvers
+    from simkivo_scheduler.transport import LocalTransport
+    source, root = tmp_path / "source", tmp_path / "apps" / "solvers"
+    old = os.umask(0o077)  # a strict umask on both sides, as on the machine where this happened
+    try:
+        for d in DEPLOY_DIRS:
+            (source / d).mkdir(parents=True)
+            (source / d / "run.sh").write_text("#!/bin/bash\n")
+            (source / d / "notes.txt").write_text("x")
+        (source / "calculix" / "install.sh").write_text(
+            '#!/bin/bash\nmkdir -p "$SIMKIVO_SOLVERS/dist/ccx" && echo ccx > "$SIMKIVO_SOLVERS/dist/ccx/ccx"\n')
+        (root / "dist" / "old").mkdir(parents=True)  # installed by an earlier version
+        cluster = make_cluster("slurm", LocalTransport())
+        cluster.cfg.solvers_root = str(root)
+        lines = []
+        await deploy_solvers(cluster, source, calculix=True, log=lines.append)
+        assert not any("WARNING" in ln for ln in lines)
+        assert root.stat().st_mode & 0o777 == 0o700  # an existing root keeps its mode
+
+        cluster.cfg.solvers_root = str(tmp_path / "new" / "solvers")
+        await deploy_solvers(cluster, source, log=lines.append)
+        assert (tmp_path / "new" / "solvers").stat().st_mode & 0o777 == 0o755
+    finally:
+        os.umask(old)
+    mode = {p.relative_to(root).as_posix(): p.stat().st_mode & 0o777 for p in root.rglob("*")}
+    assert mode["openfoam"] == mode["openfoam/run.sh"] == mode["dist"] == mode["dist/old"] == mode["dist/ccx"] == 0o755
+    assert mode["openfoam/notes.txt"] == mode["dist/ccx/ccx"] == mode[MARKER] == 0o644
 
 
 async def test_head_node_of_a_running_job():

@@ -402,7 +402,7 @@ def main() -> None:
     ap.add_argument("-o", "--out", type=Path, default=Path("qualification"))
     ap.add_argument("--jobs", type=int, default=os.cpu_count(), help="solves at once")
     ap.add_argument("--mesh-only", action="store_true")
-    ap.add_argument("--refine-all", action="store_true", help="solve every design at 3 mm too, and the refined ones at 2 mm (over an hour)")
+    ap.add_argument("--refine-all", action="store_true", help="solve every design at 3 mm too, and the refined ones at 2 mm (two to three hours in CI)")
     ap.add_argument("--compare", action="store_true", help="only judge the solves in the output directory again")
     a = ap.parse_args()
     if a.compare:

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       refine_all:
-        description: "MeshNavo comparison: every design at 3 mm too, some at 2 mm (over an hour)"
+        description: "MeshNavo comparison: every design at 3 mm too, some at 2 mm (two to three hours)"
         type: boolean
         default: false
   workflow_call:  # release.yml
@@ -93,7 +93,7 @@ jobs:
   qualification:
     name: MeshNavo compared with Gmsh
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 240  # with refine_all; 70 without
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

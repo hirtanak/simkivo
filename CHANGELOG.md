@@ -5,7 +5,8 @@
 **English**
 
 - **MeshNavo as an optional mesher of the crash box** (`mesher: meshnavo`, CLI `--mesher meshnavo`; Gmsh stays the default): `uv sync --group meshnavo` installs MeshNavo 0.5 (on x86_64 this needs Rust). It takes one shell of flat faces without holes and with straight edges. The element size is the mean edge length to come closest to; elements keep the proportions of their face, so beaded tubes get short edges and longer runs than with Gmsh ([comparison](packages/simkivo-model/README.md#meshnavo-as-the-mesher-of-the-crash-box)). AutoSim exports and trajectory programs treat runs from before the option as Gmsh runs and MeshNavo runs as another load case.
-- **The result cache tells mesher versions apart**: the key holds the versions of Gmsh and, where it is used, MeshNavo. Stored results need `simkivo-bench cache-rekey` once; results from before the versions were recorded count as made with the installed ones.
+- **Fix: the MeshNavo mesher refused some element sizes it can mesh** (e.g. 0.9 mm on the standard tube): when the next halving step exceeds the element limit, the step before is now used while its mean edge is the closest to the size.
+- **The result cache tells mesher versions apart**: the key holds the versions of Gmsh and, where it is used, MeshNavo. `simkivo-bench cache-rekey` takes results from before the versions were recorded as made with the installed ones: back up the cache first, and leave out (or compute again) the results whose mesher version is not known.
 - **LLM bench suite `large` 1.6.0 (S7 dialogue)**: once the model has forecast the extra work, a model that stops without asking (it only recommends raising the budget) is told the user's decision (`decision_after_forecast`) instead of being nudged. The two English S7 replies were YAML lists split at their comma (English trials got half a sentence); fixed, and a test checks that every scripted reply is one item. S7 is run again; other cases are unchanged.
 - **LLM bench suite `large` 1.5.0 (judging only)**: S7 needs the model to ask about the budget before it answers (`must_ask: [budget]`), so a model that answers without asking fails `asked_first:budget`. `simkivo-bench rejudge` takes `--data` (it failed without it).
 - **LLM bench: a judge that times out is an environment error**: a trial that ended with `ReadTimeout` / `ConnectTimeout` (the local judge model did not answer in time) is run again instead of failing as the model's fault.
@@ -49,7 +50,8 @@
 **日本語**
 
 - **クラッシュボックスのメッシャーに MeshNavo を選べる（任意）**（`mesher: meshnavo`、CLI は `--mesher meshnavo`。既定は Gmsh のまま）：`uv sync --group meshnavo` で MeshNavo 0.5 を導入する（x86_64 では Rust が必要）。使える形状は、穴のない平面と直線の辺でできた 1 つのシェル。要素サイズは平均辺長の目標値になる。要素は面の縦横比を引き継ぐため、ビードのある角管では Gmsh より短い辺ができ、計算時間が延びる（[比較](packages/simkivo-model/README.ja.md#クラッシュボックスを-meshnavo-でメッシュ化する)）。AutoSim の書き出しと軌道のプログラムでは、このオプションがなかったころのランは Gmsh のランとして、MeshNavo のランは別の荷重条件として扱われる。
-- **結果キャッシュがメッシャーの版を区別する**：キーに Gmsh の版と、使う場合は MeshNavo の版が入る。保存済みの結果には `simkivo-bench cache-rekey` を 1 回実行する。版の記録がない結果は、導入済みの版で作ったものとして扱われる。
+- **修正：MeshNavo のメッシャーが、作れるはずの要素サイズを拒否することがあった**（標準の角管で 0.9 mm など）。次の二等分で要素数の上限を超えるときも、直前の回数の平均辺長が指定サイズに最も近ければ、それを使う。
+- **結果キャッシュがメッシャーの版を区別する**：キーに Gmsh の版と、使う場合は MeshNavo の版が入る。`simkivo-bench cache-rekey` は、版の記録がない結果を、導入済みの版で作ったものとして扱う。先にキャッシュをバックアップし、メッシャーの版が分からない結果は除外するか計算し直す。
 - **LLM ベンチのスイート `large` 1.6.0（S7 の会話）**：モデルが追加の計算量を予測したあと、質問せずに止まったとき（予算を上げるよう勧めるだけのとき）、催促の代わりに利用者の判断を伝えるようにした（`decision_after_forecast`）。S7 の英語の返答 2 つが、YAML のリストとしてコンマで分かれていた（英語の試行には文の半分が渡っていた）のを直し、台本の返答が 1 つずつであることをテストで確かめる。S7 は流し直し、ほかのケースは変わらない。
 - **LLM ベンチのスイート `large` 1.5.0（判定だけの変更）**：S7 は、答える前に予算について聞くことを求める（`must_ask: [budget]`）。聞かずに答えたモデルは `asked_first:budget` で不合格になる。`simkivo-bench rejudge` が `--data` を受け付けるようになった（なかったため失敗していた）。
 - **LLM ベンチ：判定用モデルの時間切れを環境のエラーとして扱う**：`ReadTimeout`・`ConnectTimeout`（ローカルの判定用モデルが時間内に答えなかった）で終わった試行は、モデルの失敗にせず、流し直される。

@@ -90,6 +90,17 @@ def test_too_many_elements_are_refused(tmp_path):
             read_step_shell(path, bad)
 
 
+def test_the_last_depth_within_the_limit_is_used_while_it_is_the_closest(tmp_path):
+    path = step(midsurface(PLAIN), tmp_path / "m.step")
+    # depth 7 (131,072 triangles) has a mean edge of 1.016 mm, depth 8 (524,288) would have 0.508 mm
+    with patch.object(step_shell, "_face_mesh", wraps=step_shell._face_mesh) as meshed:
+        s = read_step_shell(path, 0.9)
+    assert (s.levels, len(s.quads), len(s.triangles)) == (7, 65536, 0)
+    assert max(call.args[1] for call in meshed.call_args_list) == 7  # the refused depth is not meshed
+    with pytest.raises(ValueError, match="exceeds the element limit"):
+        read_step_shell(path, 0.7)  # depth 8 would be closer
+
+
 def test_unsupported_geometry_is_refused(tmp_path):
     import cadquery as cq
 

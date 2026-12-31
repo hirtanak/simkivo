@@ -113,6 +113,9 @@ jobs:
         env:
           REFINE: ${{ inputs.refine_all && '--refine-all' || '' }}
         run: SIMKIVO_SOLVERS="$PWD/solvers" uv run --no-sync python scripts/qualify_meshnavo.py -o qualification $REFINE
+      - name: The report, readable without downloading the artifact
+        if: always()
+        run: gzip -9c qualification/report.json | base64 -w 4000 | sed 's/^/report.json.gz /'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

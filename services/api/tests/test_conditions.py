@@ -286,7 +286,8 @@ def test_screening_picks_only_trusted_valid_designs(make_client, monkeypatch):
         assert s["status"] == "ok" and max(ts) <= 1.82
         # every feasible shape is invalid: the closest valid ones
         s, ts = screen(lambda p: p["thickness"] > 1.9)
-        assert s["feasible_designs"] > 0 and s["status"] in ("closest", "check_limit")
+        assert s["feasible_designs"] > 500 and s["status"] == "closest" and min(ts) > 1.9
+        assert not s["all_checked"]  # stopped at the limit: a valid one among the rest is possible
         # every feasible design is an extrapolation: it is not counted, and the closest are shown
         monkeypatch.setattr("simkivo_api.surrogate.trust", lambda xs, train: (xs[:, 0], xs[:, 0] < 0.6))
         s, ts = screen()

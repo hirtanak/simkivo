@@ -755,7 +755,7 @@ class Toolbox:
                                            self.studies.design_check(self.owner, st.id))
         return {"surrogate_id": sg.id, "kind": sg.kind, "screened": r["n"], "predict_ms": r["predict_ms"],
                 "objectives": r["objectives"], "accuracy": self._accuracy(sg),
-                **{k: r[k] for k in ("status", "study_objectives", "constraints", "feasible_designs",
+                **{k: r[k] for k in ("status", "all_checked", "study_objectives", "constraints", "feasible_designs",
                                      "unchecked_constraints", "training_conditions", "can_check") if r.get(k) is not None and r[k] != []},
                 "best_designs": [{"params": d["params"],
                                   **({"feasible_p": d["feasible_p"]} if "feasible_p" in d else {}),

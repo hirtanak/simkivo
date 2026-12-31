@@ -53,6 +53,8 @@ export class MockApi {
   audit: Json[] = [];
   llmUsage: Json = { month: "2026-12", rows: [], total: { calls: 0, input_tokens: 0, output_tokens: 0, cost_usd: 0 } };
   surrogates: Json[] = [];
+  /** overrides of the screening answer */
+  screening: Json = {};
   calls: { method: string; path: string; body: unknown }[] = [];
   private seq = 0;
 
@@ -293,7 +295,7 @@ export class MockApi {
         const sample = Array.from({ length: 50 }, (_, i) => 1.4 + 0.8 * i / 49);
         const cons = (this.studies.find((x) => x.id === sg.study_id)?.constraints ?? []) as { kpi: string }[];
         const known = cons.filter((c) => (sg.outputs as string[]).includes(c.kpi));
-        return ok({ status: "ok", can_check: true, study_objectives: null, constraints: known, unchecked_constraints: cons.filter((c) => !known.includes(c)),
+        return ok({ status: "ok", all_checked: true, can_check: true, ...this.screening, study_objectives: null, constraints: known, unchecked_constraints: cons.filter((c) => !known.includes(c)),
           feasible_designs: known.length ? 1234 : null, training_conditions: [], surrogate_id: sg.id, n: body.n, predict_ms: 12.5, objectives: sg.objectives, inputs: sg.inputs,
           outputs: sg.outputs, designs: ts.map((t) => ({ ...predict(t), ...(known.length ? { feasible_p: 0.9 } : {}) })), front_size: 20000,
           sample: { params: sample.map((t) => [t]), outputs: sample.map((t) => Object.values(predict(t).pred).map((v) => v[0])) },

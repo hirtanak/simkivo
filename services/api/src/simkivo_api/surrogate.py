@@ -625,6 +625,8 @@ class Surrogates:
             # ok | closest (none meets the constraints) | none_valid (every design lies outside the
             # trained data or is no valid shape) | check_limit (stopped after MAX_CHECKS shapes)
             "status": status,
+            # false: shapes were left unchecked (MAX_CHECKS), so a better valid design may exist
+            "all_checked": complete,
             # whether a trial may check its designs: its training conditions are known and one
             "can_check": trained is not None,
             # set when the model lacks one of the study's objectives (train again to use them)

@@ -548,6 +548,8 @@ export interface Screen {
   training_conditions: { label: string; runs: number }[];
   /** closest: none meets the constraints; none_valid / check_limit: nothing found */
   status: "ok" | "closest" | "none_valid" | "check_limit";
+  /** false: the shape check stopped at its limit, so a better valid design may exist */
+  all_checked: boolean;
   /** false: the training conditions are mixed or unknown, so no trial can check its designs */
   can_check: boolean;
 }

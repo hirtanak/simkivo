@@ -653,6 +653,9 @@ test("studies: screening says how the study's constraints are predicted", async 
   await expect(page.getByText("1,234 probably meet peak_force_kN ≤ 200; the best are picked among them.")).toBeVisible();
   await expect(page.getByText("The model does not predict absorbed_energy_J")).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "P(meets the checked constraints)" })).toBeVisible();
+  api.screening = { status: "closest", all_checked: false };  // stopped before every shape was looked at
+  await page.getByRole("button", { name: "Screen" }).click();
+  await expect(page.getByText("no valid new design was found among those checked (the check stopped at its limit), so the closest are shown")).toBeVisible();
   expect(errors).toEqual([]);
 });
 

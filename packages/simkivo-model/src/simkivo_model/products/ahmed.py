@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import cadquery as cq
 from pydantic import BaseModel, Field
+
+if TYPE_CHECKING:
+    import cadquery as cq  # loaded where it is used: after Gmsh, see mesh.py
 
 
 class AhmedParams(BaseModel):
@@ -28,6 +31,8 @@ class AhmedParams(BaseModel):
 
 
 def solid(p: AhmedParams) -> cq.Workplane:
+    import cadquery as cq
+
     body = (
         cq.Workplane("XY")
         .box(p.length, p.width, p.height, centered=(False, True, False))
@@ -69,4 +74,6 @@ def export_obj(p: AhmedParams, path: str | Path, tolerance_mm: float = 0.2,
 
 
 def export_step(p: AhmedParams, path: str | Path) -> None:
+    import cadquery as cq
+
     cq.exporters.export(solid(p), str(path))

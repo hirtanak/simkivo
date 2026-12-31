@@ -12,7 +12,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from .mesh import ShellMesh
+from .shell_mesh import ShellMesh
 
 FIXED_WALL_ID = 1
 IMPACTOR_WALL_ID = 2

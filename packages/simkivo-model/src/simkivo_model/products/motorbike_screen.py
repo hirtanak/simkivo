@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import cadquery as cq
 from pydantic import BaseModel, Field, model_validator
+
+if TYPE_CHECKING:
+    import cadquery as cq  # loaded where it is used: after Gmsh, see mesh.py
 
 # Where the stock windshield meets the fairing (from the tutorial OBJ bounds).
 BASE_X, BASE_Z = 0.05, 0.955
@@ -60,6 +63,8 @@ class ScreenParams(BaseModel):
 
 
 def solid(p: ScreenParams) -> cq.Workplane:
+    import cadquery as cq
+
     # Trapezoid in the plate's own plane (u across = y, v up the plate), extruded by thickness,
     # then raked about y and moved onto the fairing edge.
     wb, wt = p.width / 2, p.width * p.top_ratio / 2

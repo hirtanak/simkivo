@@ -268,8 +268,16 @@ uv run simkivo-api user add USERNAME      # 最初のログインを作成
 
 ```bash
 uv sync --group meshnavo                   # あとで --group なしの `uv sync` を実行すると外れる
-uv sync --group meshnavo --no-group gmsh   # GPL / AGPL の Gmsh を入れず、MeshNavo だけにする
 ```
+
+**Gmsh を入れない場合。** Gmsh と、それを使うパッケージは GPL と AGPL のソフトウェアです（[その意味](compliance/licensing-0.9.0.md#installations-with-gmsh)、英語）。入れないときは、`uv` のコマンドより先に、シェル（とそのプロファイル）で `UV_NO_GROUP` を設定します。設定しないと、ただの `uv run` でも既定のパッケージが入り直します。
+
+```bash
+export UV_NO_GROUP=gmsh
+uv sync --group meshnavo                   # `uv sync` だけなら、クラッシュボックスのメッシャーは入らない
+```
+
+導入していないメッシャーが必要なケースは、ランを作る前に断ります。メッシュが違えば結果も変わるため、別のメッシャーに自動で切り替えることはありません。`scripts/services.sh` は導入済みのものを起動するだけで、何も導入しません。**チェックアウトを更新（`git pull`）したら、毎回、使っているグループを付けて `uv sync` を実行し、Dashboard をビルドしてから `scripts/services.sh restart` を実行します。**
 
 wheel があるのは macOS arm64 と Linux arm64（glibc 2.28 以上）だけ。x86_64 を含むほかの環境では uv がソースからビルドするため、Rust（1.100.1 で確認）と C のリンカーが必要。使える形状と Gmsh のメッシュとの違いは [simkivo-model](../packages/simkivo-model/README.ja.md#クラッシュボックスを-meshnavo-でメッシュ化する) を参照。
 

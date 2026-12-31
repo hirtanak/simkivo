@@ -27,19 +27,25 @@ def _installed(package: str) -> str | None:
         return None
 
 
-def mesher_versions(mesher: str = "gmsh") -> dict[str, str | None]:
-    """Installed versions that decide a case's mesh: Gmsh, and MeshNavo for the cases that use it."""
-    out = {"gmsh": _installed("gmsh")}
-    if mesher == "meshnavo":
-        out["meshnavo"] = _installed("meshnavo")
-    return out
+def mesher_versions(mesher: str | None = "gmsh") -> dict[str, str | None]:
+    """The installed version of the mesher a case uses (None: a case that uses neither)."""
+    return {mesher: _installed(mesher)} if mesher else {}
+
+
+def problem(mesher: str) -> str | None:
+    """Why cases with this mesher cannot be built in this installation; None when they can."""
+    try:
+        require_gmsh() if mesher == "gmsh" else require_meshnavo()
+    except ValueError as e:
+        return str(e)
+    return None
 
 
 def require_gmsh() -> None:
     """ValueError when the package that meshes with Gmsh is not installed."""
     if find_spec("simkivo_gmsh") is None:
         raise ValueError("this case is meshed with Gmsh, which is not installed: run `uv sync` in the Simkivo "
-                         "directory without `--no-group gmsh` (or install simkivo-gmsh; GPL-3.0, Gmsh itself "
+                         "directory with UV_NO_GROUP unset (or install simkivo-gmsh; GPL-3.0, Gmsh itself "
                          "is GPL or AGPL)")
 
 

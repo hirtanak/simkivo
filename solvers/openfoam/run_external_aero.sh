@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Adapted for Simkivo from the OpenFOAM tutorial incompressible/simpleFoam/motorBike
+# (GPL-3.0, OpenCFD Ltd. and the OpenFOAM authors). Modified by Hiroshi Tanaka, December 2026.
 # External aerodynamics on a user body, using the motorBike tutorial as the template.
 # Run in a case directory produced by simkivo_model.openfoam_case.write_case:
 #   constant/triSurface/motorBike.obj   body surface [m], ground at z=0, flow +x

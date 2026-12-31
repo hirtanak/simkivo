@@ -8,8 +8,8 @@ authors = [{ name = "Hiroshi Tanaka" }]
 readme = "README.md"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 dependencies = [
-    "simkivo-api",
-    "simkivo-llm",
+    "simkivo-api>=0.9.0,<0.10",
+    "simkivo-llm>=0.9.0,<0.10",
     "pyyaml>=6",
     "httpx>=0.27",
     "numpy>=1.26",

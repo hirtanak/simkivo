@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 # Source in a job: . "$SIMKIVO_SOLVERS/openfoam/env.sh"
 : "${OPENFOAM_ROOT:=/usr/lib/openfoam/openfoam2606}"
 # OpenFOAM's bashrc trips over `set -u` / `set -e`; relax them while sourcing.

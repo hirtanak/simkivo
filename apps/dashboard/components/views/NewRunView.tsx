@@ -36,6 +36,8 @@ export default function NewRunView() {
   }
 
   const product = products.find((p) => p.name === productName);
+  const mesher = (options.mesher as string | undefined) ?? Object.keys(product?.meshers ?? {})[0];
+  const noMesher = product?.meshers?.[mesher];
 
   async function submit() {
     setBusy(true);
@@ -116,8 +118,9 @@ export default function NewRunView() {
               <SchemaForm schema={product.options_schema} value={options} onChange={setOptions} />
             </div>
           )}
+          {noMesher && <p className="error card" role="alert">{noMesher}</p>}
           {error && <pre className="error card">{error}</pre>}
-          <div><button className="primary" disabled={!product || !cluster || busy} onClick={submit}>
+          <div><button className="primary" disabled={!product || !cluster || busy || !!noMesher} onClick={submit}>
             {busy ? "Submitting…" : "Build and submit"}
           </button></div>
         </div>

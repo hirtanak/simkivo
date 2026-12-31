@@ -92,7 +92,7 @@ def test_rekey_after_a_model_change(make_client, monkeypatch, tmp_path):
         wait_state(client, client.post("/api/runs", json={"product": "crashbox", "cluster": "dev"}).json()["id"], DONE)
         old = {p.name for p in stored(cache_dir)}
         result_cache.code_fingerprint.cache_clear()
-        monkeypatch.setattr(result_cache, "code_fingerprint", lambda: "changed-model-code")
+        monkeypatch.setattr(result_cache, "code_fingerprint", lambda mesher=None: "changed-model-code")
         moved = result_cache.ResultCache(cache_dir).rekey()
         assert len(moved) == 1 and moved[0][0] in old
         again = wait_state(client, client.post("/api/runs", json={"product": "crashbox", "cluster": "dev"}).json()["id"],
@@ -117,7 +117,36 @@ def test_the_key_holds_the_mesher_versions(monkeypatch):
     installed(monkeypatch, gmsh="5.0.0", meshnavo="0.5.1")
     assert key("gmsh") == gmsh and key("meshnavo") != navo  # MeshNavo counts only where it is used
     installed(monkeypatch, gmsh="5.0.1", meshnavo="0.5.0")
-    assert key("gmsh") != gmsh and key("meshnavo") != navo
+    assert key("gmsh") != gmsh and key("meshnavo") == navo
+
+
+def test_only_gmsh_cases_depend_on_the_gmsh_package(monkeypatch):
+    from simkivo_api import result_cache
+
+    def keys():
+        result_cache.code_fingerprint.cache_clear()
+        return [result_cache.case_key(p, "dev", {}, o) for p, o in (
+            ("crashbox", {}), ("bench_cylinder", {}), ("crashbox", {"mesher": "meshnavo"}), ("ahmed", {}))]
+
+    installed(monkeypatch, gmsh="5.0.0", meshnavo="0.5.0")
+    before = keys()
+    installed(monkeypatch, meshnavo="0.5.0")
+    monkeypatch.setattr(result_cache, "find_spec", lambda name: None)
+    after = keys()
+    result_cache.code_fingerprint.cache_clear()
+    assert [a == b for a, b in zip(before, after, strict=True)] == [False, False, True, True]
+
+
+def test_records_that_name_both_meshers(monkeypatch):
+    """Before 0.9.0 was released, a MeshNavo run also recorded the Gmsh version."""
+    from types import SimpleNamespace
+
+    from simkivo_api.result_cache import _built_with
+
+    both = {"mesher_versions": {"gmsh": "5.0.0", "meshnavo": "0.5.0"}}
+    run = SimpleNamespace(product="crashbox", options={"mesher": "meshnavo"}, build_info=both)
+    assert _built_with(run) == {"meshnavo": "0.5.0"}
+    assert _built_with(SimpleNamespace(product="ahmed", options={}, build_info=both)) is None
 
 
 def test_rekey_with_mesher_versions(make_client, monkeypatch, tmp_path):

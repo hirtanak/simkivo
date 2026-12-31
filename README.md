@@ -115,8 +115,9 @@ Simkivo is licensed under either of the [MIT license](LICENSE-MIT) or the [Apach
 | [`packages/simkivo-gmsh`](packages/simkivo-gmsh), the meshing with Gmsh | GPL-3.0-only |
 | [`solvers/openfoam`](solvers/openfoam), wrappers and settings for OpenFOAM, partly adapted from its tutorials | GPL-3.0-only |
 | `packages/simkivo-model/src/simkivo_model/step_shell.py` and its test, from MeshNavo | MIT |
+| Videos and pictures in [`docs/assets`](docs/assets) | GPL-3.0-only, as published before |
 
-`uv sync` also installs `simkivo-gmsh` and Gmsh. Anyone who passes on that combined installation has to follow the GPL and, for the Gmsh 5 binaries, the AGPL. `uv sync --no-group gmsh` leaves both out ([what then works](packages/simkivo-gmsh/README.md)). Versions up to 0.8.0 were released under GPL-3.0-only and stay available under it. How the parts were checked: [docs/compliance/licensing-0.9.0.md](docs/compliance/licensing-0.9.0.md).
+There are two ways to install it ([docs/SETUP.md, 6.1](docs/SETUP.md#61-server)): with Gmsh (`uv sync`, the default) or without it (`UV_NO_GROUP=gmsh`). The license above is that of Simkivo's own code. An installation with `simkivo-gmsh` and Gmsh 5 also has to meet the GPL and the AGPL when you pass it on, and possibly when you let others use it over a network ([what to consider](docs/compliance/licensing-0.9.0.md#installations-with-gmsh)). Versions up to 0.8.0 were released under GPL-3.0-only and stay available under it. How the parts were checked: [docs/compliance/licensing-0.9.0.md](docs/compliance/licensing-0.9.0.md).
 
 Unless you state otherwise, any contribution you intentionally submit for inclusion in the MIT OR Apache-2.0 parts, as defined in the Apache-2.0 license, is dual licensed in the same way, without additional terms or conditions.
 

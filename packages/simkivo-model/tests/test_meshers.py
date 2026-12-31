@@ -74,9 +74,9 @@ def test_gmsh_stays_the_default(tmp_path, capsys):
 def test_versions_that_decide_the_mesh(monkeypatch):
     with_versions(monkeypatch, gmsh="5.0.0", meshnavo="0.5.0")
     assert meshers.mesher_versions() == {"gmsh": "5.0.0"}
-    assert meshers.mesher_versions("meshnavo") == {"gmsh": "5.0.0", "meshnavo": "0.5.0"}
+    assert meshers.mesher_versions("meshnavo") == {"meshnavo": "0.5.0"} and meshers.mesher_versions(None) == {}
     with_versions(monkeypatch, gmsh="5.0.0")
-    assert meshers.mesher_versions("meshnavo") == {"gmsh": "5.0.0", "meshnavo": None}
+    assert meshers.mesher_versions("meshnavo") == {"meshnavo": None}
 
 
 def test_gmsh_after_cadquery_is_an_error_on_macos(monkeypatch):

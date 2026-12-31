@@ -115,8 +115,9 @@ Simkivo は、[MIT ライセンス](LICENSE-MIT)と [Apache License 2.0](LICENSE
 | [`packages/simkivo-gmsh`](packages/simkivo-gmsh)（Gmsh によるメッシュ作成） | GPL-3.0-only |
 | [`solvers/openfoam`](solvers/openfoam)（OpenFOAM の実行スクリプトと設定。一部は OpenFOAM のチュートリアルが元） | GPL-3.0-only |
 | `packages/simkivo-model/src/simkivo_model/step_shell.py` とそのテスト（MeshNavo のコードが元） | MIT |
+| [`docs/assets`](docs/assets) の動画と画像 | GPL-3.0-only（公開時のまま） |
 
-`uv sync` では `simkivo-gmsh` と Gmsh も導入されます。それらを含む環境を他者に配布する場合は、GPL と、Gmsh 5 のバイナリについては AGPL の条件に従う必要があります。`uv sync --no-group gmsh` とすると、どちらも入りません（[その場合に使える機能](packages/simkivo-gmsh/README.md)）。0.8.0 までの版は GPL-3.0-only で公開したもので、今後もその条件で利用できます。確認した内容は [docs/compliance/licensing-0.9.0.md](docs/compliance/licensing-0.9.0.md)（英語）にあります。
+導入方法は 2 つあります（[docs/SETUP.ja.md 6.1](docs/SETUP.ja.md#61-サーバー)）。Gmsh を含む `uv sync`（既定）と、含まない `UV_NO_GROUP=gmsh` の設定です。上のライセンスは Simkivo 自身のコードのものです。`simkivo-gmsh` と Gmsh 5 を含む環境は、他者に配布する場合に GPL と AGPL の条件も満たす必要があります。ネットワーク越しに他者に使わせる場合にも、必要になることがあります（[考慮点](docs/compliance/licensing-0.9.0.md#installations-with-gmsh)、英語）。0.8.0 までの版は GPL-3.0-only で公開したもので、今後もその条件で利用できます。確認した内容は [docs/compliance/licensing-0.9.0.md](docs/compliance/licensing-0.9.0.md)（英語）にあります。
 
 特に断りがない限り、MIT OR Apache-2.0 の部分に取り込むことを意図して提出された貢献は、Apache-2.0 の定義に従い、追加の条件なしで同じデュアルライセンスになります。
 

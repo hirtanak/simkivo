@@ -571,6 +571,7 @@ class Studies:
         out = self._plan(owner, study_id, kind, spec, parent_trial_id, options)
         product = self.get(owner, study_id).product
         out["options"] = self._options(owner, product, out["options"], out["spec"].get("base_run_id") or None)
+        PRODUCTS[product].require_mesher(out["options"])
         cond = PRODUCTS[product].condition
         out["conditions"] = flatten(cond(out["options"])) if cond else None
         fixed = {k: v for k, v in out["spec"].items() if k != "predictions"}

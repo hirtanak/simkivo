@@ -8,7 +8,7 @@ authors = [{ name = "Hiroshi Tanaka" }]
 readme = "README.md"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 dependencies = [
-    "simkivo-scheduler",
+    "simkivo-scheduler>=0.9.0,<0.10",
     "httpx>=0.27",
     "pydantic>=2.8",
 ]

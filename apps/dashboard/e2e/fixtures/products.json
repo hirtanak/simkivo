@@ -148,6 +148,15 @@
      "title": "Element size (mm)",
      "type": "number"
     },
+    "mesher": {
+     "default": "gmsh",
+     "enum": [
+      "gmsh",
+      "meshnavo"
+     ],
+     "title": "Mesher (meshnavo: optional package)",
+     "type": "string"
+    },
     "load": {
      "$ref": "#/$defs/ImpactLoad",
      "title": "Impact load"
@@ -170,6 +179,7 @@
    },
    "options": {
     "element_size_mm": 5.0,
+    "mesher": "gmsh",
     "load": {
      "mass_kg": 50.0,
      "velocity_ms": 10.0,

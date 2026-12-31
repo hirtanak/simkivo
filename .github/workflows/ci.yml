@@ -50,6 +50,40 @@ jobs:
           uv run --no-sync python -c "import importlib.util as u, sys; sys.exit(any(map(u.find_spec, ('gmsh', 'simkivo_gmsh'))))"
           uv run --no-sync python -c "import simkivo_api.main"
           uv run --no-sync simkivo-model crashbox -o "$RUNNER_TEMP/crashbox" --mesher meshnavo
+          # the documented way to start and restart must not bring Gmsh back
+          scripts/services.sh start api
+          curl -fsS http://127.0.0.1:8000/api/health
+          scripts/services.sh restart api
+          curl -fsS http://127.0.0.1:8000/api/health
+          scripts/services.sh stop api
+          uv run --no-sync python -c "import importlib.util as u, sys; sys.exit(any(map(u.find_spec, ('gmsh', 'simkivo_gmsh'))))"
+
+  packages:
+    name: Packages (licenses + install from wheels)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System libraries for Gmsh and VTK
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            libglu1-mesa libgl1 libxrender1 libxcursor1 libxft2 libxinerama1 libxext6 libgomp1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Rust (for the optional MeshNavo)
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
+      - name: Build, and check licenses and dependencies in the packages
+        run: |
+          uv build --all-packages -o dist
+          python3 scripts/check_dist.py dist
+      - name: Install from the wheels, with and without Gmsh
+        run: scripts/check_wheel_install.sh dist
 
   python-without-meshnavo:
     name: Python without MeshNavo (default install)

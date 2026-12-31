@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 from pydantic import BaseModel, Field, model_validator
-from simkivo_model import kpi
+from simkivo_model import kpi, meshers
 from simkivo_model.meshers import Mesher
 from simkivo_model.opencourant_deck import ImpactLoad, Material, RunControl
 from simkivo_model.products import (
@@ -124,10 +124,26 @@ class Product:
     resumable: bool = False
     # time histories for trajectory models (the AutoSim export); None = not offered
     trajectory: Trajectory | None = None
+    # the optional meshers it can use; more than one: the option `mesher` chooses
+    meshers: tuple[str, ...] = ()
+
+    def mesher(self, options: dict) -> str | None:
+        """The optional mesher a case with these options uses. Runs from before the choice have no
+        entry: they used Gmsh, which is the first one."""
+        return options.get("mesher", self.meshers[0]) if self.meshers else None
+
+    def require_mesher(self, options: dict) -> None:
+        """ValueError when this installation lacks the case's mesher. Never replaced by another one:
+        the meshes, and so the results, differ."""
+        mesher = self.mesher(options)
+        if mesher and (why := meshers.problem(mesher)):
+            raise ValueError(why)
 
     def describe(self) -> dict[str, Any]:
         return {
             "name": self.name, "title": self.title, "solver": self.solver,
+            # optional meshers: name -> why it cannot be used here, None when it can
+            "meshers": {m: meshers.problem(m) for m in self.meshers},
             "params_schema": self.params.model_json_schema(),
             "options_schema": self.options.model_json_schema(),
             "defaults": {"params": self.params().model_dump(), "options": self.options().model_dump()},
@@ -616,6 +632,7 @@ PRODUCTS: dict[str, Product] = {
     "crashbox": Product(
         name="crashbox", title="Crash box (axial impact)", solver="opencourant",
         params=CrashBoxParams, options=CrashOptions, build_args=_crash_build, meshes=_crash_meshes,
+        meshers=("gmsh", "meshnavo"),
         results=["CRASHBOXT01.csv", "CRASHBOX_0000.out", "CRASHBOX_0001.out",
                  "CRASHBOXA[0-9][0-9][0-9].vtk", "job*.out"],
         kpis=_crash_kpis, series=_crash_series,
@@ -768,7 +785,7 @@ PRODUCTS: dict[str, Product] = {
     "bench_cylinder": Product(
         name="bench_cylinder", title="2D laminar flow past a cylinder in a channel", solver="openfoam",
         params=bench_cylinder.CylinderParams, options=bench_cylinder.CylinderOptions,
-        build_args=_bench_build("bench-cylinder"),
+        build_args=_bench_build("bench-cylinder"), meshers=("gmsh",),
         results=list(_CYL.values()) + ["log.checkMesh", "job*.out"],
         kpis=_cylinder_kpis, series=_cylinder_series,
         kpi_columns=[("Cd", "", "lower"), ("Cl", "", "none"), ("dp_front_rear_pa", "Pa", "none"),

@@ -2,8 +2,8 @@
 
 Off unless SIMKIVO_RESULT_CACHE names a directory. A case is identical when the product, the
 cluster, the resolved parameters and options, the code that builds and reads the case (all of
-simkivo_model and simkivo_gmsh, and the product catalogue) and the mesher versions (Gmsh, and MeshNavo for the cases
-that use it) are the same; the built files themselves are not hashed (CAD files carry a timestamp).
+simkivo_model and the product catalogue, and simkivo_gmsh for the cases meshed with Gmsh) and the
+version of the mesher the case uses (Gmsh, MeshNavo or neither) are the same; the built files themselves are not hashed (CAD files carry a timestamp).
 On a hit the run is neither built nor submitted: the cached result files are copied into the run and it ends in the cached state, with the KPIs
 of the original run, its core-hours (`_usage`, so effort counts stay those of the real
 computation) and `_reused_from` = the original run. On a miss the run is computed as usual and its
@@ -29,14 +29,15 @@ STORED_STATES = ("COMPLETED", "FAILED")
 
 
 @functools.cache
-def code_fingerprint() -> str:
-    """Hash of the code that writes cases and reads results: any change gives new keys."""
+def code_fingerprint(mesher: str | None = None) -> str:
+    """Hash of the code that writes a case with this mesher and reads its results: any change
+    gives new keys."""
     import simkivo_model
 
     from . import products
 
     h = hashlib.sha256()
-    gmsh = find_spec("simkivo_gmsh")  # optional package: the Gmsh meshing
+    gmsh = find_spec("simkivo_gmsh") if mesher == "gmsh" else None
     for package in (simkivo_model.__file__, gmsh and gmsh.origin):
         if package:
             root = Path(package).parent
@@ -48,15 +49,24 @@ def code_fingerprint() -> str:
 
 def case_key(product: str, cluster: str, params: dict, options: dict,
              versions: dict[str, str | None] | None = None) -> str:
-    """versions: the mesher versions of the case; default: the installed ones."""
-    versions = versions or mesher_versions(options.get("mesher", "gmsh"))
-    text = json.dumps([product, cluster, params, options, code_fingerprint(), versions], sort_keys=True, default=str)
+    """versions: the version of the case's mesher; default: the installed one."""
+    mesher = _mesher(product, options)
+    versions = versions or mesher_versions(mesher)
+    text = json.dumps([product, cluster, params, options, code_fingerprint(mesher), versions], sort_keys=True, default=str)
     return hashlib.sha256(text.encode()).hexdigest()[:32]
 
 
+def _mesher(product: str, options: dict) -> str | None:
+    from .products import PRODUCTS
+
+    return PRODUCTS[product].mesher(options)
+
+
 def _built_with(run: Any) -> dict[str, str | None] | None:
-    """The mesher versions recorded when the run was built."""
-    return (run.build_info or {}).get("mesher_versions")
+    """The version of the run's mesher recorded when it was built (records may name others too)."""
+    mesher = _mesher(run.product, run.options)
+    recorded = (run.build_info or {}).get("mesher_versions") or {}
+    return {mesher: recorded[mesher]} if mesher in recorded else None
 
 
 @dataclass
@@ -100,7 +110,7 @@ class ResultCache:
                 "state": run.state, "kpis": run.kpis or {}, "error": run.error, "failure": run.failure,
                 "run_id": run.id, "product": run.product, "cluster": run.cluster,
                 "params": run.params, "options": run.options, "ntasks": run.ntasks,
-                "mesher_versions": _built_with(run) or mesher_versions(run.options.get("mesher", "gmsh")),
+                "mesher_versions": _built_with(run) or mesher_versions(_mesher(run.product, run.options)),
             }, indent=1, default=str))
             try:
                 tmp.rename(self.root / key)

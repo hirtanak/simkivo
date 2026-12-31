@@ -8,7 +8,7 @@ authors = [{ name = "Hiroshi Tanaka" }]
 readme = "README.md"
 license-files = ["LICENSE"]
 dependencies = [
-    "simkivo-model",
+    "simkivo-model>=0.9.0,<0.10",
     "gmsh>=4.13",
     "numpy>=1.26",
 ]

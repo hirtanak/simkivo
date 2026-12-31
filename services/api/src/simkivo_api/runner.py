@@ -178,10 +178,11 @@ class Runner:
         self.check_ranks(cluster, ntasks)
         if walltime and not WALLTIME.match(walltime):
             raise ValueError(f"walltime {walltime!r}: use HH:MM:SS (or D-HH:MM:SS)")
+        params = p.params.model_validate(params).model_dump()
+        options = p.options.model_validate(options).model_dump()
+        p.require_mesher(options)
         run = self.db.add(Run(
-            owner_id=owner, product=product, cluster=cluster, ntasks=ntasks,
-            params=p.params.model_validate(params).model_dump(),
-            options=p.options.model_validate(options).model_dump(),
+            owner_id=owner, product=product, cluster=cluster, ntasks=ntasks, params=params, options=options,
             label=label or product, state="building", study_id=study_id, trial_id=trial_id,
             walltime=walltime or None, restart_of=restart_of, restart_mode=restart_mode,
             placement=placement))

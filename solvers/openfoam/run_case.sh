@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-only
 # Run a self-contained OpenFOAM case written by simkivo-model (an Allrun in the case directory).
 #   run_case.sh [NPROCS]
 set -eo pipefail

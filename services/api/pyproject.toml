@@ -11,10 +11,10 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "sqlalchemy>=2.0",
-    "simkivo-scheduler",
-    "simkivo-model",
-    "simkivo-llm",
-    "simkivo-cloud",
+    "simkivo-scheduler>=0.9.0,<0.10",
+    "simkivo-model>=0.9.0,<0.10",
+    "simkivo-llm>=0.9.0,<0.10",
+    "simkivo-cloud>=0.9.0,<0.10",
     "vtk>=9.3",
     "numpy>=1.26",
     "scipy>=1.11",  # Gaussian processes for suggested trials
@@ -24,7 +24,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Claude API for the chat assistant (SIMKIVO_LLM_MODE=online or hybrid); offline installs omit it
-online = ["simkivo-llm[anthropic,openai]"]
+online = ["simkivo-llm[anthropic,openai]>=0.9.0,<0.10"]
 
 [project.urls]
 Homepage = "https://github.com/hirtanak/simkivo"

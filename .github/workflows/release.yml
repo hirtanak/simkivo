@@ -28,7 +28,13 @@ jobs:
           grep -q "\"version\": \"$v\"" apps/dashboard/package.json || { echo "::error::dashboard version is not $v"; exit 1; }
           grep -q "^## $v" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
       - name: Build wheels and source distributions
-        run: uv build --all-packages -o dist
+        run: |
+          uv build --all-packages -o dist
+          python3 scripts/check_dist.py dist
+      - name: Dependency lists (SBOM, CycloneDX)
+        run: |
+          uv export --locked --all-packages --all-groups --format cyclonedx1.5 -o dist/sbom-python.cdx.json
+          (cd apps/dashboard && npm sbom --package-lock-only --sbom-format cyclonedx) > dist/sbom-dashboard.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist

@@ -262,8 +262,16 @@ Optional: MeshNavo as a second mesher for the crash box (option `mesher: meshnav
 
 ```bash
 uv sync --group meshnavo                   # a later `uv sync` without the group removes it again
-uv sync --group meshnavo --no-group gmsh   # MeshNavo only, without the GPL/AGPL software Gmsh
 ```
+
+**Without Gmsh.** Gmsh and the package that uses it are GPL and AGPL software ([what that means](compliance/licensing-0.9.0.md#installations-with-gmsh)). To leave them out, set `UV_NO_GROUP` in the shell (and in its profile) before any `uv` command: a plain `uv run` installs the default packages again.
+
+```bash
+export UV_NO_GROUP=gmsh
+uv sync --group meshnavo                   # or plain `uv sync`, without any mesher for the crash box
+```
+
+Cases that need a mesher that is not installed are then refused before a run is created; Simkivo never uses another mesher instead, because the meshes and so the results differ. `scripts/services.sh` starts what is installed and installs nothing. **After every update of the checkout (`git pull`), run `uv sync` with your groups, build the dashboard, then `scripts/services.sh restart`.**
 
 There are wheels for macOS arm64 and Linux arm64 (glibc 2.28 or later). On other machines, x86_64 included, uv builds it from source, which needs Rust (checked with 1.100.1) and a C linker. What it can mesh and how its meshes differ from Gmsh's: [simkivo-model](../packages/simkivo-model/README.md#meshnavo-as-the-mesher-of-the-crash-box).
 

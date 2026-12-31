@@ -51,6 +51,8 @@ export interface Product {
   name: string;
   title: string;
   solver: string;
+  /** optional meshers it can use: why one cannot be used in this installation, null when it can */
+  meshers?: Record<string, string | null>;
   params_schema: JsonSchema;
   options_schema: JsonSchema;
   defaults: { params: Record<string, unknown>; options: Record<string, unknown> };

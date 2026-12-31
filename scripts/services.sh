@@ -1,7 +1,8 @@
 #!/bin/bash
 # Start / stop the local simkivo services detached from the shell:
 #   API on 127.0.0.1:8000, dashboard HTTPS :8443 (+ :8080 -> https) via apps/dashboard/server.mjs.
-#   scripts/services.sh start | stop | restart | status
+#   scripts/services.sh start | stop | restart [api]     (api: without the dashboard)
+#   scripts/services.sh status
 # Settings: env or local.env (SIMKIVO_OLLAMA_URL, SIMKIVO_LLM_MODEL, SIMKIVO_CLUSTERS, SIMKIVO_ALLOW).
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -23,11 +24,19 @@ start_one() {  # name port dir command...
   # group with whatever started it, or stopping that terminal / tool stops the service too
   # SIGHUP is ignored here instead of with nohup(1): in a LaunchDaemon nohup exits with
   # "can't detach from console" and the service never starts
-  (cd "$dir" && perl -MPOSIX -e '$SIG{HUP} = "IGNORE"; POSIX::setsid(); exec @ARGV or die "exec: $!"' "$@" \
-     >> "$VAR/$name.log" 2>&1 < /dev/null &)
+  # redirected as a whole, so that no waiting shell keeps the caller's output open (`start | tail`)
+  (cd "$dir" && exec perl -MPOSIX -e '$SIG{HUP} = "IGNORE"; POSIX::setsid(); exec @ARGV or die "exec: $!"' "$@") \
+     >> "$VAR/$name.log" 2>&1 < /dev/null &
   for _ in $(seq 1 30); do [ -n "$(pid_on "$port")" ] && break; sleep 1; done
   if [ -n "$(pid_on "$port")" ]; then echo "$name started (:$port, log var/$name.log)"
   else echo "$name FAILED to start - see var/$name.log" >&2; fi
+}
+
+check_env() {
+  # started as installed: a plain `uv run` would sync first and bring back what was left out (Gmsh)
+  uv run --no-sync python -c 'import simkivo_api' 2>/dev/null && return
+  echo "Simkivo is not installed in $ROOT: run uv sync there (docs/SETUP.md, 6.1)" >&2
+  exit 1
 }
 
 stop_one() {  # name port: stop the whole session (npm -> node) that serves the port
@@ -58,13 +67,15 @@ status() {
 
 case "${1:-status}" in
   start)
-    [ -f "$VAR/tls/server.crt" ] || "$ROOT/infra/web/gen-tls.sh" "$VAR/tls"
-    start_one api 8000 "$ROOT" uv run simkivo-api
+    [ -n "$(pid_on 8000)" ] || check_env
+    [ "${2:-}" = api ] || [ -f "$VAR/tls/server.crt" ] || "$ROOT/infra/web/gen-tls.sh" "$VAR/tls"
+    start_one api 8000 "$ROOT" uv run --no-sync simkivo-api
+    [ "${2:-}" = api ] && exit
     [ -d "$ROOT/apps/dashboard/.next" ] || (cd "$ROOT/apps/dashboard" && npm run build)
     start_one dashboard 8443 "$ROOT/apps/dashboard" npm start
     status ;;
-  stop) stop_one dashboard 8443; stop_one api 8000 ;;
-  restart) "$0" stop; sleep 1; "$0" start ;;
+  stop) [ "${2:-}" = api ] || stop_one dashboard 8443; stop_one api 8000 ;;
+  restart) "$0" stop "${2:-}"; sleep 1; "$0" start "${2:-}" ;;
   status) status ;;
-  *) echo "usage: $0 start|stop|restart|status" >&2; exit 2 ;;
+  *) echo "usage: $0 start|stop|restart [api] | status" >&2; exit 2 ;;
 esac

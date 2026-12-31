@@ -37,6 +37,7 @@ from simkivo_llm import (
     current_mode,
 )
 from simkivo_llm import create_provider as _create_provider
+from simkivo_model import meshers
 from simkivo_model.products import bench_beam, bench_channel, bench_cylinder
 
 from . import logs
@@ -510,9 +511,14 @@ class Toolbox:
         except KeyError:
             raise ValueError(f"study {study_id!r} not found; use list_studies") from None
 
+    def _require_mesher(self, product: str, options: dict | None, base_run_id: str | None) -> None:
+        PRODUCTS[product].require_mesher(self._resolve(product, None, options, base_run_id)[1])
+
     async def get_product(self, product: str) -> dict:
         p = PRODUCTS[product]
+        missing = {m: why for m in p.meshers if (why := meshers.problem(m))}
         return {"name": p.name, "title": p.title, "solver": p.solver,
+                **({"meshers_not_installed": missing} if missing else {}),
                 "params": _schema_summary(p.params.model_json_schema()),
                 "options": _schema_summary(p.options.model_json_schema()),
                 "kpis": [{"key": k, "unit": u, "better": b} for k, u, b in p.kpi_columns]}
@@ -655,6 +661,7 @@ class Toolbox:
                 raise ValueError(f"study {study.name!r} is a {study.product} study")
         else:
             plan_designs(self.runner.db, self.owner, product, base_run_id, designs, doe)  # fail early
+            self._require_mesher(product, options, base_run_id)
             study = self.studies.create(self.owner, label_prefix, product)
         kind, spec = ("manual", {"designs": designs}) if designs else ("doe", dict(doe or {}))
         return await self.create_trial(kind, {**spec, "base_run_id": base_run_id}, cluster,
@@ -986,6 +993,7 @@ class Toolbox:
             try:
                 params, options = self._resolve(a["product"], a.get("params"), a.get("options"),
                                                 a.get("base_run_id"))
+                PRODUCTS[a["product"]].require_mesher(options)
                 cluster, placement = self._place(a, a["product"])
                 self.runner.require_cluster(self.owner, cluster)
                 self.runner.check_ranks(cluster, a.get("ntasks", 4))
@@ -1004,6 +1012,7 @@ class Toolbox:
                 if call.name == "submit_study":
                     designs = plan_designs(self.runner.db, self.owner, a["product"],
                                            a.get("base_run_id"), a.get("designs"), a.get("doe"))
+                    self._require_mesher(a["product"], a.get("options"), a.get("base_run_id"))
                     patches, study, spec = [p for p, _ in designs], None, {}
                     if a.get("study_id"):
                         study = self._study(a["study_id"])

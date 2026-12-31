@@ -1,6 +1,6 @@
 // Ranking and Pareto fronts over run KPIs, honouring each KPI's direction.
 // Same definitions as the API's simkivo_api/analysis.py.
-import type { Better, Constraint, Product } from "@/lib/api";
+import type { Better, Constraint, LeftOut, Product } from "@/lib/api";
 
 type Kpis = Record<string, unknown>;
 
@@ -69,3 +69,6 @@ export function isImprovement(pct: number, better: Better): boolean | null {
   if (!isObjective(better) || Math.abs(pct) < 0.05) return null;
   return better === "higher" ? pct > 0 : pct < 0;
 }
+
+export const leftOutText = (l: LeftOut): string =>
+  `${l.runs} more ${l.runs === 1 ? "run differs" : "runs differ"} in ${l.differ_in.join(", ")}, which the model does not know: not learnt from.`;

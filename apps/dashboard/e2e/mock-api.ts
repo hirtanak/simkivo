@@ -53,6 +53,8 @@ export class MockApi {
   audit: Json[] = [];
   llmUsage: Json = { month: "2026-12", rows: [], total: { calls: 0, input_tokens: 0, output_tokens: 0, cost_usd: 0 } };
   surrogates: Json[] = [];
+  /** overrides of the screening answer */
+  screening: Json = {};
   calls: { method: string; path: string; body: unknown }[] = [];
   private seq = 0;
 
@@ -75,7 +77,7 @@ export class MockApi {
       trials_count: s.trials.length, trial_seq: Object.fromEntries(s.trials.map((t) => [t.id, t.seq])),
       budget: { max_cost_usd: 100, max_runs: max, custom: !!s.budget, runs: runs.length, spent_usd: 0,
                 committed_usd: 0, remaining_usd: 100, core_hours: done.length * 0.02 },
-      unassigned_runs: 0, created_at: NOW, updated_at: NOW, owner_id: s.owner_id ?? "tester", role: s.role ?? "owner",
+      conditions: detail ? s.conditions ?? [] : undefined, unassigned_runs: 0, created_at: NOW, updated_at: NOW, owner_id: s.owner_id ?? "tester", role: s.role ?? "owner",
       trials: detail ? s.trials.map((t) => ({ ...t, ...counts(runs.filter((r) => r.trial_id === t.id)) })) : undefined };
   }
 
@@ -291,8 +293,11 @@ export class MockApi {
       if (g[3] === "/screen") {
         const ts = [1.5, 1.7, 1.9, 2.1];
         const sample = Array.from({ length: 50 }, (_, i) => 1.4 + 0.8 * i / 49);
-        return ok({ surrogate_id: sg.id, n: body.n, predict_ms: 12.5, objectives: sg.objectives, inputs: sg.inputs,
-          outputs: sg.outputs, designs: ts.map(predict), front_size: 20000,
+        const cons = (this.studies.find((x) => x.id === sg.study_id)?.constraints ?? []) as { kpi: string }[];
+        const known = cons.filter((c) => (sg.outputs as string[]).includes(c.kpi));
+        return ok({ status: "ok", all_checked: true, can_check: true, ...this.screening, study_objectives: null, constraints: known, unchecked_constraints: cons.filter((c) => !known.includes(c)),
+          feasible_designs: known.length ? 1234 : null, training_conditions: [], surrogate_id: sg.id, n: body.n, predict_ms: 12.5, objectives: sg.objectives, inputs: sg.inputs,
+          outputs: sg.outputs, designs: ts.map((t) => ({ ...predict(t), ...(known.length ? { feasible_p: 0.9 } : {}) })), front_size: 20000,
           sample: { params: sample.map((t) => [t]), outputs: sample.map((t) => Object.values(predict(t).pred).map((v) => v[0])) },
           sensitivity: { max_crush_mm: { thickness: 1 }, peak_force_kN: { thickness: 0.98 } } });
       }
@@ -337,7 +342,7 @@ export class MockApi {
       const max = (s.budget as { max_runs?: number } | null)?.max_runs ?? this.maxRuns;
       const problems = runsNow + n > max ? [`${runsNow} runs + ${n} new would exceed the study's limit of ${max} runs`] : [];
       if (g[2] && body.kind === "surrogate") {
-        return ok({ designs, spec: { ...spec, surrogate_kind: "gp", training_runs: 6,
+        return ok({ designs, plan_id: "plan-1", conditions: { element_size_mm: 5, mesher: "gmsh" }, spec: { ...spec, surrogate_kind: "gp", training_runs: 6,
           objectives: ["max_crush_mm", "peak_force_kN"],
           predictions: designs.map(() => ({ max_crush_mm: [70, 3], peak_force_kN: [170, 5], extrapolated: false })) },
           estimate: { runs: n, core_hours: n * 0.02, cost_usd: null, basis: "median", priced: false, ok: true, problems: [],

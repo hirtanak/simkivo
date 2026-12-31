@@ -7,7 +7,7 @@ import LineChart from "@/components/LineChart";
 import { api, useJson, type Better, type Product, type Run } from "@/lib/api";
 import { chartsFor, type SeriesData } from "@/lib/charts";
 import { fmt, kpiLabel, SERIES } from "@/lib/format";
-import { isImprovement } from "@/lib/study";
+import { comparable, constraintText, isImprovement } from "@/lib/study";
 
 export default function CompareView() {
   const ids = (useSearchParams().get("ids") ?? "").split(",").filter(Boolean).slice(0, 8);
@@ -59,13 +59,16 @@ export default function CompareView() {
   const entries = runs.map((r, i) => ({ id: r.id, name: r.label, color: SERIES[i], data: series[r.id] ?? null }));
   const charts = chartsFor(productName, entries);
   const base = runs[0];
+  // a run that was cut short (or failed) is no reference
+  const baseValid = base.state === "COMPLETED" && (!product || comparable(base, product));
 
   return (
     <div className="stack">
       <div className="page-head">
         <div>
           <h1>Compare {product?.title ?? productName}</h1>
-          <span className="muted">Baseline: {base.label}. Deltas are relative to the baseline.
+          <span className="muted">Baseline: {base.label}. {baseValid ? "Deltas are relative to the baseline."
+            : `No deltas: the baseline did not complete${product?.valid_when.length ? ` or does not meet ${product.valid_when.map(constraintText).join(", ")}` : ""}.`}
             {missing > 0 && ` ${missing} run(s) not found were skipped.`}</span>
         </div>
       </div>
@@ -87,7 +90,7 @@ export default function CompareView() {
           </thead>
           <tbody>
             {(product?.kpi_columns ?? []).map((c) => {
-              const b = base.kpis?.[c.key];
+              const b = baseValid ? base.kpis?.[c.key] : undefined;
               return (
                 <tr key={c.key}>
                   <td className="secondary">{kpiLabel(c.key)}{c.unit && ` (${c.unit})`}</td>

@@ -99,6 +99,9 @@ class Product:
     # study's constraints; a missing KPI does not): other runs are never ranked, in a front or
     # training data
     valid_when: list[dict] = field(default_factory=list)
+    # options -> what runs must share for their KPIs to be compared or learnt from together (load,
+    # mesh, solver run); None: options are not told apart (e.g. a study varies them)
+    condition: Callable[[dict], dict] | None = None
     # 3D views for the viewer: (results dir, options) -> {view name: mesh json}
     meshes: Callable[[Path, dict], dict[str, dict]] | None = None
     # the full-resolution surface field kept for field surrogates (results/field.npz):
@@ -215,6 +218,11 @@ def _crash_condition(options: dict) -> dict:
     if o["mesher"] == "gmsh":
         del o["mesher"]
     return o
+
+
+def _speed_condition(options: dict) -> dict:
+    """Road vehicles: the air speed is the load case; iterations only control the convergence."""
+    return {"velocity_ms": options.get("velocity_ms")}
 
 
 def _crash_problem(options: dict) -> str:
@@ -626,6 +634,7 @@ PRODUCTS: dict[str, Product] = {
         # are those so far, and look better the earlier it ends. How much energy the tube must absorb is a requirement
         # of the design: a constraint of the study (energy_absorption_ratio, residual_energy_ratio)
         valid_when=[{"kpi": "final_impactor_velocity_ms", "op": "<=", "value": 0.0}],
+        condition=_crash_condition,
     ),
     "ahmed": Product(
         name="ahmed", title="Ahmed body (external aero)", solver="openfoam",
@@ -634,7 +643,7 @@ PRODUCTS: dict[str, Product] = {
         kpis=_aero_kpis, series=_aero_series, meshes=_aero_meshes,
         kpi_columns=[("Cd", "", "lower"), ("Cl", "", "lower"), ("cells", "", "none"),
                      ("iterations", "", "none")],
-        objectives=["Cd", "Cl"],
+        objectives=["Cd", "Cl"], condition=_speed_condition,
         progress_cmd=_STEADY_PROGRESS, progress=_steady_progress,
     ),
     "motorbike_screen": Product(
@@ -645,7 +654,7 @@ PRODUCTS: dict[str, Product] = {
         field_parts=_screen_parts,
         kpi_columns=[("Cd", "", "lower"), ("Cl", "", "lower"), ("Cd_screen", "", "lower"),
                      ("Cd_helmet", "", "lower"), ("Cd_rider", "", "lower"), ("cells", "", "none")],
-        objectives=["Cd", "Cd_helmet"],
+        objectives=["Cd", "Cd_helmet"], condition=_speed_condition,
         progress_cmd=_STEADY_PROGRESS, progress=_steady_progress,
     ),
     "motorbike_les": Product(

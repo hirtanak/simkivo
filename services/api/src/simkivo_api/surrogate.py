@@ -35,9 +35,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from scipy.stats import norm
 from sqlalchemy import select
 
 from .analysis import _num
+from .conditions import background, describe, split, split_params
 from .db import Database, Run, Study, Surrogate
 from .products import PRODUCTS
 from .suggest import GP, MIN_GAP
@@ -49,6 +51,7 @@ log = logging.getLogger(__name__)
 
 KINDS = ("gp", "nn", "field-pod", "field-nn")  # field-*: surface fields (field_models.py)
 MAX_OUTPUTS = 8
+MAX_CHECKS = 500  # shapes validated per screening pass
 MAX_SCREEN = 100_000
 SAMPLE = 600  # screened designs returned for plotting
 FOLDS = 5
@@ -270,6 +273,11 @@ def metrics(actual: np.ndarray, pred: np.ndarray, outputs: list[str]) -> dict[st
     return out
 
 
+def _scaled(runs: list[Run], inputs: list[str], ranges: dict) -> list[list[float]]:
+    """The runs' inputs, scaled to [0, 1] in the ranges."""
+    return [[(r.params[k] - ranges[k][0]) / ((ranges[k][1] - ranges[k][0]) or 1.0) for k in inputs] for r in runs]
+
+
 def trust(xs: np.ndarray, x_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """(novelty, extrapolated) per point: novelty = distance to the nearest training run in
     typical spacings between training runs; extrapolated = outside the trained bounds or far."""
@@ -283,6 +291,25 @@ def trust(xs: np.ndarray, x_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
                               for i in range(0, len(xs), 5000)]) / max(spacing, 1e-9)
     outside = ((xs < x_train.min(0) - OUTSIDE) | (xs > x_train.max(0) + OUTSIDE)).any(1)
     return novelty, outside | (novelty > FAR)
+
+
+def constraint_probability(mean: np.ndarray, sd: np.ndarray, cons: list[dict]) -> tuple[np.ndarray, np.ndarray]:
+    """Per design (rows; one column per constraint): the probability that all constraints hold, and
+    how far the prediction is outside them (shares of the limits). Limits of one KPI share its
+    distribution (an interval); different KPIs are taken as independent."""
+    prob, broken = np.ones(len(mean)), np.zeros(len(mean))
+    for kpi in dict.fromkeys(c["kpi"] for c in cons):
+        js = [j for j, c in enumerate(cons) if c["kpi"] == kpi]
+        m, s = mean[:, js[0]], sd[:, js[0]]
+        lo = max((cons[j]["value"] for j in js if cons[j]["op"] == ">="), default=-np.inf)
+        hi = min((cons[j]["value"] for j in js if cons[j]["op"] == "<="), default=np.inf)
+        safe = np.where(s > 0, s, 1.0)
+        p = np.where(s > 0, norm.cdf((hi - m) / safe) - norm.cdf((lo - m) / safe), (m >= lo) & (m <= hi))
+        prob *= np.maximum(p, 0.0)
+        for limit, out in ((lo, lo - m), (hi, m - hi)):
+            if np.isfinite(limit):
+                broken += np.maximum(out, 0) / (abs(limit) or 1.0)
+    return prob, broken
 
 
 def pareto_front(f: np.ndarray) -> list[int]:
@@ -401,7 +428,9 @@ class Surrogates:
             sg = Surrogate(study_id=study_id, owner_id=user, kind=kind, status="training",
                            inputs=keys, ranges=ranges, outputs=outputs, objectives=objs,
                            training_run_ids=[r.id for r in done], metrics={}, cv={},
-                           worker=worker, device="")
+                           worker=worker, device="", trained_on={
+                               **self._shared(done, keys), "x": _scaled(done, keys, ranges),
+                               "left_out": self.studies.left_out(st, keys, done)})
             s.add(sg)
             s.commit()
             s.refresh(sg)
@@ -453,6 +482,32 @@ class Surrogates:
             log.warning("surrogate %s failed: %s", sid, e)
             self._update(sid, status="failed", error=str(e)[:2000], finished_at=_now())
 
+    def training_runs(self, sg: Surrogate) -> list[Run]:
+        """The runs it learnt from that still exist, oldest first."""
+        runs = [r for i in sg.training_run_ids if (r := self.db.get(i)) is not None]
+        return sorted(runs, key=lambda r: r.created_at)
+
+    @staticmethod
+    def _shared(runs: list[Run], inputs: list[str]) -> dict:
+        return {"options": runs[-1].options, "fixed": background(runs, inputs)[0]}
+
+    def trained_on(self, sg: Surrogate) -> dict | None:
+        """The options and other parameters of its training runs ({options, fixed, ...}); None:
+        they differ in their conditions or in parameters that are no inputs, or it is not known any more."""
+        if sg.trained_on:
+            return sg.trained_on
+        runs = self.training_runs(sg)
+        if not runs or len(runs) < len(sg.training_run_ids) or len(split(runs)) > 1 \
+                or len(split_params(runs, sg.inputs)) > 1:
+            return None
+        return self._shared(runs, sg.inputs)
+
+    def screen_objectives(self, st: Study, sg: Surrogate) -> list[str]:
+        """What designs are picked by: the study's objectives where the model knows them all, else
+        those it was trained for."""
+        objs = self.studies.objectives(st)
+        return objs if objs and all(o in sg.outputs for o in objs) else list(sg.objectives)
+
     # use ------------------------------------------------------------------------------------
 
     def model(self, sg: Surrogate) -> GPModel | NNModel:
@@ -469,9 +524,14 @@ class Surrogates:
             return self._cache[sg.id]
 
     def _x_train(self, sg: Surrogate) -> np.ndarray:
-        runs = {r.id: r for r in self.db.list(None, study_id=sg.study_id, limit=5000)}
-        return np.array([[(runs[i].params[k] - sg.ranges[k][0]) / ((sg.ranges[k][1] - sg.ranges[k][0]) or 1.0)
-                          for k in sg.inputs] for i in sg.training_run_ids if i in runs])
+        x = (sg.trained_on or {}).get("x")
+        if not x:  # made before they were kept
+            runs = {r.id: r for r in self.db.list(None, study_id=sg.study_id, limit=5000)}
+            x = _scaled([runs[i] for i in sg.training_run_ids if i in runs], sg.inputs, sg.ranges)
+        if not x:
+            raise ValueError("the surrogate's training runs no longer exist, so it is not known where its "
+                             "predictions hold: train a new surrogate")
+        return np.array(x, float)
 
     def trust_of(self, sg: Surrogate, xs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(novelty, extrapolated) of scaled designs against the surrogate's training runs."""
@@ -502,7 +562,9 @@ class Surrogates:
     def screen(self, user: str, study_id: str, sid: str, n: int = 20000, seed: int = 1, top: int = 10,
                valid: Callable[[dict], bool] | None = None) -> dict:
         """Predict n random designs inside the trained ranges and pick the best `top` (spread along
-        the predicted Pareto front for two objectives; not closer than MIN_GAP to each other)."""
+        the predicted Pareto front for two objectives; not closer than MIN_GAP to each other), by
+        the study's objectives and among designs that probably (feasible_p >= 0.5) meet its
+        constraints; while none does, those that come closest to it."""
         sg = self.get(user, study_id, sid)
         if not 1 <= n <= MAX_SCREEN:
             raise ValueError(f"n must be between 1 and {MAX_SCREEN}")
@@ -515,43 +577,82 @@ class Surrogates:
         mean, sd = model.predict(xs)
         ms = (time.perf_counter() - t0) * 1000
         novelty, extra = trust(xs, self._x_train(sg))
-        better = PRODUCTS[self.studies.get(user, study_id).product].better
-        objs = sg.objectives  # none: nothing to pick, but the sample and sensitivities still help
+        st = self.studies.get(user, study_id)
+        better = PRODUCTS[st.product].better
+        cons = self.studies.constraints(st)
+        known = [c for c in cons if c["kpi"] in sg.outputs]
+        cols = [sg.outputs.index(c["kpi"]) for c in known]
+        prob, broken = constraint_probability(mean[:, cols], sd[:, cols], known)
+        trusted = ~np.asarray(extra, bool)  # designs beyond the training runs are never picked
+        among = np.flatnonzero(trusted & (prob >= 0.5))
+        objs = self.screen_objectives(st, sg)  # none: nothing to pick, but the sample and sensitivities still help
         f = mean[:, [sg.outputs.index(o) for o in objs]] * np.array(
             [1.0 if better[o] == "lower" else -1.0 for o in objs])  # minimised
         if len(objs) == 2:
-            front = pareto_front(f)
+            front = [int(among[i]) for i in pareto_front(f[among])]
             # evenly along the front first; denser points of it, then the rest, stand in for
             # designs that are invalid or too close to one already chosen
             order = list(dict.fromkeys(front[round(i)] for k in (top, 4 * top)
                                        for i in np.linspace(0, len(front) - 1, min(len(front), k))))
             seen = set(order)
-            order += [i for i in np.argsort(f[:, 0]) if i not in seen]
+            order += [i for i in among[np.argsort(f[among, 0])] if i not in seen]
         else:
-            front, order = [], list(np.argsort(f[:, 0])) if objs else []
+            front, order = [], list(among[np.argsort(f[among, 0])]) if objs else []
         lo = np.array([sg.ranges[k][0] for k in sg.inputs])
         span = np.array([sg.ranges[k][1] - sg.ranges[k][0] for k in sg.inputs])
 
         def params(i: int) -> dict:
             return {k: round(float(v), 4) for k, v in zip(sg.inputs, lo + xs[i] * span, strict=True)}
 
-        chosen: list[int] = []
-        checked = 0
-        for i in order:
-            if len(chosen) >= top or checked >= 500:
-                break
-            if extra[i] or any(np.linalg.norm(xs[i] - xs[j]) < MIN_GAP for j in chosen):
-                continue
-            checked += 1
-            if valid is None or valid(params(i)):
-                chosen.append(int(i))
+        trained = self.trained_on(sg)
+        fixed = trained["fixed"] if trained else {}
+
+        def pick_from(order: list[int]) -> tuple[list[int], bool]:
+            """The first `top` valid designs that are not too close; whether all could be looked at."""
+            chosen: list[int] = []
+            checked = 0
+            for i in order:
+                if len(chosen) >= top:
+                    break
+                if any(np.linalg.norm(xs[i] - xs[j]) < MIN_GAP for j in chosen):
+                    continue
+                if checked >= MAX_CHECKS:
+                    return chosen, False
+                checked += 1
+                if valid is None or valid({**fixed, **params(i)}):
+                    chosen.append(int(i))
+            return chosen, True
+
+        chosen, complete = pick_from(order)
+        status = "ok"
+        if objs and not chosen:
+            if known:  # no valid design probably meets the constraints: the closest valid ones
+                # by their predicted means, the more probable first where those are alike
+                rest = np.flatnonzero(trusted & (prob < 0.5))
+                chosen, complete2 = pick_from(list(rest[np.lexsort((-prob[rest], broken[rest]))]))
+                complete = complete and complete2
+            status = "closest" if chosen else "none_valid" if complete else "check_limit"
         pick = rng.choice(n, min(n, SAMPLE), replace=False)
         return {
             "surrogate_id": sg.id, "n": n, "predict_ms": round(ms, 1), "objectives": objs,
+            # ok | closest (none meets the constraints) | none_valid (every design lies outside the
+            # trained data or is no valid shape) | check_limit (stopped after MAX_CHECKS shapes)
+            "status": status,
+            # false: shapes were left unchecked (MAX_CHECKS), so a better valid design may exist
+            "all_checked": complete,
+            # whether a trial may check its designs: its training conditions are known and one
+            "can_check": trained is not None,
+            # set when the model lacks one of the study's objectives (train again to use them)
+            "study_objectives": want if (want := self.studies.objectives(st)) != objs else None,
+            "constraints": known, "unchecked_constraints": [c for c in cons if c not in known],
+            "feasible_designs": len(among) if known else None,
+            "training_conditions": [{"label": c["label"], "runs": len(c["run_ids"])}
+                                    for c in describe(self.training_runs(sg))],
             "inputs": sg.inputs, "outputs": sg.outputs,
             "designs": [{"params": params(i),
                          "pred": {k: [float(mean[i, j]), float(sd[i, j])] for j, k in enumerate(sg.outputs)},
-                         "novelty": round(float(novelty[i]), 3), "extrapolated": bool(extra[i])}
+                         "novelty": round(float(novelty[i]), 3), "extrapolated": bool(extra[i]),
+                         **({"feasible_p": round(float(prob[i]), 3)} if known else {})}
                         for i in chosen],
             "front_size": len(front),
             "sample": {"params": np.round(lo + xs[pick] * span, 6).tolist(),
@@ -569,7 +670,8 @@ class Surrogates:
             runs = self.db.list(None, study_id=sg.study_id, trial_id=t.id, limit=500)
             for i, patch in enumerate(t.spec.get("designs") or []):
                 run = next((r for r in runs if all(
-                    isinstance(r.params.get(k), (int, float)) and abs(r.params[k] - v) <= 1e-9 * max(1, abs(v))
+                    abs(r.params[k] - v) <= 1e-9 * max(1, abs(v))
+                    if isinstance(v, (int, float)) and isinstance(r.params.get(k), (int, float)) else r.params.get(k) == v
                     for k, v in patch.items())), None)
                 preds = t.spec.get("predictions") or []
                 pred = preds[i] if i < len(preds) else {}

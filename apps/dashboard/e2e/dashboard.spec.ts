@@ -402,6 +402,48 @@ test("studies: a failed run and one that ended before the impactor stopped are n
   expect(errors).toEqual([]);
 });
 
+test("studies: runs under different conditions are ranked apart", async ({ page }) => {
+  const api = new MockApi();
+  api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null, trials: [],
+                     conditions: [{ id: "a", label: "element_size_mm=5", run_ids: ["r1", "r2"] }, { id: "b", label: "element_size_mm=2", run_ids: ["r3"] }] });
+  const kpis = (crush: number) => ({ ...run("x", "x").kpis, max_crush_mm: crush });
+  api.runs.push(run("r1", "Box D01", { study_id: "s1", kpis: kpis(32) }), run("r2", "Box D02", { study_id: "s1", kpis: kpis(38) }),
+                run("r3", "Box fine", { study_id: "s1", kpis: kpis(30) }));
+  const errors = await open(page, api, "/studies?id=s1");
+  await expect(page.locator(".tile").first()).toContainText("Box D01");  // not the fine run, though its crush is less
+  await page.getByLabel("Conditions").selectOption({ label: "element_size_mm=2 (1)" });
+  await expect(page.locator(".tile").first()).toContainText("Box fine");
+  expect(errors).toEqual([]);
+});
+
+test("studies: a baseline under other conditions is neither ranked nor compared with", async ({ page }) => {
+  const api = new MockApi();
+  api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null, trials: [], baseline_run_id: "r0",
+                     conditions: [{ id: "b", label: "element_size_mm=2", run_ids: ["r1", "r2"] }, { id: "a", label: "element_size_mm=5", run_ids: ["r0"] }] });
+  const kpis = (crush: number) => ({ ...run("x", "x").kpis, max_crush_mm: crush });
+  api.runs.push(run("r0", "Stock", { study_id: "s1", kpis: kpis(20) }), run("r1", "Box D01", { study_id: "s1", kpis: kpis(32) }),
+                run("r2", "Box D02", { study_id: "s1", kpis: kpis(38) }));
+  const errors = await open(page, api, "/studies?id=s1");
+  await expect(page.locator(".tile").first()).toContainText("Box D01");
+  await expect(page.getByText("the baseline Stock was computed under other conditions (element_size_mm=5): not compared")).toBeVisible();
+  await expect(page.getByLabel("Conditions")).toHaveCount(0);  // the designs share theirs
+  expect(errors).toEqual([]);
+});
+
+test("studies: a baseline that ended before the impactor stopped is no reference", async ({ page }) => {
+  const api = new MockApi();
+  api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null, trials: [], baseline_run_id: "r0",
+                     conditions: [{ id: "b", label: "", run_ids: ["r0", "r1", "r2"] }] });
+  const kpis = (crush: number, v = -1.1) => ({ ...run("x", "x").kpis, max_crush_mm: crush, final_impactor_velocity_ms: v });
+  api.runs.push(run("r0", "Stock", { study_id: "s1", kpis: kpis(20, 3) }), run("r1", "Box D01", { study_id: "s1", kpis: kpis(32) }),
+                run("r2", "Box D02", { study_id: "s1", kpis: kpis(38) }));
+  const errors = await open(page, api, "/studies?id=s1");
+  await expect(page.locator(".tile").first()).toContainText("Box D01");
+  await expect(page.getByText("the baseline Stock cannot be compared with (needs final_impactor_velocity_ms ≤ 0)")).toBeVisible();
+  await expect(page.locator(".tile").first()).not.toContainText("%");
+  expect(errors).toEqual([]);
+});
+
 test("login: single sign-on button keeps where to go back, and shows why a sign-on failed", async ({ page }) => {
   const api = new MockApi();
   api.authConfig = { password: true, oidc: { name: "Lab login" } };
@@ -522,6 +564,21 @@ test("chat: an MCP client's request waits for approval, with no composer", async
   expect(errors).toEqual([]);
 });
 
+test("chat: the approval of a trial says the conditions it runs under", async ({ page }) => {
+  const api = new MockApi();
+  const call = { id: "x1", name: "create_trial", arguments: { kind: "suggest", cluster: "dev-slurm", spec: { q: 1 } } };
+  api.chats.push({ id: "c8", title: "Next", model: "qwen3.5:35b", provider: "ollama", status: "waiting_approval",
+    owner_id: "tester", study_id: null, usage: {}, updated_at: "2026-12-01T10:00:00+00:00",
+    messages: [{ id: "m1", role: "assistant", content: "", tool_calls: [call] }],
+    pending: { calls: [call], preview: { action: "Add trial", label: "Box", study: "Box", product: "crashbox", cluster: "dev-slurm",
+      ntasks: 4, count: 1, designs: [{ thickness: 1.8 }], plan_id: "p1", ignored_params: ["beads"],
+      conditions: { element_size_mm: 2, mesher: "gmsh" } } } });
+  const errors = await open(page, api, "/chat?id=c8");
+  await expect(page.getByText("element_size_mm = 2, mesher = gmsh")).toBeVisible();
+  await expect(page.getByText("The earlier runs also differ in beads: their most frequent combination is used.")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("tokens: a new token is shown once, with the MCP settings; revoking asks first", async ({ page }) => {
   const api = new MockApi();
   const errors = await open(page, api, "/");
@@ -590,11 +647,29 @@ test("studies: train a surrogate, read its accuracy, screen designs and check tw
   await expect(page.getByRole("columnheader", { name: "max_crush_mm (predicted)" })).toBeVisible();
   await page.getByRole("button", { name: "Submit 2 runs" }).click();
   const sub = api.calls.find((c) => c.method === "POST" && c.path === "/studies/s1/trials")!;
-  expect(sub.body).toMatchObject({ kind: "surrogate", spec: { designs: [{ thickness: 1.5 }, { thickness: 1.7 }] } });
+  expect(sub.body).toMatchObject({ kind: "surrogate", plan_id: "plan-1", spec: { designs: [{ thickness: 1.5 }, { thickness: 1.7 }] } });
   // back on the surrogate: predicted next to computed
   await page.getByRole("tab", { name: "Surrogate" }).click();
   await expect(page.getByRole("heading", { name: "Checked with the solver" })).toBeVisible();
   await expect(page.getByText("2 of 2 designs computed.")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("studies: screening says how the study's constraints are predicted", async ({ page }) => {
+  const api = new MockApi();
+  api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null, trials: [],
+    constraints: [{ kpi: "peak_force_kN", op: "<=", value: 200 }, { kpi: "absorbed_energy_J", op: ">=", value: 2400 }] });
+  api.runs = [1.5, 1.7, 1.9].map((t, i) => run(`r${i}`, `Box D0${i + 1}`, { study_id: "s1", params: { ...run("x", "x").params, thickness: t } }));
+  const errors = await open(page, api, "/studies?id=s1");
+  await page.getByRole("tab", { name: "Surrogate" }).click();
+  await page.getByRole("button", { name: "Train on completed runs" }).click();
+  await page.getByRole("button", { name: "Screen" }).click();
+  await expect(page.getByText("1,234 probably meet peak_force_kN ≤ 200; the best are picked among them.")).toBeVisible();
+  await expect(page.getByText("The model does not predict absorbed_energy_J")).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "P(meets the checked constraints)" })).toBeVisible();
+  api.screening = { status: "closest", all_checked: false };  // stopped before every shape was looked at
+  await page.getByRole("button", { name: "Screen" }).click();
+  await expect(page.getByText("no valid new design was found among those checked (the check stopped at its limit), so the closest are shown")).toBeVisible();
   expect(errors).toEqual([]);
 });
 

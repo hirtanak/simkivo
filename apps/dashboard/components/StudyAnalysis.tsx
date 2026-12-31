@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import ScatterChart, { type ScatterGroup, type ScatterPoint } from "@/components/ScatterChart";
-import { TERMINAL, type Constraint, type Product, type Run } from "@/lib/api";
+import { TERMINAL, type Condition, type Constraint, type Product, type Run } from "@/lib/api";
 import { fmt, kpiLabel } from "@/lib/format";
 import { betterOf, changePct, comparable, constraintText, feasible, isImprovement, isObjective, num, objectiveKeys, pareto, rank, violations } from "@/lib/study";
 
@@ -19,12 +19,14 @@ const GROUPS: ScatterGroup[] = [
 /** Scatter / Pareto, sensitivity and ranking for a set of runs of one product.
  *  `objectives` (most important first) set the initial axes and ranking; with `constraints`
  *  only the designs that meet them can be best or Pareto-optimal. */
-export default function StudyAnalysis({ product, runs, baselineId, objectives, constraints = [], trialLabel }: {
+export default function StudyAnalysis({ product, runs, baselineId, objectives, constraints = [], conditions = [], trialLabel }: {
   product: Product;
   runs: Run[];
   baselineId: string | null;
   objectives: string[];
   constraints?: Constraint[];
+  /** runs computed under different conditions: only those of one are compared at a time */
+  conditions?: Condition[];
   /** short trial name per run (e.g. "T2"), shown in the ranking */
   trialLabel?: (r: Run) => string | undefined;
 }) {
@@ -38,18 +40,30 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
   const [xKey, setXKey] = useState(first);
   const [yKey, setYKey] = useState(second);
   const [rankKey, setRankKey] = useState(first);
+  const [condition, setCondition] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
 
   const isBaseline = (r: Run) => (baselineId ? r.id === baselineId
     : r.params?.stock === true || /\bbaseline\b/i.test(r.label));
   const completed = runs.filter((r) => r.state === "COMPLETED");
-  const done = completed.filter((r) => comparable(r, product));
-  const unranked = completed.length - done.length;
+  const valid = completed.filter((r) => comparable(r, product));
+  const unranked = completed.length - valid.length;
+  // as in the API: the condition most designs in view were computed under, unless one is chosen
+  const inView = conditions.map((c) => {
+    const ids = new Set(c.run_ids);
+    return { id: c.id, label: c.label, ids, n: valid.filter((r) => ids.has(r.id) && !isBaseline(r)).length };
+  }).filter((c) => c.n > 0).sort((a, b) => b.n - a.n);
+  const group = inView.find((c) => c.id === condition) ?? inView[0] ?? null;
+  const done = valid.filter((r) => !group || group.ids.has(r.id));
   const pending = runs.filter((r) => !TERMINAL.includes(r.state));
   const failed = runs.filter((r) => TERMINAL.includes(r.state) && r.state !== "COMPLETED");
   const numericParams = Object.entries(product.params_schema.properties ?? {})
     .filter(([, s]) => s.type === "number").map(([k]) => k);
-  const base = completed.find(isBaseline);
+  const anyBase = completed.find(isBaseline);
+  // a baseline computed under other conditions is no reference for these designs
+  const baseValid = !!anyBase && comparable(anyBase, product);
+  const base = anyBase && baseValid && (!group || group.ids.has(anyBase.id)) ? anyBase : undefined;
+  const labelOf = (r: Run) => { const l = conditions.find((c) => c.run_ids.includes(r.id))?.label; return l ? ` (${l})` : ""; };
   const designs = done.filter((r) => !isBaseline(r));
   const ok = (r: Run) => feasible(r.kpis, constraints);
   const candidates = designs.filter(ok);
@@ -97,13 +111,23 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
           {failed.length ? `, ${failed.length} failed` : ""}
           {unranked > 0 && ` · ${unranked} not ranked (needs ${product.valid_when.map(constraintText).join(", ")})`}
           {constraints.length > 0 && ` · ${candidates.length} of ${designs.length} designs meet ${constraints.map(constraintText).join(", ")}`}
-          {base ? ` · baseline: ${base.label}` : " · no completed baseline"}
+          {base ? ` · baseline: ${base.label}` : anyBase && !baseValid ? ` · the baseline ${anyBase.label} cannot be compared with (needs ${product.valid_when.map(constraintText).join(", ")})`
+            : anyBase ? ` · the baseline ${anyBase.label} was computed under other conditions${labelOf(anyBase)}: not compared` : " · no completed baseline"}
         </span>
         <button className="primary" disabled={selected.length < 2}
                 onClick={() => router.push(`/compare?ids=${selected.join(",")}`)}>
           Compare selected {selected.length ? `(${selected.length})` : ""}
         </button>
       </div>
+
+      {group && inView.length > 1 && (
+        <label className="row secondary" style={{ gap: 6 }}>Computed with
+          <select value={group.id} onChange={(e) => setCondition(e.target.value)} aria-label="Conditions">
+            {inView.map((c) => <option key={c.id} value={c.id}>{c.label} ({c.n})</option>)}
+          </select>
+          <span className="muted" style={{ fontSize: 12 }}>Runs under other conditions are not compared with these.</span>
+        </label>
+      )}
 
       {best && (
         <div className="tiles">

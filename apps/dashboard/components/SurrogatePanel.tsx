@@ -7,6 +7,7 @@ import TrialForm from "@/components/TrialForm";
 import { api, type Prediction, type Product, type Run, type Screen, type Study, type Surrogate, type Trial } from "@/lib/api";
 import { pollWhileVisible } from "@/lib/events";
 import { ago, fmt, kpiLabel } from "@/lib/format";
+import { constraintText, leftOutText } from "@/lib/study";
 
 const KIND_LABEL = { gp: "Gaussian process", nn: "Neural-network ensemble",
   "field-pod": "Surface field: POD + GP", "field-nn": "Surface field: neural (GPU)" } as const;
@@ -128,6 +129,7 @@ function Accuracy({ sg, runs }: { sg: Surrogate; runs: Run[] }) {
         Cross-validation: each of the {sg.training_run_ids.length} runs is predicted by a model that did not see it.
         R² near 1 and a small error mean the surrogate reproduces unseen runs; &quot;poor&quot; means do not rely on it;
         &quot;flat&quot; means the KPI hardly varies in this study.
+        {sg.trained_on?.left_out && ` ${leftOutText(sg.trained_on.left_out)}`}
       </span>
       <div className="table-wrap">
         <table className="data" style={{ width: "auto" }}>
@@ -283,7 +285,15 @@ function ScreenCard({ sg, base, study, product, runs, trials, canEdit, onTrial }
             {res.n.toLocaleString()} random designs inside the trained ranges predicted in {fmt(res.predict_ms)} ms
             {objs.length === 2 ? ` · ${res.front_size.toLocaleString()} on the predicted Pareto front` : ""}.
             Designs far from the training runs are left out.
+            {res.feasible_designs != null && ` ${res.feasible_designs.toLocaleString()} probably meet ${res.constraints.map(constraintText).join(", ")}${res.status === "ok" ? "; the best are picked among them" : res.status === "closest" ? (res.all_checked ? "; none is a valid new design, so the closest are shown"
+                    : "; no valid new design was found among those checked (the check stopped at its limit), so the closest are shown") : ""}.`}
           </span>
+          {res.unchecked_constraints.length > 0 && (
+            <p className="error" style={{ margin: 0 }}>The model does not predict {res.unchecked_constraints.map((c) => c.kpi).join(", ")}: {res.unchecked_constraints.map(constraintText).join(", ")} is not checked. Train a new surrogate.</p>)}
+          {res.study_objectives && (
+            <p className="error" style={{ margin: 0 }}>Picked by the objectives the model was trained for ({objs.map((o) => kpiLabel(o)).join(", ")}), not the study&apos;s ({res.study_objectives.map((o) => kpiLabel(o)).join(", ")}). Train a new surrogate.</p>)}
+          {res.training_conditions.length > 1 && (
+            <p className="error" style={{ margin: 0 }}>Trained on runs under different conditions ({res.training_conditions.map((c) => `${c.runs} with ${c.label}`).join("; ")}). Train a new surrogate.</p>)}
           {axes && <ScatterChart title="Predicted designs" xLabel={axes[0]} yLabel={axes[2]} points={points} groups={groups} height={320} />}
           <div className="stack" style={{ gap: 4 }}>
             <span className="secondary" style={{ fontSize: 13 }}>Sensitivity (share of the predicted variation each parameter explains)</span>
@@ -305,7 +315,8 @@ function ScreenCard({ sg, base, study, product, runs, trials, canEdit, onTrial }
             <div className="table-wrap">
               <table className="data">
                 <thead><tr><th /><th>#</th>{res.inputs.map((k) => <th key={k} className="num">{k}</th>)}
-                  {(objs.length ? objs : res.outputs.slice(0, 2)).map((o) => <th key={o} className="num" title="mean ± standard deviation">{kpiLabel(o)} (predicted)</th>)}</tr></thead>
+                  {(objs.length ? objs : res.outputs.slice(0, 2)).map((o) => <th key={o} className="num" title="mean ± standard deviation">{kpiLabel(o)} (predicted)</th>)}
+                  {res.feasible_designs != null && <th className="num" title="predicted probability that the design meets the study's constraints">{res.unchecked_constraints.length ? "P(meets the checked constraints)" : "P(meets constraints)"}</th>}</tr></thead>
                 <tbody>
                   {res.designs.map((d, i) => (
                     <tr key={i}>
@@ -314,13 +325,16 @@ function ScreenCard({ sg, base, study, product, runs, trials, canEdit, onTrial }
                       <td>S{i + 1}</td>
                       {res.inputs.map((k) => <td key={k} className="num">{fmt(d.params[k])}</td>)}
                       {(objs.length ? objs : res.outputs.slice(0, 2)).map((o) => <td key={o} className="num">{fmt(d.pred[o][0])} ± {fmt(d.pred[o][1])}</td>)}
+                      {res.feasible_designs != null && <td className="num">{Math.round((d.feasible_p ?? 0) * 100)} %</td>}
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          ) : <p className="muted">{objs.length ? "No valid design found inside the trained data." : "Set the study's objectives to pick the best designs."}</p>}
-          {canEdit && chosen.length > 0 && !checking && (
+          ) : <p className="muted">{objs.length ? (res.status === "check_limit" ? "No valid design among those checked: screen fewer or other designs." : "No valid design found inside the trained data.") : "Set the study's objectives to pick the best designs."}</p>}
+          {!res.can_check && (
+            <p className="error" style={{ margin: 0 }}>These designs cannot be checked with the solver: the surrogate was trained under different or unknown conditions. Train a new surrogate.</p>)}
+          {canEdit && res.can_check && chosen.length > 0 && !checking && (
             <div className="row"><button className="primary" onClick={() => setChecking(true)}>
               Check {chosen.length} design{chosen.length > 1 ? "s" : ""} with the solver…</button></div>
           )}

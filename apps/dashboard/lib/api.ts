@@ -321,6 +321,12 @@ export interface ChatMessage {
   rejected?: boolean;
 }
 export interface ChatPreview {
+  /** what decides which runs a trial's runs compare with (load, mesh) */
+  conditions?: Record<string, unknown> | null;
+  plan_id?: string;
+  /** parameters in which the earlier runs differ although the trial does not vary them */
+  ignored_params?: string[] | null;
+  left_out?: LeftOut | null;
   count?: number;
   study?: string;
   kind?: string;
@@ -425,6 +431,12 @@ export interface Estimate {
   budget: Budget; ok: boolean; problems: string[];
 }
 
+/** Runs a model could not learn from, because they differ in parameters that are not its inputs. */
+export interface LeftOut { runs: number; differ_in: string[] }
+
+/** Runs computed under the same conditions (load, mesh): only these compare. */
+export interface Condition { id: string; label: string; run_ids: string[] }
+
 export interface Study extends RunCounts {
   id: string;
   name: string;
@@ -449,6 +461,8 @@ export interface Study extends RunCounts {
   /** detail only */
   trials?: Trial[];
   unassigned_runs?: number;
+  /** the completed runs (baseline included) by the conditions they were computed under */
+  conditions?: Condition[];
 }
 
 /** Cross-validated accuracy of one KPI: r2 (1 = perfect), mean absolute error in % of the mean. */
@@ -481,6 +495,8 @@ export interface Surrogate {
   error: string | null;
   created_at: string;
   finished_at: string | null;
+  /** what the training runs shared; null for earlier surrogates */
+  trained_on?: { fixed: Record<string, unknown>; left_out?: LeftOut | null } | null;
   /** detail only: designs run to check the surrogate */
   verification?: Verification[];
 }
@@ -519,6 +535,8 @@ export interface Verification {
 export interface Prediction {
   params: Record<string, number>; pred: Record<string, [number, number]>; novelty: number;
   extrapolated: boolean;
+  /** predicted probability that the design meets the study's constraints */
+  feasible_p?: number;
 }
 
 export interface Screen {
@@ -526,6 +544,20 @@ export interface Screen {
   outputs: string[]; designs: Prediction[]; front_size: number;
   sample: { params: number[][]; outputs: number[][] };
   sensitivity: Record<string, Record<string, number>>;
+  /** the study's objectives, when the model lacks one of them (else null: they were used) */
+  study_objectives: string[] | null;
+  /** the study's constraints the model can predict, and those it cannot */
+  constraints: Constraint[]; unchecked_constraints: Constraint[];
+  /** how many screened designs probably meet them; null without constraints */
+  feasible_designs: number | null;
+  /** more than one: the training runs mix conditions */
+  training_conditions: { label: string; runs: number }[];
+  /** closest: none meets the constraints; none_valid / check_limit: nothing found */
+  status: "ok" | "closest" | "none_valid" | "check_limit";
+  /** false: the shape check stopped at its limit, so a better valid design may exist */
+  all_checked: boolean;
+  /** false: the training conditions are mixed or unknown, so no trial can check its designs */
+  can_check: boolean;
 }
 
 /** A chat kept live through the shared event stream. */

@@ -108,20 +108,30 @@ class Suggestion:
     feasible_p: float | None = None  # probability that all constraints hold; None = no constraints
 
 
-def feasibility(models: Sequence[GP], xs: np.ndarray) -> np.ndarray:
-    """Probability that every constraint holds (g <= 0), constraints taken as independent."""
-    p = np.ones(len(xs))
-    for gp in models:
+def feasibility(models: Sequence[GP], xs: np.ndarray,
+                kinds: Sequence[tuple[str, str]] | None = None) -> np.ndarray:
+    """Probability that every constraint holds (g <= 0). kinds: (KPI, "<=" or ">=") per constraint;
+    those of one KPI share its distribution (an interval), different KPIs are taken as independent."""
+    kinds = kinds or [(str(j), "<=") for j in range(len(models))]
+    sides: dict[str, dict[str, np.ndarray]] = {}
+    for gp, (kpi, op) in zip(models, kinds, strict=True):
         mean, sd = gp.predict(xs)
-        p *= norm.cdf(-mean / sd)
-    return p
+        p = norm.cdf(-mean / sd)
+        side = sides.setdefault(kpi, {})
+        side[op] = np.minimum(side[op], p) if op in side else p
+    out = np.ones(len(xs))
+    for side in sides.values():  # P(lo <= y <= hi) = P(y <= hi) + P(y >= lo) - 1
+        out *= np.maximum(sum(side.values()) - (len(side) - 1), 0.0)
+    return out
 
 
 def suggest(x: np.ndarray, y: np.ndarray, q: int, seed: int = 1,
             valid: Callable[[np.ndarray], bool] | None = None,
-            g: np.ndarray | None = None) -> list[Suggestion]:
+            g: np.ndarray | None = None,
+            kinds: Sequence[tuple[str, str]] | None = None) -> list[Suggestion]:
     """q new points in [0, 1]^d for observations x (n, d) and objectives y (n, m), all minimised;
-    g (n, k): constraint margins of the observations, <= 0 where a constraint holds."""
+    g (n, k): constraint margins of the observations, <= 0 where a constraint holds; kinds: see
+    feasibility."""
     rng = np.random.default_rng(seed)
     n, d = x.shape
     m = y.shape[1]
@@ -145,7 +155,7 @@ def suggest(x: np.ndarray, y: np.ndarray, q: int, seed: int = 1,
         best = float(s[known].min()) if known[:n].any() else None
 
         def acq(p: np.ndarray, gp: GP = gp, best: float | None = best) -> np.ndarray:
-            pf = feasibility(cons, p) if cons else 1.0
+            pf = feasibility(cons, p, kinds) if cons else 1.0
             return pf if best is None else expected_improvement(*gp.predict(p), best) * pf
 
         cand = rng.random((N_CANDIDATES, d))
@@ -171,7 +181,7 @@ def suggest(x: np.ndarray, y: np.ndarray, q: int, seed: int = 1,
         preds = [mdl.predict(p[None]) for mdl in models]
         out.append(Suggestion(p, float(ei[chosen]), [float(mu[0]) for mu, _ in preds],
                               [float(sd[0]) for _, sd in preds],
-                              float(feasibility(cons, p[None])[0]) if cons else None))
+                              float(feasibility(cons, p[None], kinds)[0]) if cons else None))
         believed = (np.array([mu[0] for mu, _ in preds]) - lo) / span
         xs, ys = np.vstack([xs, p]), np.vstack([ys, believed])
     return out

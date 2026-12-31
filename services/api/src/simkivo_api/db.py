@@ -419,6 +419,9 @@ class Surrogate(Base):
     outputs: Mapped[list] = mapped_column(JSON, default=list)  # KPI keys, objectives first
     objectives: Mapped[list] = mapped_column(JSON, default=list)
     training_run_ids: Mapped[list] = mapped_column(JSON, default=list)
+    # {"options", "fixed": {parameter that is no input: value}, "x": the scaled inputs, "left_out":
+    # see Studies.left_out}, kept because runs can be deleted; None: made before this was recorded
+    trained_on: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # per KPI {n, r2, rmse, err_pct}, from cross-validation
     metrics: Mapped[dict] = mapped_column(JSON, default=dict)
     cv: Mapped[dict] = mapped_column(JSON, default=dict)  # run id -> {KPI: out-of-fold prediction}

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, useJson, type Cluster, type Estimate, type JsonSchema, type Product, type Run, type Study, type Trial } from "@/lib/api";
+import { api, useJson, type Cluster, type Estimate, type JsonSchema, type LeftOut, type Product, type Run, type Study, type Trial } from "@/lib/api";
+import { leftOutText } from "@/lib/study";
 import { fmt } from "@/lib/format";
 
 type Kind = "doe" | "manual" | "refine" | "suggest" | "surrogate";
@@ -11,8 +12,12 @@ type Predictions = Record<string, [number, number] | number>[];
 interface Plan {
   designs: Record<string, unknown>[];
   spec: { ranges?: Record<string, [number, number]>; elite_run_ids?: string[];
-          predictions?: Predictions; objectives?: string[]; training_runs?: number };
+          predictions?: Predictions; objectives?: string[]; training_runs?: number; ignored_params?: string[]; left_out?: LeftOut | null };
   estimate?: Estimate;
+  options?: Record<string, unknown>;
+  /** what decides which runs these compare with (load, mesh) */
+  conditions?: Record<string, unknown> | null;
+  plan_id?: string;
 }
 
 const bound = (s: JsonSchema, k: "min" | "max"): number | undefined =>
@@ -76,7 +81,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, pres
     setError(null);
     try {
       const r = await api<Plan | { trial: Trial }>(`/studies/${study.id}/${path}`,
-        { method: "POST", body: JSON.stringify(body()) });
+        { method: "POST", body: JSON.stringify(path === "trials" ? { ...body(), plan_id: plan?.plan_id } : body()) });
       if ("trial" in r) onDone(r.trial);
       else setPlan(r);
     } catch (e) {
@@ -154,7 +159,8 @@ export default function TrialForm({ study, product, trials, runs, parentId, pres
       )}
       {kind === "suggest" && (
         <p className="secondary" style={{ margin: 0, fontSize: 13 }}>
-          A Gaussian-process model of all completed runs in this study proposes the designs most likely to
+          A Gaussian-process model of the study&apos;s completed runs (those under the most frequent load and mesh, which the
+          new runs get too) proposes the designs most likely to
           improve the objectives (expected improvement; with several objectives, each design aims at a different
           part of the Pareto front). Ranges: those of the study&apos;s trials. The preview shows the model&apos;s
           predictions, not results.
@@ -227,6 +233,19 @@ export default function TrialForm({ study, product, trials, runs, parentId, pres
           {plan.spec.training_runs != null && (
             <span className="secondary" style={{ fontSize: 13 }}>Model of {plan.spec.training_runs} completed runs.</span>
           )}
+          {plan.conditions && (
+            <span className="secondary" style={{ fontSize: 13 }}>
+              Computed with: {Object.entries(plan.conditions).map(([k, v]) => `${k} ${typeof v === "number" ? fmt(v) : String(v)}`).join(", ")}
+            </span>
+          )}
+          {plan.spec.left_out && (
+            <span className="secondary" style={{ fontSize: 13 }}>{leftOutText(plan.spec.left_out)}</span>
+          )}
+          {!!plan.spec.ignored_params?.length && (
+            <span className="error" style={{ fontSize: 13 }}>
+              The earlier runs also differ in {plan.spec.ignored_params.join(", ")}: their most frequent combination is used.
+            </span>
+          )}
           {plan.spec.ranges && (
             <span className="secondary" style={{ fontSize: 13 }}>
               Ranges: {Object.entries(plan.spec.ranges).map(([k, [a, b]]) => `${k} ${fmt(a)}–${fmt(b)}`).join(", ")}
@@ -242,7 +261,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, pres
               <tbody>
                 {plan.designs.map((d, i) => (
                   <tr key={i}><td className="num">D{String(i + 1).padStart(2, "0")}</td>
-                    {designCols.map((k) => <td key={k} className="num">{fmt(d[k])}</td>)}
+                    {designCols.map((k) => <td key={k} className="num">{typeof d[k] === "object" ? JSON.stringify(d[k]) : fmt(d[k])}</td>)}
                     {(plan.spec.objectives ?? []).filter(() => plan.spec.predictions).map((o) => {
                       const p = plan.spec.predictions?.[i]?.[o] as [number, number] | undefined;
                       return <td key={o} className="num">{p ? `${fmt(p[0])} ± ${fmt(p[1])}` : "–"}</td>;

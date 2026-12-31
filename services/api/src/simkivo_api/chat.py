@@ -41,6 +41,7 @@ from simkivo_model.products import bench_beam, bench_channel, bench_cylinder
 
 from . import logs
 from .analysis import change_pct, feasible, pareto, rank, verdict, violations
+from .conditions import condition_key, describe, main_group
 from .db import ChatSession, ChatStore, LlmUsage, Run, Study
 from .events import Broker
 from .placement import AUTO, is_auto
@@ -215,6 +216,16 @@ def _obj(props: dict, required: list[str] | None = None) -> dict:
             "additionalProperties": False}
 
 
+def _no_reference(run: Run) -> str | None:
+    """Why a run's KPIs are no reference for others; None: they are one."""
+    if comparable(run):
+        return None
+    if run.state != "COMPLETED":
+        return f"it is {run.state}"
+    return "its KPIs do not meet " + ", ".join(
+        f"{v['kpi']} {v['op']} {v['value']:g}" for v in violations(run.kpis, PRODUCTS[run.product].valid_when) or [])
+
+
 class Toolbox:
     def __init__(self, runner: Runner, owner: str, chat: ChatSession | None = None) -> None:
         self.runner, self.owner = runner, owner
@@ -222,6 +233,7 @@ class Toolbox:
         # a chat opened from a study works in that study unless told otherwise
         self.chat_id = chat.id if chat else None
         self.study_id = chat.study_id if chat else None
+        self.approved_plan_id: str | None = None  # create_trial: the plan the user agreed to
         products = list(PRODUCTS)
         # "auto": Simkivo chooses the cluster that can finish soonest (placement.Placer)
         usable = runner.clusters_for(owner)
@@ -400,7 +412,9 @@ class Toolbox:
                 "Bayesian optimisation (Gaussian process) from the study's completed runs, spec {q, "
                 "ranges (optional), seed}; needs a DOE first; the approval card shows the predicted KPIs. "
                 "kind 'surrogate': run designs picked with a surrogate (screen_surrogate) to check "
-                "it, spec {surrogate_id, designs}. spec.base_run_id: designs change that run.",
+                "it, spec {surrogate_id, designs}. spec.base_run_id: designs change that run. refine, "
+                "suggest and surrogate use the options (load, mesh) of the runs they learn from unless "
+                "options are given.",
                 _obj({"study_id": {"type": "string"},
                       "kind": {"type": "string", "enum": ["doe", "manual", "refine", "suggest", "surrogate"]},
                       "spec": {"type": "object"},
@@ -429,7 +443,9 @@ class Toolbox:
                 "Predict many designs (default 20000) with the study's newest ready surrogate in "
                 "a fraction of a second and return the best `top` (spread along the predicted "
                 "Pareto front for two objectives), each parameter's sensitivity and the model's "
-                "accuracy. Predictions are not results: check the best with create_trial kind "
+                "accuracy. The best are chosen by the study's objectives among designs predicted to meet "
+                "its constraints (feasible_p; unchecked_constraints: KPIs the model does not know, train "
+                "again). Predictions are not results: check the best with create_trial kind "
                 "'surrogate'.",
                 _obj({"study_id": {"type": "string"}, "surrogate_id": {"type": "string"},
                       "n": {"type": "integer", "minimum": 100, "maximum": 100000},
@@ -583,13 +599,15 @@ class Toolbox:
         others = [self._run(i) for i in run_ids if i != baseline_run_id]
         if any(r.product != base.product for r in others):
             raise ValueError("runs belong to different products")
+        base_out = _no_reference(base)
+        out = [r.label for r in others if not comparable(r)]
         kpis = []
         for key, unit, better in PRODUCTS[base.product].kpi_columns:
             b = base.kpis.get(key)
             row = {"kpi": key, "unit": unit, "better": better, "baseline": b, "designs": []}
             for r in others:
                 v = r.kpis.get(key)
-                pct = change_pct(v, b)
+                pct = change_pct(v, b) if not base_out and comparable(r) else None
                 pct = round(pct, 1) if pct is not None else None
                 row["designs"].append({"run": r.label, "value": v, "change_vs_baseline_pct": pct,
                                        "verdict": verdict(pct, better)})
@@ -599,6 +617,9 @@ class Toolbox:
                 "designs": [{"id": r.id, "label": r.label, "state": r.state,
                              "changed_params": {k: v for k, v in r.params.items()
                                                 if base.params.get(k) != v}} for r in others],
+                **({"baseline_note": "no change is given, the baseline cannot be compared with: " + base_out}
+                   if base_out else {}),
+                **({"not_comparable": out} if out else {}),
                 "kpis": kpis, "compare_url": "/compare?ids=" + ",".join(ids)}
 
     async def check_design(self, product: str, params: dict | None = None,
@@ -749,7 +770,10 @@ class Toolbox:
                                            self.studies.design_check(self.owner, st.id))
         return {"surrogate_id": sg.id, "kind": sg.kind, "screened": r["n"], "predict_ms": r["predict_ms"],
                 "objectives": r["objectives"], "accuracy": self._accuracy(sg),
+                **{k: r[k] for k in ("status", "all_checked", "study_objectives", "constraints", "feasible_designs",
+                                     "unchecked_constraints", "training_conditions", "can_check") if r.get(k) is not None and r[k] != []},
                 "best_designs": [{"params": d["params"],
+                                  **({"feasible_p": d["feasible_p"]} if "feasible_p" in d else {}),
                                   "predicted": {k: {"mean": round(m, 6), "sd": round(s, 6)}
                                                 for k, (m, s) in d["pred"].items()}} for d in r["designs"]],
                 "sensitivity": r["sensitivity"],
@@ -789,7 +813,7 @@ class Toolbox:
         st = self._study(study_id)
         trial, runs = self.studies.submit(
             self.owner, st.id, kind, spec, cluster, ntasks, options, include_baseline,
-            parent_trial_id, note=note, chat_session_id=self.chat_id)
+            parent_trial_id, note=note, chat_session_id=self.chat_id, plan_id=self.approved_plan_id)
         return {"study_id": st.id, "trial_id": trial.id, "trial": trial.label,
                 "submitted": len(runs), "runs": [{"run_id": r.id, "label": r.label} for r in runs],
                 "ranges": trial.spec.get("ranges"),
@@ -836,12 +860,27 @@ class Toolbox:
         cons = self.studies.check_constraints(product, constraints) or []
         # only completed runs whose KPIs can be compared; a stopped run's KPIs are those so far
         cands = [r for r in runs if comparable(r)]
+        base = (self._run(baseline_run_id) if baseline_run_id
+                else next((r for r in runs if r.state == "COMPLETED" and "baseline" in r.label.lower()), None))
+
+        def same_as_base(r: Run) -> bool:
+            return base is not None and comparable(base) and (condition_key(product, r.options)
+                                         == condition_key(product, base.options))
+        # a study compares only runs under the same conditions; runs named by the user are all
+        # ranked, with the differences said
+        designs = [r for r in cands if not base or r.id != base.id]
+        conditions = describe(cands)
+        other: set[str] = set()
+        if study and conditions and designs:
+            main = main_group(designs)
+            keep = {r.id for r in main} | ({base.id} if base and same_as_base(main[0]) else set())
+            other = {r.id for r in cands if r.id not in keep}
+            cands = [r for r in cands if r.id not in other]
         done = [cands[i] for i in rank([r.kpis for r in cands], sort_by, better[sort_by])]
         if cons:  # feasible designs first, each part in KPI order
             done = ([r for r in done if feasible(r.kpis, cons)]
                     + [r for r in done if not feasible(r.kpis, cons)])
-        base = (self._run(baseline_run_id) if baseline_run_id
-                else next((r for r in runs if r.state == "COMPLETED" and "baseline" in r.label.lower()), None))
+        base_out = _no_reference(base) if base else None
 
         def pct(r: Run, k: str):
             p = change_pct(r.kpis.get(k), base.kpis.get(k) if base else None)
@@ -857,19 +896,29 @@ class Toolbox:
         return {
             "sort_by": sort_by, "better": better[sort_by], "baseline": base.label if base else None,
             "baseline_kpis": ({k: base.kpis.get(k) for k in filter(None, (sort_by, second_objective))}
-                              if base else None),
+                              if base and not base_out else None),
             "pending": [r.label for r in runs if not r.is_terminal],
             "not_ranked": [{"label": r.label, "id": r.id, "state": r.state,
                             "violations": [{k: v[k] for k in ("kpi", "op", "value", "actual")}
                                            for v in violations(r.kpis, PRODUCTS[product].valid_when) or []]}
                            for r in runs if r.is_terminal and not comparable(r)][:30],
+            **({"conditions": [{"differs_in": c["label"], "runs": len(c["run_ids"]),
+                                "ranked": not other & set(c["run_ids"])} for c in conditions],
+                "conditions_note": ("the study's runs were computed under different conditions, so only the "
+                                    "most frequent ones are ranked; give trial_id for another"
+                                    if other else "these runs were computed under different conditions: "
+                                    "differences are not only due to the designs")} if conditions else {}),
+            **({"baseline_note": "the baseline cannot be compared with: " + base_out} if base_out
+               else {"baseline_note": "the baseline was computed under other conditions than ranked runs: "
+                                 "do not compare those with it, and no change is given for them"}
+               if base and done and any(not same_as_base(r) for r in done) else {}),
             "ranking": [{"rank": i + 1, "label": r.label, "id": r.id, sort_by: r.kpis[sort_by],
                          **({second_objective: r.kpis.get(second_objective)} if second_objective else {}),
                          # per objective: % change and whether that is better or worse, so the
                          # answer never has to work out the sign itself
                          "vs_baseline": {k: {"pct": pct(r, k), "verdict": verdict(pct(r, k), better[k])}
                                          for k in filter(None, (sort_by, second_objective))}
-                         if base and r.id != base.id else None,
+                         if same_as_base(r) and r.id != base.id else None,
                          "params": r.params,
                          **({"feasible": feasible(r.kpis, cons),
                              "violations": [{k: v[k] for k in ("kpi", "op", "value", "actual")}
@@ -960,8 +1009,9 @@ class Toolbox:
                         study = self._study(a["study_id"])
                 else:
                     study = self._study(a.get("study_id"))
-                    planned = self.studies.plan(self.owner, study.id, a["kind"], a["spec"],
-                                                a.get("parent_trial_id"))
+                    planned = self.studies.plan(self.owner, study.id, a["kind"],
+                                                {**a["spec"], "include_baseline": bool(a.get("include_baseline"))},
+                                                a.get("parent_trial_id"), a.get("options"))
                     patches, spec = planned["designs"], planned["spec"]
                 n = len(patches) + bool(a.get("include_baseline"))
                 cluster, placement = self._place(a, study.product if study else a["product"], n)
@@ -987,6 +1037,8 @@ class Toolbox:
                     "kind": a.get("kind") or ("manual" if a.get("designs") else "doe"),
                     "cluster": cluster, "ntasks": a.get("ntasks", 4), **_placement_note(placement),
                     "base_run": base.label if base else None,
+                    **({k: planned[k] for k in ("conditions", "plan_id")} if call.name == "create_trial" else {}),
+                    "ignored_params": spec.get("ignored_params"), "left_out": spec.get("left_out"),
                     "count": len(patches) + bool(a.get("include_baseline")),
                     "include_baseline": bool(a.get("include_baseline")),
                     "ranges": spec.get("ranges"), "designs": patches,
@@ -1242,11 +1294,14 @@ class ChatService:
     async def _resume(self, chat_id: str, approved: bool, note: str) -> None:
         chat = self.store.get(chat_id)
         calls = [ToolCall(c["id"], c["name"], c["arguments"]) for c in chat.pending["calls"]]
+        plan_id = (chat.pending.get("preview") or {}).get("plan_id")
         chat = self.store.update(chat_id, pending=None)
         toolbox, _ = self._toolbox(chat)
         first, rest = calls[0], calls[1:]
         if approved:
+            toolbox.approved_plan_id = plan_id  # what was approved, not what it would be by now
             chat = await self._execute(chat, toolbox, first)
+            toolbox.approved_plan_id = None
         else:
             reason = f" Reason: {note}" if note else ""
             chat = self._append(chat, {"role": "tool", "tool_call_id": first.id, "name": first.name,

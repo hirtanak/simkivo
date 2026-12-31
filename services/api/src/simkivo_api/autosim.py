@@ -22,12 +22,12 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 from sqlalchemy import select
 
 from . import scoring
+from .conditions import flatten
 from .db import Database, Run, Study
 from .products import PRODUCTS, Product, Trajectory
 
@@ -105,18 +105,9 @@ def _history(tr: Trajectory, res: Path, options: dict, source: str) -> tuple[dic
     return {f: np.interp(grid, t, np.asarray(a[f], float)) for f in tr.fields}, None
 
 
-def _flatten(d: Any, prefix: str = "") -> dict[str, Any]:
-    if isinstance(d, dict):
-        out: dict[str, Any] = {}
-        for k, v in d.items():
-            out |= _flatten(v, f"{prefix}{k}.")
-        return out
-    return {prefix.rstrip("."): d}
-
-
 def _condition_scalars(conds: list[dict]) -> list[str]:
     """The condition entries that differ between runs; numbers only (else no export)."""
-    flat = [_flatten(c) for c in conds]
+    flat = [flatten(c) for c in conds]
     keys = sorted({k for f in flat for k in f})
     differ = [k for k in keys if len({json.dumps(f.get(k)) for f in flat}) > 1]
     if bad := [k for k in differ if not all(isinstance(f.get(k), (int, float))
@@ -258,7 +249,7 @@ def build(product: str, runs: list[Run], data_dir: Path, *, studies: list[str] |
     for k in cond_keys:
         name = "cond_" + k.replace("options.", "").replace(".", "_")
         cond_names.append(name)
-        arrays[name] = np.array([_flatten(c)[k] for *_, c in kept], float)
+        arrays[name] = np.array([flatten(c)[k] for *_, c in kept], float)
     arrays["split_label"] = np.array([row["split"] for row in rows])
     arrays["design_group"] = np.array([row["group"] for row in rows])
     arrays["design_subgroup"] = np.array([row["subgroup"] for row in rows])

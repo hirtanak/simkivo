@@ -302,7 +302,10 @@ async def deploy_solvers(cluster: Cluster, source: Path, opencourant: bool = Fal
     """Copy the solver wrappers to cluster.cfg.solvers_root; optionally install OpenCourant,
     CalculiX and SU2 there (downloaded on the cluster for its own CPU architecture)."""
     root = cluster.cfg.solvers_root
-    out = await cluster.transport.run(f"mkdir -p {shell_path(root)} && cd {shell_path(root)} && pwd")
+    # The solvers are for every account of the cluster (people start them from their own terminal
+    # account), whatever the modes of the local checkout and the umask of the login: a directory
+    # made here is readable for all, and so is what is copied. An existing root keeps its mode.
+    out = await cluster.transport.run(f"umask 022 && mkdir -p {shell_path(root)} && cd {shell_path(root)} && pwd")
     abs_root = out.stdout.strip().splitlines()[-1]
     if (await cluster.transport.run(f"test -w {shlex.quote(abs_root)}", check=False)).returncode:
         # e.g. the dev clusters mount the repository's solvers/ read-only: already up to date
@@ -322,10 +325,11 @@ async def deploy_solvers(cluster: Cluster, source: Path, opencourant: bool = Fal
     await cluster.transport.run(f"chmod +x {shlex.quote(abs_root)}/*/*.sh")
     await cluster.transport.run(f"echo {solvers_fingerprint(source)} > "
                                 f"{shlex.quote(f'{abs_root}/{MARKER}')}")
+    await _readable_for_all(cluster, abs_root, (*DEPLOY_DIRS, MARKER), log)
     if opencourant:
         log("installing OpenCourant on the cluster (download ~100 MB)...")
         out = await cluster.transport.run(
-            f"SIMKIVO_SOLVERS={shlex.quote(abs_root)} {shlex.quote(abs_root)}/opencourant/install.sh",
+            f"umask 022; SIMKIVO_SOLVERS={shlex.quote(abs_root)} {shlex.quote(abs_root)}/opencourant/install.sh",
             check=False)
         log(out.stdout.strip())
         if out.returncode:
@@ -333,7 +337,7 @@ async def deploy_solvers(cluster: Cluster, source: Path, opencourant: bool = Fal
     if calculix:
         log("installing CalculiX with Python, numpy and scipy on the cluster (download ~400 MB)...")
         out = await cluster.transport.run(
-            f"SIMKIVO_SOLVERS={shlex.quote(abs_root)} {shlex.quote(abs_root)}/calculix/install.sh",
+            f"umask 022; SIMKIVO_SOLVERS={shlex.quote(abs_root)} {shlex.quote(abs_root)}/calculix/install.sh",
             check=False)
         log(out.stdout.strip())
         if out.returncode:
@@ -341,8 +345,17 @@ async def deploy_solvers(cluster: Cluster, source: Path, opencourant: bool = Fal
     if su2:
         log("installing SU2 with Python, numpy, scipy and Open MPI on the cluster (download ~700 MB)...")
         out = await cluster.transport.run(
-            f"SIMKIVO_SOLVERS={shlex.quote(abs_root)} {shlex.quote(abs_root)}/su2/install.sh", check=False)
+            f"umask 022; SIMKIVO_SOLVERS={shlex.quote(abs_root)} {shlex.quote(abs_root)}/su2/install.sh", check=False)
         log(out.stdout.strip())
         if out.returncode:
             raise TransportError(f"SU2 install failed: {out.stderr.strip()[-500:]}")
+    if opencourant or calculix or su2:
+        await _readable_for_all(cluster, abs_root, ("dist",), log)  # also what an earlier install left
+
+
+async def _readable_for_all(cluster: Cluster, abs_root: str, names: tuple[str, ...], log) -> None:
+    paths = " ".join(shlex.quote(f"{abs_root}/{n}") for n in names)
+    out = await cluster.transport.run(f"chmod -R a+rX {paths}", check=False)
+    if out.returncode:  # e.g. files of another account: the solvers work for this login all the same
+        log(f"WARNING: other accounts may not be able to read the solvers: {out.stderr.strip()[-300:]}")
 

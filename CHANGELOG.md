@@ -41,6 +41,7 @@
 - **Fix: ranking a shared study in Chat** looked only at the asking person's own runs.
 - **Fix: the time a failed login took** showed whether the user name exists.
 - **Fix: `simkivo-api --help` or a mistyped command started the server.** It now prints the usage.
+- **Fix: after Deploy solvers, other Linux accounts could not read the solvers** when the Simkivo checkout or the cluster login has a strict umask. What is copied or installed is now readable for every account; an existing solvers root keeps its own permissions. Running Deploy solvers again also repairs the copied files.
 - SECURITY.md and the README describe who can cause cloud costs, how long sessions last and what happens to jobs that are too large for their cluster as they are now.
 
 **日本語**
@@ -82,6 +83,7 @@
 - **修正：共有されたスタディを Chat で順位付けすると、** 尋ねた本人のランしか対象にならなかった。
 - **修正：ログインに失敗したときの応答時間から、** ユーザー名があるかどうかが分かった。
 - **修正：`simkivo-api --help` や打ち間違えたコマンドで、サーバーが起動していた。** 使い方を表示するようにした。
+- **修正：Deploy solvers のあと、ほかの Linux アカウントがソルバーを読めないことがあった**（Simkivo のチェックアウトか、クラスターのログインの umask が厳しいとき）。コピーまたはインストールしたものは、すべてのアカウントが読めるようになった。すでにあるソルバーのルートの権限は変えない。Deploy solvers をもう一度実行すると、コピーしたファイルの権限も直る。
 - SECURITY.md と README の、クラウドの費用を発生させられる人、セッションの期限、クラスタに対して大きすぎるジョブの扱いを、今の動作に合わせた。
 
 ## 0.8.0 — Personal terminal accounts and Microsoft Entra ID

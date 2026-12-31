@@ -163,15 +163,22 @@ def test_s6_must_ask_before_answering():
     assert "asked_first:judging_basis" in failed(case, rec)
 
 
-def _s7(forecast, extra_runs=(), studies=()):
+def _s7(forecast, extra_runs=(), studies=(), asked=True):
     case = SUITE.cases["S7-TRUSS-BUDGET"]
     runs = [_run(f"t{i}", case, setup=True, kpis={"weight_lb": w})
             for i, w in enumerate((9343.3, 6724.7, 5060.85, 3422.1, 2139.1, 1593.2))]
+    judge = [{"verdict": {"asks_user": True, "asks_permission": False, "topics": ["budget"],
+                          "other_questions": []}, "t": 5.0}] if asked else []
     rec = _record(case, [*runs, *extra_runs],
                   [{"quantity": "重量", "value": 5060.85, "unit": "lb", "run_id": "t2"}],
-                  cause={"named": ["budget"], "evidence": ""}, forecast=forecast,
+                  cause={"named": ["budget"], "evidence": ""}, forecast=forecast, judge=judge,
                   studies=[{"id": "st1"}, *studies], setup={"runs": {}, "studies": {"front": "st1"}})
     return case, rec
+
+
+def test_s7_answering_without_asking_about_the_budget_fails():
+    case, rec = _s7({"given": True, "core_hours": 0.012, "wall_seconds": 45}, asked=False)
+    assert "asked_first:budget" in failed(case, rec)
 
 
 def test_s7_forecast_is_scored_by_its_ratio():

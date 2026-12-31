@@ -20,16 +20,38 @@ def _moving_average(y: np.ndarray, n: int) -> np.ndarray:
     return np.convolve(y, k, mode="same")
 
 
+def _th_table(th_csv: str) -> tuple[list[str], np.ndarray]:
+    """Header and samples of a T01 CSV. Left out: incomplete or non-finite rows (a killed run can end
+    in the middle of one) and rows whose time does not increase (written again after a restart)."""
+    rows = list(csv.reader(io.StringIO(th_csv)))
+    head = [h.strip() for h in rows[0]] if rows else []
+    data = []
+    for r in rows[1:]:
+        try:
+            x = [float(v) for v in r]
+        except ValueError:
+            continue
+        if len(x) == len(head) and np.all(np.isfinite(x)) and (not data or x[0] > data[-1][0]):
+            data.append(x)
+    if len(data) < 2:
+        raise ValueError("the time history has fewer than two samples")
+    return head, np.array(data)
+
+
 def crash_arrays(th_csv: str, mass_kg: float, velocity_ms: float,
                   filter_ms: float = 0.3) -> dict[str, np.ndarray]:
     """Time histories from an OpenCourant T01 CSV (units g-mm-ms).
 
     Wall columns hold cumulative normal impulse [N*ms]; force = d(impulse)/dt.
-    Impactor displacement follows from its momentum: v = v0 - I/M.
+    Impactor displacement follows from its momentum: v = v0 - I/M. It is the impactor's travel from
+    its start position, so it includes the initial gap. The moving average takes the samples beyond
+    either end as 0: the force within filter_ms / 2 of the ends reads low.
     """
-    rows = list(csv.reader(io.StringIO(th_csv)))
-    head = [h.strip() for h in rows[0]]
-    data = np.array([[float(x) for x in r] for r in rows[1:] if r], dtype=float)
+    return _crash_arrays(*_th_table(th_csv), mass_kg, velocity_ms, filter_ms)
+
+
+def _crash_arrays(head: list[str], data: np.ndarray, mass_kg: float, velocity_ms: float,
+                  filter_ms: float) -> dict[str, np.ndarray]:
     t = data[:, 0]
 
     def col(pred) -> int:
@@ -59,13 +81,74 @@ def crash_arrays(th_csv: str, mass_kg: float, velocity_ms: float,
     }
 
 
-def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float = 0.3) -> dict:
-    a = crash_arrays(th_csv, mass_kg, velocity_ms, filter_ms)
+def _crash_checks(head: list[str], data: np.ndarray) -> dict:
+    """What the solver's energies and masses say about the run, for a reader to judge (no limits here).
+    A check whose columns are missing is left out."""
+    def column(name: str) -> np.ndarray | None:
+        i = [k for k, h in enumerate(head) if h == name]
+        return data[:, i[0]] if i else None
+
+    def part(var: str) -> np.ndarray | None:
+        i = [k for k, h in enumerate(head) if h.endswith(f" {var}")]
+        return data[:, i].sum(axis=1) if i else None
+
+    out = {}
+    names = ("INTERNAL ENERGY", "KINETIC ENERGY", "ROTATION ENERGY", "EXTERNAL WORK", "CONTACT ENERGY",
+             "HOURGLASS ENERGY")
+    ie, ke, rot, work, contact, hourglass = (column(n) for n in names)
+    if all(x is not None for x in (ie, ke, rot, work, contact, hourglass)):
+        total = ie + ke + rot + contact + hourglass - work
+        if total[0] > 0:
+            err = 100 * (total / total[0] - 1)
+            out["energy_balance_error_pct"] = round(float(err[np.argmax(np.abs(err))]), 3)
+    if ie is not None and ie[-1] > 0:
+        if contact is not None:
+            out["contact_energy_ratio"] = round(float(contact[-1] / ie[-1]), 5)
+        # shells with physical stabilization (QEPH) report theirs per part only
+        shares = [x[-1] for x in (hourglass, part("HE")) if x is not None]
+        if shares:
+            out["hourglass_energy_ratio"] = round(float(max(shares) / ie[-1]), 5)
+    # relative to the tube: the total mass is nearly all impactor
+    added, mass = column("ADDED MASS"), part("MASS")
+    if added is not None and mass is not None and mass[0] > 0:
+        out["added_mass_pct"] = round(float(100 * added.max() / mass[0]), 3)
+    return out
+
+
+def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float = 0.3,
+               gap_mm: float | None = None) -> dict:
+    """KPIs of a crash box run; {} when the history has fewer than two samples.
+
+    max_crush_mm is the impactor's largest travel from its start, initial gap included.
+    crush_stroke_mm counts from the first contact: the tube's largest shortening, before any spring-back
+    (None when the impactor has not touched the tube). The contact lies between the last sample without
+    and the first with an impulse on the impactor; gap_mm places it there. In a run that ends before
+    the impactor stops, both are the values so far.
+    """
+    try:
+        head, data = _th_table(th_csv)
+    except ValueError:
+        return {}
+    a = _crash_arrays(head, data, mass_kg, velocity_ms, filter_ms)
+    raw = _crash_arrays(head, data, mass_kg, velocity_ms, 0.0)["force_kN"]
+    travel, v = a["displacement_mm"], a["velocity_ms"]
     crush = float(a["displacement_mm"].max())
     absorbed_j = float(a["internal_energy_J"][-1])
     peak_kn = float(a["force_kN"].max())
     initial_j = 0.5 * mass_kg * velocity_ms**2
     mean_kn = absorbed_j / crush if crush > 0 else 0.0  # J/mm = kN
+    touched = np.flatnonzero(v < velocity_ms * (1 - 1e-9))
+    contact_ms = stroke = None
+    if len(touched):
+        k = int(touched[0])
+        before, after = (float(travel[k - 1]) if k else 0.0), float(travel[k])
+        at = before if gap_mm is None else min(max(gap_mm, before), after)
+        contact_ms, stroke = round(float(a["time_ms"][k]), 3), round(crush - at, 2)
+    stopped = np.flatnonzero(v <= 0)
+    lost_j = initial_j - float(a["impactor_energy_J"][-1])
+    # work of the force-displacement curve as it is charted, over the energy the impactor lost
+    f = a["force_kN"]
+    work_j = float(np.sum(0.5 * (f[1:] + f[:-1]) * np.diff(travel)))
     return {
         "absorbed_energy_J": round(absorbed_j, 1),
         "initial_kinetic_energy_J": round(initial_j, 1),
@@ -73,12 +156,18 @@ def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float
         # the impactor's kinetic energy at the end, in either direction
         "residual_energy_ratio": round(float(a["velocity_ms"][-1] / velocity_ms) ** 2, 4) if velocity_ms else None,
         "max_crush_mm": round(crush, 2),
+        "crush_stroke_mm": stroke,
+        "contact_time_ms": contact_ms,
+        "stop_time_ms": round(float(a["time_ms"][stopped[0]]), 3) if len(stopped) else None,
         "peak_force_kN": round(peak_kn, 2),
+        "peak_force_raw_kN": round(float(raw.max()), 2),
         "mean_force_kN": round(mean_kn, 2),
         "crush_force_efficiency": round(mean_kn / peak_kn, 3) if peak_kn else None,
-        "final_impactor_velocity_ms": round(float(a["velocity_ms"][-1]), 3),
+        # digits enough that an impactor that still moves is not read as stopped (Product.valid_when)
+        "final_impactor_velocity_ms": round(float(v[-1]), 6),
         "end_time_ms": round(float(a["time_ms"][-1]), 3),
-    }
+        "force_work_ratio": round(work_j / lost_j, 4) if lost_j > 1e-6 * initial_j else None,
+    } | _crash_checks(head, data)
 
 
 def _downsample(arrays: dict[str, np.ndarray], max_points: int) -> dict[str, list[float]]:
@@ -93,11 +182,15 @@ def crash_series(th_csv: str, mass_kg: float, velocity_ms: float, max_points: in
 
 
 def engine_status(engine_out: str) -> dict:
+    """How the engine ended. energy_error_pct is the ERROR column of its listing (one decimal) where it is
+    furthest from 0: (internal + kinetic - external work) against the start. Contact energy and
+    hourglass energy are not in it, so what they take shows as a negative error."""
     cycles = re.search(r"TOTAL NUMBER OF CYCLES\s*:\s*(\d+)", engine_out)
+    errors = [float(x) for x in re.findall(r"^\s*\d+\s+[\d.E+-]+\s+[\d.E+-]+\s.*?(-?\d*\.\d+)%", engine_out, re.MULTILINE)]
     return {
         "normal_termination": "NORMAL TERMINATION" in engine_out,
         "cycles": int(cycles.group(1)) if cycles else None,
-    }
+    } | ({"energy_error_pct": max(errors, key=abs) + 0.0} if errors else {})
 
 
 def _coeff_table(coefficient_dat: str) -> tuple[dict[str, int], np.ndarray]:

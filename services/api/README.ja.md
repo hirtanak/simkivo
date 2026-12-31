@@ -12,6 +12,7 @@ uv run simkivo-api user add 名前        # ログイン：add | passwd | delete
 uv run simkivo-api token create 名前    # API トークン：create | list | revoke
 uv run simkivo-api backup               # DB のバックアップ（動作中でも安全）
 uv run simkivo-api doctor               # インストールとクラスタの確認
+uv run simkivo-api kpis backfill        # 以前の計算にない KPI を加える
 uv run simkivo-mcp                      # stdio の MCP をサーバーに中継（SIMKIVO_URL、SIMKIVO_TOKEN）
 ```
 

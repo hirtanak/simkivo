@@ -85,6 +85,22 @@ test("studies: a trial over the run limit cannot be submitted", async ({ page })
   await expect(page.getByRole("button", { name: /^Submit/ })).toBeDisabled();
 });
 
+test("run detail: checks that the run has, and the crush from the first contact", async ({ page }) => {
+  const api = new MockApi();
+  const r = run("r1", "Box");
+  api.runs.push({ ...r, kpis: { ...r.kpis, max_crush_mm: 53.33, crush_stroke_mm: 52.83, energy_error_pct: -0.4, contact_energy_ratio: 0.0026 } },
+                run("r2", "Older box"));
+  const errors = await open(page, api, "/runs/r1");
+  await expect(page.locator(".tile", { hasText: "Crush from contact" })).toContainText("52.8mm");
+  await expect(page.getByRole("heading", { name: "Checks" })).toBeVisible();
+  await expect(page.getByRole("row", { name: /Energy error in the solver log/ })).toContainText("-0.4 %");
+  await expect(page.getByRole("row", { name: "Impactor stops" })).toHaveCount(0);  // this run lacks it
+  await page.goto("/runs/r2");  // from a version without checks
+  await expect(page.getByRole("heading", { name: "Older box" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Checks" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("run detail: a walltime failure offers a retry with twice the limit", async ({ page }) => {
   const api = new MockApi();
   api.runs.push(run("r1", "Long box", { state: "FAILED", failure: "walltime", walltime: "00:30:00",

@@ -3,7 +3,8 @@
 `simkivo-api db ...`: show or apply schema migrations.
 `simkivo-api backup`: copy the database (safe while the server runs).
 `simkivo-api doctor`: check the installation, configuration and clusters.
-`simkivo-api logs backfill`: send the local log files' records a log store lacks."""
+`simkivo-api logs backfill`: send the local log files' records a log store lacks.
+`simkivo-api kpis backfill`: add KPIs that older runs lack, from their stored results."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import argparse
 import asyncio
 import getpass
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -275,6 +277,75 @@ def fields_command(argv: list[str]) -> int:
             failed += 1
             print(f"{run.id}: {type(e).__name__}: {e}", file=sys.stderr)
     print(f"surface fields saved for {done} runs ({skipped} skipped, {failed} failed)")
+    return 1 if failed else 0
+
+
+def _same_kpi(a, b) -> bool:
+    num = (int, float)
+    if isinstance(a, num) and isinstance(b, num):  # a KPI may be stored with fewer digits
+        return math.isclose(a, b, rel_tol=1e-3, abs_tol=2e-3)
+    return a == b
+
+
+def kpis_command(argv: list[str]) -> int:
+    """Add KPIs a completed run lacks (from a version that did not have them), read from its stored
+    results. A stored value is never changed; one that would come out differently now is reported."""
+    from sqlalchemy import select
+
+    from .db import Run
+    from .products import PRODUCTS
+
+    ap = argparse.ArgumentParser(prog="simkivo-api kpis")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("backfill", help="add the KPIs completed runs lack")
+    b.add_argument("--product", choices=sorted(PRODUCTS), help="only runs of this product")
+    b.add_argument("--dry-run", action="store_true", help="only say what would be added")
+    args = ap.parse_args(argv)
+
+    data = _data_dir()
+    db = Database(f"sqlite:///{data / 'simkivo.db'}")
+    with db.session() as s:
+        runs = list(s.scalars(select(Run).where(Run.state == "COMPLETED")))
+    done = failed = complete = no_results = 0
+    added: dict[str, int] = {}
+    for run in runs:
+        product = PRODUCTS.get(run.product)
+        if product is None or (args.product and run.product != args.product):
+            continue
+        res = data / "runs" / run.id / "results"
+        if not res.is_dir():
+            no_results += 1
+            continue
+        try:
+            now = product.kpis(res, run.options, run.params)
+        except Exception as e:  # noqa: BLE001 - report and go on with the other runs
+            failed += 1
+            print(f"{run.id}: {type(e).__name__}: {e}", file=sys.stderr)
+            continue
+        old = run.kpis or {}
+        other = [f"{k} {old[k]} (now {v})" for k, v in now.items()
+                 if old.get(k) is not None and v is not None and not _same_kpi(old[k], v)]
+        if other:
+            print(f"{run.id}: stored values kept, though they differ: {', '.join(other)}", file=sys.stderr)
+        new = {k: v for k, v in now.items() if k not in old and v is not None}
+        if not new:
+            complete += 1
+            continue
+        if not args.dry_run:
+            with db.session() as s:
+                r = s.get(Run, run.id)
+                if r is None:  # deleted meanwhile
+                    continue
+                r.kpis = new | (r.kpis or {})
+                s.commit()
+        done += 1
+        for k in new:
+            added[k] = added.get(k, 0) + 1
+    print(f"KPIs {'would be ' if args.dry_run else ''}added to {done} runs ({complete} lack none, "
+          f"{no_results} without stored results, {failed} failed)"
+          + (f": {', '.join(f'{k} {n}' for k, n in sorted(added.items()))}" if added else ""))
+    if done and not args.dry_run:
+        _cli_audit(db, "kpis.backfill", "runs", args.product or "all", runs=done, added=added)
     return 1 if failed else 0
 
 

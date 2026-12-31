@@ -144,6 +144,14 @@ Not included: `var/secret.key` (without it every user signs in again; tokens kee
 
 To restore: stop the API (`scripts/services.sh stop`), copy a backup over `var/simkivo.db`, start it again. A backup from an older version is upgraded when the API starts.
 
+## KPIs of earlier runs
+
+```sh
+uv run simkivo-api kpis backfill [--product crashbox] [--dry-run]
+```
+
+adds KPIs that a newer version introduced to completed runs that lack them, read from the results in `var/runs/`. A stored value is never changed; where the current version would compute another one, the run is listed. Back up the database first. Runs without stored results stay as they are.
+
 ## Doctor
 
 ```sh

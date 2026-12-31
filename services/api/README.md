@@ -17,6 +17,7 @@ uv run simkivo-api user add NAME        # logins: add | passwd | delete | list
 uv run simkivo-api token create NAME    # API tokens: create | list | revoke
 uv run simkivo-api backup               # copy the database (safe while it runs)
 uv run simkivo-api doctor               # check the installation and the clusters
+uv run simkivo-api kpis backfill        # add KPIs that earlier runs lack
 uv run simkivo-mcp                      # MCP over stdio, relayed to a server (SIMKIVO_URL, SIMKIVO_TOKEN)
 ```
 

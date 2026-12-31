@@ -144,6 +144,14 @@ SQLite の online backup（サーバーが動いていても安全）で DB を 
 
 戻し方：API を止め（`scripts/services.sh stop`）、バックアップを `var/simkivo.db` に上書きし、起動します。古い版のバックアップは、API の起動時に更新されます。
 
+## 以前の計算の KPI
+
+```sh
+uv run simkivo-api kpis backfill [--product crashbox] [--dry-run]
+```
+
+新しい版で増えた KPI を、それを持たない完了済みの計算に、`var/runs/` の結果から読み取って加えます。保存済みの値は変えません。今の版で計算すると値が変わる計算は、一覧に出します。先に DB をバックアップしてください。結果が残っていない計算はそのままです。
+
 ## doctor
 
 ```sh

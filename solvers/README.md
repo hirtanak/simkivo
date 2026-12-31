@@ -66,3 +66,7 @@ Note: OpenFOAM tutorial `controlDict` files may define function objects inline, 
 ## Sample model license
 
 `samples/opencourant/*` (downloaded, not in Git) is © Siemens Industry Software Inc., **CC BY-NC 4.0 (non-commercial use only)**.
+
+## License of the wrappers
+
+`openfoam/` is GPL-3.0-only ([LICENSE](openfoam/LICENSE)): `openfoam/les/` and the motorBike scripts are adapted from OpenFOAM's tutorials. The other wrappers are MIT OR Apache-2.0, like the rest of Simkivo.

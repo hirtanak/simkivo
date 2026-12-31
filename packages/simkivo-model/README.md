@@ -26,7 +26,7 @@ Each command writes the case and prints JSON with the solver command to run on t
 
 ## MeshNavo as the mesher of the crash box
 
-`simkivo-model crashbox --mesher meshnavo` (option `mesher: meshnavo` of the product) meshes with [MeshNavo](https://github.com/hirtanak/MeshNavo) 0.5 instead of Gmsh, the default. Install it with `uv sync --group meshnavo` or `simkivo-model[meshnavo]`; without a wheel for your machine (x86_64, for example) this builds it from source and needs Rust.
+`simkivo-model crashbox --mesher meshnavo` (option `mesher: meshnavo` of the product) meshes with [MeshNavo](https://github.com/hirtanak/MeshNavo) 0.5 instead of Gmsh, the default (in the separate GPL-3.0 package [simkivo-gmsh](../simkivo-gmsh)). Install it with `uv sync --group meshnavo` or `simkivo-model[meshnavo]`; without a wheel for your machine (x86_64, for example) this builds it from source and needs Rust.
 
 - **Geometry**: one connected STEP shell of flat faces without holes, bounded by straight edges. Curved faces or edges, holes, separate shells and gaps are refused with an error.
 - **Element size**: `--size` is the mean element edge to come close to. When every face of the shell has four sides (convex), each edge gets the number of elements that fits its length; opposite edges of a face get the same number, so neighbouring faces share their nodes and the mesh is all quads. Simkivo makes this grid from blocks meshed by MeshNavo.

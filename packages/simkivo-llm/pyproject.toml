@@ -1,12 +1,12 @@
 [project]
 name = "simkivo-llm"
-version = "0.8.0"
+version = "0.9.0"
 description = "Provider-agnostic LLM layer (Ollama first; Anthropic / OpenAI-compatible pluggable) with a tool-calling loop"
 requires-python = ">=3.12"
-license = "GPL-3.0-only"
+license = "MIT OR Apache-2.0"
 authors = [{ name = "Hiroshi Tanaka" }]
 readme = "README.md"
-license-files = ["LICENSE"]
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 dependencies = [
     "httpx>=0.27",
     "jsonschema>=4.23",

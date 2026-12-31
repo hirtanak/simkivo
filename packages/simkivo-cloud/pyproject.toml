@@ -1,12 +1,12 @@
 [project]
 name = "simkivo-cloud"
-version = "0.8.0"
+version = "0.9.0"
 description = "Create and manage cloud HPC clusters for Simkivo (Azure CycleCloud; AWS pluggable)"
 requires-python = ">=3.12"
-license = "GPL-3.0-only"
+license = "MIT OR Apache-2.0"
 authors = [{ name = "Hiroshi Tanaka" }]
 readme = "README.md"
-license-files = ["LICENSE"]
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 dependencies = [
     "simkivo-scheduler",
     "httpx>=0.27",

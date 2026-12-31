@@ -41,6 +41,28 @@ def test_missing_meshnavo_says_how_to_install_it(monkeypatch, tmp_path, capsys):
     assert "uv sync --group meshnavo" in capsys.readouterr().err + str(e.value.code)
 
 
+def test_missing_gmsh_says_how_to_install_it(monkeypatch, tmp_path, capsys):
+    monkeypatch.setitem(sys.modules, "simkivo_gmsh", None)
+    for command in ("crashbox", "bench-cylinder"):
+        with pytest.raises(SystemExit) as e:
+            main([command, "-o", str(tmp_path / command)])
+        assert "simkivo-gmsh" in capsys.readouterr().err + str(e.value.code)
+
+
+def test_only_the_gmsh_package_imports_gmsh():
+    """Gmsh is GPL/AGPL software: the MIT OR Apache-2.0 packages must not use or require it."""
+    root = Path(__file__).parents[3]
+    for package in [*root.glob("packages/*"), root / "services/api"]:
+        project = tomllib.loads((package / "pyproject.toml").read_text())["project"]
+        if package.name == "simkivo-gmsh":
+            assert project["license"] == "GPL-3.0-only"
+            continue
+        assert "GPL" not in project["license"]
+        assert not [d for d in project["dependencies"] if "gmsh" in d]
+        for f in package.glob("src/**/*.py"):
+            assert not re.search(r"^\s*(import|from) gmsh\b", f.read_text(), re.MULTILINE), f
+
+
 def test_gmsh_stays_the_default(tmp_path, capsys):
     main(["crashbox", "-o", str(tmp_path), "--size", "15"])
     info = json.loads(capsys.readouterr().out)

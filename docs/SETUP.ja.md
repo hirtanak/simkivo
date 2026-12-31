@@ -268,6 +268,7 @@ uv run simkivo-api user add USERNAME      # 最初のログインを作成
 
 ```bash
 uv sync --group meshnavo                   # あとで --group なしの `uv sync` を実行すると外れる
+uv sync --group meshnavo --no-group gmsh   # GPL / AGPL の Gmsh を入れず、MeshNavo だけにする
 ```
 
 wheel があるのは macOS arm64 と Linux arm64（glibc 2.28 以上）だけ。x86_64 を含むほかの環境では uv がソースからビルドするため、Rust（1.100.1 で確認）と C のリンカーが必要。使える形状と Gmsh のメッシュとの違いは [simkivo-model](../packages/simkivo-model/README.ja.md#クラッシュボックスを-meshnavo-でメッシュ化する) を参照。

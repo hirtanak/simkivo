@@ -1,4 +1,5 @@
-"""The choice of the shell mesher: Gmsh (default) or MeshNavo (optional extra `meshnavo`).
+"""The choice of the shell mesher: Gmsh (default, in the separate package simkivo-gmsh) or MeshNavo
+(optional extra `meshnavo`).
 
 Importing this module loads neither of them, and a case loads only the one it uses.
 """
@@ -8,6 +9,7 @@ from __future__ import annotations
 import re
 import sys
 from importlib.metadata import PackageNotFoundError, version
+from importlib.util import find_spec
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -33,6 +35,14 @@ def mesher_versions(mesher: str = "gmsh") -> dict[str, str | None]:
     return out
 
 
+def require_gmsh() -> None:
+    """ValueError when the package that meshes with Gmsh is not installed."""
+    if find_spec("simkivo_gmsh") is None:
+        raise ValueError("this case is meshed with Gmsh, which is not installed: run `uv sync` in the Simkivo "
+                         "directory without `--no-group gmsh` (or install simkivo-gmsh; GPL-3.0, Gmsh itself "
+                         "is GPL or AGPL)")
+
+
 def require_meshnavo() -> str:
     """The installed MeshNavo version; ValueError when it is missing or not supported."""
     found = _installed("meshnavo")
@@ -47,13 +57,14 @@ def require_meshnavo() -> str:
 
 def load_mesher(mesher: str) -> None:
     """Call before CadQuery is loaded: Gmsh 5.0.0 crashes on macOS when CadQuery came first (see
-    mesh.py). There that order is an error here instead of a crash, e.g. for a Gmsh case after a
-    MeshNavo case in one process. ValueError when MeshNavo is chosen but missing or not supported."""
+    simkivo_gmsh.shell). There that order is an error here instead of a crash, e.g. for a Gmsh case after a
+    MeshNavo case in one process. ValueError when the chosen mesher is missing or not supported."""
     if mesher == "gmsh":
+        require_gmsh()
         if sys.platform == "darwin" and "OCP" in sys.modules and "gmsh" not in sys.modules:
             raise RuntimeError("Gmsh must be loaded before CadQuery on macOS: build this case in a new process, "
-                               "or import simkivo_model.mesh first")
-        from . import mesh  # noqa: F401
+                               "or import simkivo_gmsh.shell first")
+        import simkivo_gmsh.shell  # noqa: F401
     elif mesher == "meshnavo":
         require_meshnavo()
     else:
@@ -66,7 +77,7 @@ def mesh_step_shell(step_path: str | Path, size: float, mesher: str = "gmsh") ->
 
     load_mesher(mesher)
     if mesher == "gmsh":
-        from .mesh import mesh_shell
+        from simkivo_gmsh.shell import mesh_shell
 
         mesh, info = mesh_shell(step_path, size), {}
     else:

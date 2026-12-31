@@ -13,8 +13,10 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 from simkivo_model import meshers
-from simkivo_model.mesh import ShellMesh, mesh_shell  # Gmsh before CadQuery (see mesh.py)
 from simkivo_model.products.crashbox import Bead, CrashBoxParams, export, midsurface
+from simkivo_model.shell_mesh import ShellMesh
+
+meshers.load_mesher("gmsh")  # before CadQuery (see simkivo_model.meshers)
 
 if os.environ.get("SIMKIVO_REQUIRE_MESHNAVO"):
     import meshnavo
@@ -55,7 +57,7 @@ def test_each_edge_is_divided_by_its_length(tmp_path, params, size):
     assert (s.method, s.levels, len(s.triangles)) == ("edges", None, 0)
     q = ShellMesh(s.nodes, s.quads, s.triangles).quality()
     assert q["edge_mean"] == pytest.approx(size, rel=0.15)
-    gmsh = mesh_shell(path, size)
+    gmsh = meshers.mesh_step_shell(path, size)[0]
     assert q["edge_min"] > 0.8 * gmsh.quality()["edge_min"]  # the time step of the solver follows it
     assert q["elements"] == pytest.approx(gmsh.n_elements, rel=0.25)
     uses = edge_uses(s)
@@ -97,7 +99,7 @@ def test_mean_edge_is_the_closest_to_the_element_size(tmp_path, params, size, ha
     free = {n for e, k in uses.items() if k == 1 for n in e}
     assert set(np.round(s.nodes[np.array(sorted(free)) - 1, 2], 6)) == {0.0, 200.0}
     assert len(np.unique(np.round(s.nodes, 6), axis=0)) == len(s.nodes)
-    gmsh_elements = mesh_shell(path, size).n_elements
+    gmsh_elements = meshers.mesh_step_shell(path, size)[0].n_elements
     assert gmsh_elements / 4 < len(s.quads) + len(s.triangles) < gmsh_elements * 4
 
 

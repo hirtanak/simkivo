@@ -2,7 +2,7 @@
 
 Off unless SIMKIVO_RESULT_CACHE names a directory. A case is identical when the product, the
 cluster, the resolved parameters and options, the code that builds and reads the case (all of
-simkivo_model and the product catalogue) and the mesher versions (Gmsh, and MeshNavo for the cases
+simkivo_model and simkivo_gmsh, and the product catalogue) and the mesher versions (Gmsh, and MeshNavo for the cases
 that use it) are the same; the built files themselves are not hashed (CAD files carry a timestamp).
 On a hit the run is neither built nor submitted: the cached result files are copied into the run and it ends in the cached state, with the KPIs
 of the original run, its core-hours (`_usage`, so effort counts stay those of the real
@@ -19,6 +19,7 @@ import os
 import shutil
 import tempfile
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -35,9 +36,12 @@ def code_fingerprint() -> str:
     from . import products
 
     h = hashlib.sha256()
-    root = Path(simkivo_model.__file__).parent
-    for f in sorted(root.rglob("*.py")):
-        h.update(str(f.relative_to(root)).encode() + b"\0" + f.read_bytes())
+    gmsh = find_spec("simkivo_gmsh")  # optional package: the Gmsh meshing
+    for package in (simkivo_model.__file__, gmsh and gmsh.origin):
+        if package:
+            root = Path(package).parent
+            for f in sorted(root.rglob("*.py")):
+                h.update(str(f.relative_to(root)).encode() + b"\0" + f.read_bytes())
     h.update(Path(products.__file__).read_bytes())
     return h.hexdigest()
 

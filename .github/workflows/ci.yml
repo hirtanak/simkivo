@@ -44,6 +44,12 @@ jobs:
         env:
           SIMKIVO_REQUIRE_MESHNAVO: "1"  # fail instead of skipping the MeshNavo tests
         run: uv run --group meshnavo pytest -q
+      - name: Without Gmsh (GPL/AGPL), MeshNavo meshes the crash box
+        run: |
+          uv sync --locked --group meshnavo --no-group gmsh
+          uv run --no-sync python -c "import importlib.util as u, sys; sys.exit(any(map(u.find_spec, ('gmsh', 'simkivo_gmsh'))))"
+          uv run --no-sync python -c "import simkivo_api.main"
+          uv run --no-sync simkivo-model crashbox -o "$RUNNER_TEMP/crashbox" --mesher meshnavo
 
   python-without-meshnavo:
     name: Python without MeshNavo (default install)

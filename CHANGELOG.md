@@ -1,12 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 — MIT OR Apache-2.0, cluster choice, new solvers and comparable studies
 
 **English**
 
+- **License: MIT OR Apache-2.0** (before: GPL-3.0-only), at your option. Two parts stay GPL-3.0-only: the new package `simkivo-gmsh` and `solvers/openfoam`. Versions up to 0.8.0 stay available under GPL-3.0-only. Details: [README](README.md#license).
+- **Gmsh is in a package of its own, `simkivo-gmsh`**, because it is GPL software, and the binary packages of Gmsh 5.0.0, which this release locks (0.8.0: 4.15.2), are as a whole under the AGPL. `uv sync` installs it as before and Gmsh stays the default mesher. `uv sync --no-group gmsh` leaves it out: the crash box then needs `mesher: meshnavo`, and `bench_cylinder` is refused with a message. If you install the wheels yourself, add `simkivo-gmsh`. `simkivo_model.mesh` is now `simkivo_gmsh.shell`.
+- **After the upgrade, run Deploy solvers once per cluster**: the wrappers changed, and `simkivo-api doctor` says so until then.
 - **MeshNavo as an optional mesher of the crash box** (`mesher: meshnavo`, CLI `--mesher meshnavo`; Gmsh stays the default): `uv sync --group meshnavo` installs MeshNavo 0.5 (on x86_64 this needs Rust). It takes one shell of flat faces without holes and with straight edges. The element size is the mean edge length to come close to. On shells of four-sided faces, such as the crash box, each edge is divided by its length; with other faces, all faces are halved the same number of times, and narrow ones get short edges ([comparison](packages/simkivo-model/README.md#meshnavo-as-the-mesher-of-the-crash-box)). AutoSim exports and trajectory programs treat runs from before the option as Gmsh runs and MeshNavo runs as another load case.
 - **Fix: the MeshNavo mesher refused some element sizes it can mesh**: when the next halving step exceeds the element limit, the step before is now used while its mean edge is the closest to the size.
-- **A crash box case loads only the mesher it uses**: with `mesher: meshnavo` the Gmsh library is no longer loaded, and CadQuery is loaded only where a shape is built. Gmsh stays a required dependency. CI also tests the default install without MeshNavo.
+- **A crash box case loads only the mesher it uses**: with `mesher: meshnavo` the Gmsh library is no longer loaded, and CadQuery is loaded only where a shape is built. CI also tests the default install without MeshNavo.
 - **The result cache tells mesher versions apart**: the key holds the versions of Gmsh and, where it is used, MeshNavo. `simkivo-bench cache-rekey` takes results from before the versions were recorded as made with the installed ones: back up the cache first, and leave out (or compute again) the results whose mesher version is not known.
 - **Crash box studies rank by crush length and peak force by default** (before: absorbed energy and peak force): the impact energy is fixed, so all designs absorb nearly the same energy (within 1.2 % for seven designs at 2 mm elements) and it does not tell them apart. Absorbed energy stays a KPI and can still be chosen as an objective. `max_crush_mm` is the impactor's largest travel, including the gap before contact (0.5 mm by default).
 - **A study keeps its objectives when a product's defaults change** (migration 0023): a study now stores the defaults it is made with, and existing studies without objectives of their own get the earlier ones, so the new defaults do not change their best design, front and next trials (leaving out runs that cannot be compared, below, can). `PATCH /api/studies/{id}` with `objectives: []` goes back to the current defaults. Refine and suggest trials record the objectives and constraints that chose their designs.
@@ -60,9 +63,12 @@
 
 **日本語**
 
+- **ライセンスを MIT OR Apache-2.0 に変更**（以前は GPL-3.0-only）。どちらかを選べる。新しいパッケージ `simkivo-gmsh` と `solvers/openfoam` は GPL-3.0-only のまま。0.8.0 までの版は、今後も GPL-3.0-only で利用できる。詳細は [README](README.ja.md#ライセンス)。
+- **Gmsh を別のパッケージ `simkivo-gmsh` に分けた**。Gmsh は GPL のソフトウェアで、この版で固定している Gmsh 5.0.0（0.8.0 では 4.15.2）のバイナリは、全体として AGPL のため。`uv sync` ではこれまでどおり導入され、既定のメッシャーも Gmsh のまま。`uv sync --no-group gmsh` とすると入らない。その場合、クラッシュボックスは `mesher: meshnavo` が必要で、`bench_cylinder` は理由を示して受け付けない。wheel を自分で導入する場合は `simkivo-gmsh` を加える。`simkivo_model.mesh` は `simkivo_gmsh.shell` になった。
+- **更新後に、クラスタごとに Deploy solvers を 1 回実行する**：実行スクリプトが変わったため。実行するまで `simkivo-api doctor` が知らせる。
 - **クラッシュボックスのメッシャーに MeshNavo を選べる（任意）**（`mesher: meshnavo`、CLI は `--mesher meshnavo`。既定は Gmsh のまま）：`uv sync --group meshnavo` で MeshNavo 0.5 を導入する（x86_64 では Rust が必要）。使える形状は、穴のない平面と直線の辺でできた 1 つのシェル。要素サイズは平均辺長の目標値になる。クラッシュボックスのように四辺形の面だけのシェルでは、辺ごとに長さに合わせて分割する。ほかの面があると全部の面を同じ回数だけ二等分するため、幅の狭い面の辺が短くなる（[比較](packages/simkivo-model/README.ja.md#クラッシュボックスを-meshnavo-でメッシュ化する)）。AutoSim の書き出しと軌道のプログラムでは、このオプションがなかったころのランは Gmsh のランとして、MeshNavo のランは別の荷重条件として扱われる。
 - **修正：MeshNavo のメッシャーが、作れるはずの要素サイズを拒否することがあった**。次の二等分で要素数の上限を超えるときも、直前の回数の平均辺長が指定サイズに最も近ければ、それを使う。
-- **クラッシュボックスは使うメッシャーだけを読み込む**：`mesher: meshnavo` では Gmsh のライブラリを読み込まない。CadQuery も形状を作るときだけ読み込む。Gmsh は必須の依存のまま。CI では、MeshNavo を入れない既定の導入も試験する。
+- **クラッシュボックスは使うメッシャーだけを読み込む**：`mesher: meshnavo` では Gmsh のライブラリを読み込まない。CadQuery も形状を作るときだけ読み込む。CI では、MeshNavo を入れない既定の導入も試験する。
 - **結果キャッシュがメッシャーの版を区別する**：キーに Gmsh の版と、使う場合は MeshNavo の版が入る。`simkivo-bench cache-rekey` は、版の記録がない結果を、導入済みの版で作ったものとして扱う。先にキャッシュをバックアップし、メッシャーの版が分からない結果は除外するか計算し直す。
 - **クラッシュボックスのスタディは、既定で圧壊量とピーク荷重で順位を付ける**（以前は吸収エネルギーとピーク荷重）：衝突のエネルギーが一定なので、どの案もほぼ同じエネルギーを吸収し（2 mm の要素で計算した 7 案の差は 1.2 % 以内）、案の優劣が分からないため。吸収エネルギーは KPI に残り、目的関数にも選べる。`max_crush_mm` は衝突体の最大移動量で、接触前のすき間（既定 0.5 mm）を含む。
 - **製品の既定の目的関数が変わっても、スタディの目的関数は変わらない**（migration 0023）：スタディは作成時の既定値を保存する。目的関数を指定していない既存のスタディには以前の既定値を保存するため、新しい既定値で最良の案、パレートフロント、次の試行が変わることはない（下の、比較できない結果を除く変更で変わることはある）。`PATCH /api/studies/{id}` で `objectives: []` を送ると、現在の既定値に戻る。refine と suggest の試行には、案を選んだときの目的関数と制約を記録する。

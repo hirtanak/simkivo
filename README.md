@@ -12,7 +12,7 @@
 
 ▶ **[What's new, v0.1.0 → v0.4.0 (30 s, MP4)](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**: design studies, Azure CycleCloud, Bayesian optimisation and job arrays, single sign-on and sharing, the LLM bench (Japanese captions).
 
-**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.8.0**. It:
+**Simkivo** (シムキボ) is an integrated HPC simulation platform, version **0.9.0**. It:
 
 - turns product parameters into CAD, meshes and solver cases: OpenCourant for crash, OpenFOAM for CFD
 - runs them on Slurm, PBS or Kubernetes clusters over SSH: on-premises, Azure CycleCloud or AWS ParallelCluster
@@ -22,9 +22,9 @@ Design studies keep the search for a better design together: trials of runs (a D
 
 | Area | What it does |
 |---|---|
-| Products | Parametric models with JSON Schema forms: crash box, Ahmed body, motorBike windscreen, transient motorBike, water splash; verification products with reference solutions (cantilever beam, parallel-plate channel, DFG cylinder) |
+| Products | Parametric models with JSON Schema forms: crash box, Ahmed body, motorBike windscreen, transient motorBike, water splash; verification products with reference solutions (cantilever beam, parallel-plate channel, DFG cylinder) and optimisation benchmarks (beam section, 10-bar and 25-bar trusses, RAE 2822 airfoil) |
 | CAD and mesh | CadQuery, Gmsh, snappyHexMesh; optionally MeshNavo for the crash box |
-| Solvers | OpenCourant (OpenRadioss community continuation), OpenFOAM v2606 |
+| Solvers | OpenCourant (OpenRadioss community continuation), OpenFOAM v2606; optionally CalculiX 2.24 and SU2 8.5.0 |
 | Clusters | Slurm, PBS and Kubernetes over SSH, readiness check, solver deployment, cloud start and stop, idle stop, core-hour and cost display |
 | Terminal | Browser SSH terminal on Azure CycleCloud clusters (scheduler node, a run's job directory or compute node) in a new tab; opt-in per login, every session logged and recorded. As each person's own Linux account (default on new Azure clusters) or the cluster's shared one |
 | Cloud | Azure CycleCloud servers and Slurm / OpenPBS clusters created from the dashboard: read-only checks, a priced plan to approve, a dedicated resource group, AMD-first VM sizes, Spot compute nodes, Slurm / OpenPBS clusters on their own or with a new server; stop keeps the scheduler disks for the next start, delete removes them |
@@ -58,7 +58,8 @@ Design studies keep the search for a better design together: trials of runs (a D
 | [`packages/simkivo-cloud`](packages/simkivo-cloud) | Cloud provisioners (Azure CycleCloud): create and delete servers and clusters, plans with prices |
 | [`packages/simkivo-llm`](packages/simkivo-llm) | LLM providers (Ollama, Claude API, OpenAI API), tool-calling loop |
 | [`packages/simkivo-bench`](packages/simkivo-bench) | LLM bench: suites of cases, harness, checks, reports, CLI `simkivo-bench` |
-| [`packages/simkivo-model`](packages/simkivo-model) | Product parameters → CadQuery → Gmsh / snappyHexMesh → solver cases, KPIs |
+| [`packages/simkivo-model`](packages/simkivo-model) | Product parameters → CadQuery → mesh → solver cases, KPIs |
+| [`packages/simkivo-gmsh`](packages/simkivo-gmsh) | Meshing with Gmsh, a package of its own because it is GPL-3.0-only |
 | [`services/api`](services/api) | FastAPI backend: run lifecycle, KPIs, 3D meshes, live events, chat agent |
 | [`apps/dashboard`](apps/dashboard) | Next.js dashboard |
 | [`solvers`](solvers) | Solver wrappers run on the clusters, OpenCourant installer, sample download script |
@@ -80,7 +81,7 @@ scripts/services.sh start                      # https://localhost:8443
 
 See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant, TLS and real clusters.
 
-## Status and known limitations (v0.8.0)
+## Status and known limitations (v0.9.0)
 
 - **AutoSim trajectory programs are checked, not sandboxed.** A program imported from AutoSim runs in a separate process with a time limit, after static checks and an administrator's review of its code; the process itself can still reach the network and the file system. Programs are enabled per design group only where they pass the acceptance limits: since 0.7.1 design subgroups (for example a bead on all four walls) are judged too. Approved again on 28 crash box acceptance designs, the first program passes only for designs with no bead: beads on all four walls miss the peak by 11.8 %, too few other one-bead designs remain to judge, and two beads fail (worst crush error up to 43 %), so every beaded design is marked out of scope. A GP is shown next to each prediction (fixed in 0.7.1: it now scales its inputs). Only `crashbox` has trajectories so far.
 
@@ -107,7 +108,17 @@ See [docs/SETUP.md](docs/SETUP.md) for the full procedure, including OpenCourant
 
 Copyright (C) 2026 Hiroshi Tanaka
 
-This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for details.
+Simkivo is licensed under either of the [MIT license](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option (`MIT OR Apache-2.0`), except for these parts:
+
+| Part | License |
+|---|---|
+| [`packages/simkivo-gmsh`](packages/simkivo-gmsh), the meshing with Gmsh | GPL-3.0-only |
+| [`solvers/openfoam`](solvers/openfoam), wrappers and settings for OpenFOAM, partly adapted from its tutorials | GPL-3.0-only |
+| `packages/simkivo-model/src/simkivo_model/step_shell.py` and its test, from MeshNavo | MIT |
+
+`uv sync` also installs `simkivo-gmsh` and Gmsh. Anyone who passes on that combined installation has to follow the GPL and, for the Gmsh 5 binaries, the AGPL. `uv sync --no-group gmsh` leaves both out ([what then works](packages/simkivo-gmsh/README.md)). Versions up to 0.8.0 were released under GPL-3.0-only and stay available under it. How the parts were checked: [docs/compliance/licensing-0.9.0.md](docs/compliance/licensing-0.9.0.md).
+
+Unless you state otherwise, any contribution you intentionally submit for inclusion in the MIT OR Apache-2.0 parts, as defined in the Apache-2.0 license, is dual licensed in the same way, without additional terms or conditions.
 
 ## Trademarks and third-party software
 
@@ -116,7 +127,7 @@ This program is free software: you can redistribute it and/or modify it under th
 - The OpenFOAM settings in `solvers/openfoam/les/` are adapted from the OpenFOAM tutorial `incompressible/pisoFoam/LES/motorBike`. The motorBike geometry and the `incompressible/simpleFoam/motorBike` and `multiphase/interFoam/RAS/motorBike` cases (used as templates by the steady aero and water-splash products) are copied from the user's OpenFOAM installation at run time and are not redistributed here.
 - The OpenCourant QA models used as solver samples are © Siemens Industry Software Inc., licensed CC BY-NC 4.0 (non-commercial use only). They are not included in this repository. `solvers/opencourant/fetch_samples.sh` downloads them.
 - OpenRadioss is a trademark of its respective owner. OpenCourant is an independent community continuation of OpenRadioss.
-- Python and JavaScript dependencies keep their own licenses (see `uv.lock` and `apps/dashboard/package-lock.json`). Gmsh is GPL-2.0-or-later, which is compatible with this project's license. The optional MeshNavo is MIT OR Apache-2.0; `packages/simkivo-model/src/simkivo_model/step_shell.py` comes from that project (MIT, see `packages/simkivo-model/LICENSES`).
+- Python and JavaScript dependencies keep their own licenses (see `uv.lock` and `apps/dashboard/package-lock.json`). Gmsh is GPL-2.0-or-later, and its 5.0.0 binary packages are as a whole AGPL-3.0-or-later; only `simkivo-gmsh` uses it. The optional MeshNavo is MIT OR Apache-2.0; `packages/simkivo-model/src/simkivo_model/step_shell.py` comes from that project (MIT, see `packages/simkivo-model/LICENSES`).
 
 ## Author
 

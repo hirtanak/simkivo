@@ -25,7 +25,7 @@ uv run python examples/p2_ahmed.py --cluster dev-pbs --angles 25 35
 
 ## クラッシュボックスを MeshNavo でメッシュ化する
 
-`simkivo-model crashbox --mesher meshnavo`（製品のオプションでは `mesher: meshnavo`）を指定すると、既定の Gmsh の代わりに [MeshNavo](https://github.com/hirtanak/MeshNavo) 0.5 でメッシュを作る。`uv sync --group meshnavo` か `simkivo-model[meshnavo]` で導入する。wheel がない環境（x86_64 など）ではソースからビルドされるため、Rust が必要。
+`simkivo-model crashbox --mesher meshnavo`（製品のオプションでは `mesher: meshnavo`）を指定すると、既定の Gmsh（GPL-3.0 の別パッケージ [simkivo-gmsh](../simkivo-gmsh)）の代わりに [MeshNavo](https://github.com/hirtanak/MeshNavo) 0.5 でメッシュを作る。`uv sync --group meshnavo` か `simkivo-model[meshnavo]` で導入する。wheel がない環境（x86_64 など）ではソースからビルドされるため、Rust が必要。
 
 - **使える形状**：穴のない平面と直線の辺でできた、つながった 1 つの STEP シェル。曲面、曲線の辺、穴、分かれたシェル、すき間はエラーになる。
 - **要素サイズ**：`--size` は平均辺長の目標値。すべての面が凸の四辺形なら、辺ごとに長さに合った分割数を決める。面の向かい合う辺は同じ分割数になるため、隣り合う面の節点が一致し、要素はすべて四角形になる。この格子は、MeshNavo で作ったブロックを Simkivo が並べて作る。

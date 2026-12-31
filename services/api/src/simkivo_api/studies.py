@@ -867,7 +867,7 @@ class Studies:
                 a, b = labels(st.product, [asked, trained["options"]])
                 raise ValueError(f"the surrogate learnt from runs with {b}, these designs would run with {a}: "
                                  "give the same options, or train a surrogate on such runs")
-        was, now = trained.get("mesher_version"), installed_version(st.product, options)
+        was, now = trained.get("mesher_version"), installed_version(st.product, trained["options"])
         if was != now:
             raise ValueError(f"the surrogate learnt from runs meshed with version {was} of the mesher, and {now} is installed: "
                              "its predictions cannot be checked with other meshes. Run a DOE and train a new surrogate")

@@ -79,7 +79,7 @@ export class MockApi {
       trials_count: s.trials.length, trial_seq: Object.fromEntries(s.trials.map((t) => [t.id, t.seq])),
       budget: { max_cost_usd: 100, max_runs: max, custom: !!s.budget, runs: runs.length, spent_usd: 0,
                 committed_usd: 0, remaining_usd: 100, core_hours: done.length * 0.02 },
-      conditions: detail ? s.conditions ?? [] : undefined, unassigned_runs: 0, created_at: NOW, updated_at: NOW, owner_id: s.owner_id ?? "tester", role: s.role ?? "owner",
+      conditions: detail ? s.conditions ?? [] : undefined, cautions: detail ? s.cautions ?? {} : undefined, unassigned_runs: 0, created_at: NOW, updated_at: NOW, owner_id: s.owner_id ?? "tester", role: s.role ?? "owner",
       trials: detail ? s.trials.map((t) => ({ ...t, ...counts(runs.filter((r) => r.trial_id === t.id)) })) : undefined };
   }
 

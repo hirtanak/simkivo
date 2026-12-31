@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import re
 import shutil
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -147,6 +148,23 @@ def test_runs_without_a_mesher_count_as_gmsh(lab):
     b = lab.study("B")
     lab.run("r4", b, design(thickness=1.8), series(), options=OPTIONS | {"mesher": "meshnavo"})
     assert lab.export(["B"], source="series").manifest["condition"]["options"]["mesher"] == "meshnavo"
+
+
+def test_versions_of_a_mesher_are_exported_apart(lab):
+    a = lab.study("A")
+    for i, version in enumerate((None, None, "5.0.0", "5.0.0", "4.15.2")):
+        lab.run(f"r{i}", a, design(thickness=1.4 + i / 10), series())
+        if version:
+            lab.db.update(f"r{i}", build_info={"solver": "opencourant", "mesher_versions": {"gmsh": version}})
+    with pytest.raises(ValueError, match="different versions") as e:
+        lab.export(["A"], source="series", allow_mixed=True)
+    ids = {n: i for i, n in re.findall(r"([0-9a-f]{12}) \((.+?), \d runs", str(e.value))}
+    assert set(ids) == {"gmsh of unknown version", "gmsh 5.0.0", "gmsh 4.15.2"}
+    ex = lab.export(["A"], source="series", condition=ids["gmsh 5.0.0"])
+    assert [r["run_id"] for r in ex.manifest["runs"]] == ["r2", "r3"]
+    assert ex.manifest["condition"]["mesher_version"] == "5.0.0"
+    with pytest.raises(ValueError, match="no run has the condition"):
+        lab.export(["A"], source="series", condition="nope")
 
 
 def test_load_cases_must_match_unless_given_as_scalars(lab):

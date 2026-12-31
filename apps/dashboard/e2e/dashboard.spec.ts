@@ -446,6 +446,24 @@ test("studies: runs under different conditions are ranked apart", async ({ page 
   expect(errors).toEqual([]);
 });
 
+test("the crash box says what its results are good for, and which peak force is not decided", async ({ page }) => {
+  const api = new MockApi();
+  const why = "peak_force_kN is not reliable for this design: it depends on the mesh";
+  api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null, trials: [], cautions: { r1: [why] } });
+  api.runs.push(run("r1", "Box D01", { study_id: "s1", kpis: { ...run("x", "x").kpis, max_crush_mm: 32, _warnings: [why] } }),
+                run("r2", "Box D02", { study_id: "s1", kpis: { ...run("x", "x").kpis, max_crush_mm: 38 } }));
+  const errors = await open(page, api, "/studies?id=s1");
+  await expect(page.getByText("For comparing designs, not for absolute values")).toBeVisible();
+  await expect(page.locator(".tile").first()).toContainText(why);
+  await expect(page.locator("tr", { hasText: "Box D01" }).last()).toContainText("not decided");
+  await expect(page.locator("tr", { hasText: "Box D02" }).last()).not.toContainText("not decided");
+  await page.goto("/compare?ids=r1,r2");
+  await expect(page.getByText(`Box D01: ${why}`)).toBeVisible();
+  await page.goto("/runs/new");
+  await expect(page.getByText("For comparing designs, not for absolute values")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("studies: a baseline under other conditions is neither ranked nor compared with", async ({ page }) => {
   const api = new MockApi();
   api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null, trials: [], baseline_run_id: "r0",
@@ -602,9 +620,11 @@ test("chat: the approval of a trial says the conditions it runs under", async ({
     messages: [{ id: "m1", role: "assistant", content: "", tool_calls: [call] }],
     pending: { calls: [call], preview: { action: "Add trial", label: "Box", study: "Box", product: "crashbox", cluster: "dev-slurm",
       ntasks: 4, count: 1, designs: [{ thickness: 1.8 }], plan_id: "p1", ignored_params: ["beads"],
+      cautions: ["in 2 of the 6 runs it is based on, peak_force_kN is not reliable"],
       conditions: { element_size_mm: 2, mesher: "gmsh" } } } });
   const errors = await open(page, api, "/chat?id=c8");
   await expect(page.getByText("element_size_mm = 2, mesher = gmsh")).toBeVisible();
+  await expect(page.getByText("in 2 of the 6 runs it is based on")).toBeVisible();
   await expect(page.getByText("The earlier runs also differ in beads: their most frequent combination is used.")).toBeVisible();
   expect(errors).toEqual([]);
 });

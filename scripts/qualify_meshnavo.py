@@ -91,7 +91,7 @@ MESH_ONLY: list[tuple[dict, float]] = [
 LIMITS = {
     "mesh": {"aspect_max": 10.5, "angle_min": 40.0, "angle_max": 140.0},  # MeshNavo, every case
     # largest difference of MeshNavo from Gmsh, percent, by element size. The peak force is the KPI the product
-    # optimises, that of the whole run. It has a limit unless the product itself says of either run that it is
+    # optimises, that of the whole run. It has a limit unless the product itself says of MeshNavo's run that it is
     # not reliable (late_force_ratio, kpi.py: the force is about as high at the very end of the crush); then the
     # number is reported as LIMITED. The peak of the first 90 % of the crush has a limit in every case
     "crush_pct": {"5": 10.0, "3": 5.0, "2": 5.0}, "mean_force_pct": {"5": 10.0, "3": 5.0, "2": 5.0},
@@ -283,7 +283,7 @@ def judge(report: dict, curve: Callable[[str, float, str], tuple], note: Callabl
         main = [float(f[x <= 0.9 * x[-1]].max()) for x, f in curves]
         diff = {k: 100 * (pair[1][v] / pair[0][v] - 1) for k, v in KEYS.items()}
         diff["main_peak_force_pct"] = 100 * (main[1] / main[0] - 1)
-        late[name, size] = any(_unsure(r) for r in pair)
+        late[name, size] = _unsure(pair[1])  # MeshNavo's run: the one a user has
         off = curve_difference(*curves)
         out["comparison"].append({"name": name, "size": size, "holdout": name in HOLDOUT, **{k: round(v, 2) for k, v in diff.items()},
                                   "main_peak_force_kN": [round(v, 2) for v in main], "peak_limited": late[name, size],

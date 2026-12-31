@@ -1,4 +1,6 @@
 # Push a tag vX.Y.Z to build the Python packages and publish a GitHub Release with them.
+# Run by hand (Actions > Release > Run workflow) on the release candidate before the tag: everything but the
+# release itself, with the same packages, SBOM and checksums in the artifact `dist`.
 # The release job runs in the "release" environment; add yourself as required reviewer once the
 # repository is public (private repositories on GitHub Free cannot enforce reviewers).
 name: Release
@@ -6,6 +8,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,7 +24,8 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Tag must match every package version
         run: |
-          v="${GITHUB_REF_NAME#v}"
+          v=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -1)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; fi
           for f in pyproject.toml packages/*/pyproject.toml services/api/pyproject.toml; do
             grep -q "^version = \"$v\"" "$f" || { echo "::error file=$f::version is not $v"; exit 1; }
           done
@@ -43,6 +47,19 @@ jobs:
           uv export --locked --format cyclonedx1.5 -o dist/sbom-python.cdx.json
           if grep -i gmsh dist/sbom-python.cdx.json; then echo "::error::the release depends on Gmsh"; exit 1; fi
           (cd apps/dashboard && npm sbom --package-lock-only --sbom-format cyclonedx) > dist/sbom-dashboard.cdx.json
+      - name: Upgrade an installation of 0.8.0 in place, and go back
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -q --no-install-recommends \
+            libglu1-mesa libxcursor1 libxft2 libxinerama1 libxext6 libgomp1
+          gh release download v0.8.0 --repo "$GITHUB_REPOSITORY" -p '*.whl' -D "$RUNNER_TEMP/old"
+          RUSTUP_TOOLCHAIN=1.100.1 scripts/check_upgrade.sh "$RUNNER_TEMP/old" dist
+      - name: Source and checksums
+        run: |
+          echo "$GITHUB_SHA $GITHUB_REF" > dist/SOURCE.txt
+          (cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" .)
+          cat dist/SOURCE.txt dist/SHA256SUMS | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -82,6 +99,7 @@ jobs:
 
   release:
     needs: [build, ci, gmsh, integration]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release

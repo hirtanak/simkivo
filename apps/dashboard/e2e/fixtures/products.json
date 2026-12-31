@@ -3,6 +3,7 @@
   "name": "crashbox",
   "title": "Crash box (axial impact)",
   "solver": "opencourant",
+  "screening": "For comparing designs, not for absolute values: crush, mean and peak force of one design differ by up to 10 to 15 % between two meshes, and the model is not validated against tests. Check a chosen design, and one near a limit, independently.",
   "params_schema": {
    "$defs": {
     "Bead": {

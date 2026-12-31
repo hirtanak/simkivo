@@ -77,6 +77,8 @@ def test_no_release_without_the_gmsh_tests():
     root = Path(__file__).parents[3] / ".github/workflows"
     release, integration = ((root / f).read_text() for f in ("release.yml", "integration.yml"))
     assert "needs: [build, ci, gmsh, integration]" in release
+    # a trial run by hand never publishes
+    assert release.count("gh release create") == 1 and "if: github.event_name == 'push' && github.ref_type == 'tag'" in release
     assert "infra/dev-cluster/check_gmsh.py" in integration and "scripts/qualify_meshnavo.py" in integration
 
 

@@ -5,7 +5,7 @@
 | Workflow | When | What |
 |---|---|---|
 | [`ci.yml`](../.github/workflows/ci.yml) | Every push to `main`, every pull request, manual | **python**: Ubuntu 24.04, Python from `.python-version` (3.12), exact versions from `uv.lock` (`uv sync --locked --group gmsh`; Rust 1.100.1 builds MeshNavo from its source distribution, because there is no x86_64 wheel), `ruff check`, `pytest` with both meshers. **python-default**: the installation as released (`uv sync --locked`), with no Gmsh and none of its system libraries: all tests, start and restart of the API. **packages**: builds the wheels and source distributions, checks their licenses and dependencies (`scripts/check_dist.py`) and installs them as documented, without a mesher and with Gmsh (`scripts/check_wheel_install.sh`). **python-without-meshnavo**: Gmsh only, and the tests of the model package, the result cache and AutoSim. **dashboard**: Node 22, `npm ci`, `tsc --noEmit`, `npm run build`, then the Playwright end-to-end tests (`apps/dashboard/e2e`, Chromium, the API mocked in the browser). **audit**: `pip-audit` and `npm audit` |
-| [`release.yml`](../.github/workflows/release.yml) | Push of a tag `vX.Y.Z` | Checks that the tag matches every package version and that `CHANGELOG.md` has a section for it, builds the Python wheels and source distributions, checks their licenses, installs the packages to be released, adds the dependency lists (SBOM), then creates the GitHub Release with them (release notes taken from `CHANGELOG.md`). **The release also needs all of `ci.yml`, all tests with Gmsh installed and the integration test to pass**, although Gmsh itself is not released. The release job then waits for approval in the `release` environment |
+| [`release.yml`](../.github/workflows/release.yml) | Push of a tag `vX.Y.Z`; manual, without publishing | Checks that the tag matches every package version and that `CHANGELOG.md` has a section for it, builds the Python wheels and source distributions, checks their licenses, installs the packages to be released, adds the dependency lists (SBOM), then creates the GitHub Release with them (release notes taken from `CHANGELOG.md`). **The release also needs all of `ci.yml`, all tests with Gmsh installed and the integration test to pass**, although Gmsh itself is not released. The release job then waits for approval in the `release` environment |
 | [`integration.yml`](../.github/workflows/integration.yml) | Mondays 03:17 UTC, manual, every release | Builds the Docker dev clusters, installs OpenCourant, runs `simkivo check` and one crash box (Slurm) plus one short OpenFOAM motorBike job (PBS), and solves cases meshed with Gmsh (`infra/dev-cluster/check_gmsh.py`: crash box against MeshNavo, cylinder against its reference); then, without Gmsh, a study through the API on both (`check_api_study.py`). In a second job the same on Kubernetes (kind), without Gmsh. In a third, MeshNavo is compared with Gmsh on ten crash boxes (`scripts/qualify_meshnavo.py`; the report, decks and histories are in the artifact `qualification`). 10 to 20 min. **Run it by hand on the release candidate before the tag**: Actions > Integration > Run workflow |
 | [`dependabot.yml`](../.github/dependabot.yml) | Weekly (Docker monthly) | Update pull requests for uv, npm, GitHub Actions and the dev-cluster base images |
 
@@ -28,8 +28,9 @@ uv sync --locked && uv run ruff check . && uv run pytest -q
 ## Making a release
 
 1. Set the same version in every `pyproject.toml` and `apps/dashboard/package.json`, and add a `## X.Y.Z` section to `CHANGELOG.md`.
-2. Commit, then run `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. Approve the `release` deployment in the Actions tab.
+2. Commit, merge, then try the release: Actions > Release > **Run workflow** on `main`. It does everything except publishing: the packages, SBOM and checksums (artifact `dist`), an upgrade of the 0.8.0 packages in place and back (`scripts/check_upgrade.sh`), all tests, those with Gmsh, and the integration test.
+3. When it has passed, tag that commit: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+4. Approve the `release` deployment in the Actions tab.
 
 ## Repository settings (once)
 
@@ -51,7 +52,7 @@ Minutes: on a private repository the Free plan includes 2,000 Linux minutes per 
 | ワークフロー | 実行のタイミング | 内容 |
 |---|---|---|
 | [`ci.yml`](../.github/workflows/ci.yml) | `main` への push、すべての Pull Request、手動 | **python**：Ubuntu 24.04、Python は `.python-version`（3.12）、依存は `uv.lock` どおり（`uv sync --locked --group gmsh`。MeshNavo は x86_64 の wheel がないため、Rust 1.100.1 でソースからビルドする）、`ruff check`、両方のメッシャーを入れた `pytest`。**python-default**：配布と同じ構成（`uv sync --locked`。Gmsh もそのシステムライブラリもない）で、全テスト、API の起動と再起動。**packages**：wheel とソース配布物を作り、ライセンスと依存を検査し（`scripts/check_dist.py`）、文書どおりの導入、メッシャーなし、Gmsh ありの 3 通りで確かめる（`scripts/check_wheel_install.sh`）。**python-without-meshnavo**：Gmsh だけを入れた環境で、モデルのパッケージ、結果キャッシュ、AutoSim のテストを実行する。**dashboard**：Node 22、`npm ci`、`tsc --noEmit`、`npm run build`、続いて Playwright の E2E テスト（`apps/dashboard/e2e`、Chromium、API はブラウザ内でモック）。**audit**：`pip-audit` と `npm audit` |
-| [`release.yml`](../.github/workflows/release.yml) | タグ `vX.Y.Z` の push | タグとすべてのパッケージのバージョンが一致すること、`CHANGELOG.md` にその版の節があることを確認し、Python の wheel と sdist を作ってライセンスを検査し、公開する配布物を実際に導入し、依存の一覧（SBOM）を加えて GitHub Release を作成（リリースノートは `CHANGELOG.md` から）。**Gmsh 自体は配布しないが、`ci.yml` の全ジョブ、Gmsh を入れた全テスト、統合テストに合格しなければリリースできない。** そのあと、Release を作るジョブは `release` 環境での承認を待つ |
+| [`release.yml`](../.github/workflows/release.yml) | タグ `vX.Y.Z` の push。手動実行もでき、その場合は公開しない | タグとすべてのパッケージのバージョンが一致すること、`CHANGELOG.md` にその版の節があることを確認し、Python の wheel と sdist を作ってライセンスを検査し、公開する配布物を実際に導入し、依存の一覧（SBOM）を加えて GitHub Release を作成（リリースノートは `CHANGELOG.md` から）。**Gmsh 自体は配布しないが、`ci.yml` の全ジョブ、Gmsh を入れた全テスト、統合テストに合格しなければリリースできない。** そのあと、Release を作るジョブは `release` 環境での承認を待つ |
 | [`integration.yml`](../.github/workflows/integration.yml) | 毎週月曜 03:17 UTC、手動、リリースのたび | Docker の開発用クラスタを作り、OpenCourant を導入し、`simkivo check`、クラッシュボックス 1 件（Slurm）、短い OpenFOAM の motorBike 1 件（PBS）を流し、Gmsh でメッシュを作ったケースも解く（`infra/dev-cluster/check_gmsh.py`：クラッシュボックスは MeshNavo と、円柱は参照解と比べる）。続けて、Gmsh のない環境で、API からのスタディを両方のクラスタで行う（`check_api_study.py`）。2 つ目のジョブで、同じことを Gmsh なしで Kubernetes（kind）でも行う。3 つ目のジョブで、クラッシュボックス 10 設計について MeshNavo を Gmsh と比べる（`scripts/qualify_meshnavo.py`。レポート、入力、時刻歴は成果物 `qualification`）。10〜20 分。**タグを付ける前に、リリース候補に対して手動で実行する**：Actions > Integration > Run workflow |
 | [`dependabot.yml`](../.github/dependabot.yml) | 毎週（Docker は毎月） | uv・npm・GitHub Actions・開発用クラスタのベースイメージの更新 PR |
 
@@ -74,8 +75,9 @@ uv sync --locked && uv run ruff check . && uv run pytest -q
 ## リリースの手順
 
 1. すべての `pyproject.toml` と `apps/dashboard/package.json` を同じバージョンにし、`CHANGELOG.md` に `## X.Y.Z` の節を追加する。
-2. コミットして `git tag vX.Y.Z && git push origin vX.Y.Z`。
-3. Actions タブで `release` のデプロイを承認する。
+2. コミットしてマージし、リリースを試す：Actions > Release > **Run workflow** を `main` で実行する。公開以外のすべて、つまり配布物、SBOM、チェックサム（artifact `dist`）、0.8.0 の配布物からの更新と復元（`scripts/check_upgrade.sh`）、全テスト、Gmsh を入れたテスト、統合テストを行う。
+3. 合格したら、そのコミットにタグを付ける：`git tag vX.Y.Z && git push origin vX.Y.Z`。
+4. Actions タブで `release` のデプロイを承認する。
 
 ## リポジトリの設定（最初に一度）
 

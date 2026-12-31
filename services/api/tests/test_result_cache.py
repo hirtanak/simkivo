@@ -46,6 +46,10 @@ def test_identical_cases_reuse_the_result(make_client, monkeypatch, tmp_path):
         assert second["state"] == "COMPLETED" and second["kpis"]["_reused_from"] == first["id"]
         assert {k: v for k, v in second["kpis"].items() if k != "_reused_from"} == first["kpis"]
         assert "reused from run" in second["notice"]
+        # how the computed case was built stays with the result, and that no case was built now
+        was, now = first["build_info"], second["build_info"]
+        assert now["reused"] == {"run_id": first["id"], "ntasks": first["ntasks"]} and "reused" not in was
+        assert {k: now[k] for k in was if k != "cache_key"} == {k: v for k, v in was.items() if k != "cache_key"}
         runner = client.app.state.runner
         assert sorted(p.name for p in (runner.run_dir(second["id"]) / "results").iterdir()) \
             == sorted(p.name for p in (runner.run_dir(first["id"]) / "results").iterdir())
@@ -193,3 +197,24 @@ def test_rekey_with_mesher_versions(make_client, monkeypatch, tmp_path, mesher, 
         assert result_cache.ResultCache(cache_dir).rekey() == []  # keeps the key of its version
         new = wait_state(client, client.post("/api/runs", json=body).json()["id"], DONE)
         assert len(fake.submitted) == 2 and "_reused_from" not in new["kpis"]
+
+
+def test_a_version_that_was_not_recorded_is_not_known(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from simkivo_api.result_cache import ResultCache, _built_with
+
+    def run(info):
+        return SimpleNamespace(id="r", product="crashbox", cluster="dev", params={}, options={"mesher": "gmsh"}, kpis={},
+                               state="COMPLETED", error=None, failure=None, ntasks=1, build_info=info)
+    (tmp_path / "results").mkdir()
+    cache = ResultCache(tmp_path / "cache")
+    installed(monkeypatch)  # no Gmsh here
+    for info in (None, {}, {"mesher_versions": {}}, {"mesher_versions": {"gmsh": None}}, {"mesher_versions": {"gmsh": ""}}):
+        assert _built_with(run(info)) is None
+        assert cache.import_run(run(info), tmp_path / "results") is None
+        assert cache.import_run(run(info), tmp_path / "results", assume_installed=True) is None  # nothing to assume
+    installed(monkeypatch, gmsh="5.0.0")
+    key = cache.import_run(run({"mesher_versions": {"gmsh": None}, "case_sha256": "x"}), tmp_path / "results", assume_installed=True)
+    built = cache.get(key).build_info
+    assert built["mesher_versions"] == {"gmsh": "5.0.0"} and built["mesher_version_assumed"] and built["case_sha256"] == "x"

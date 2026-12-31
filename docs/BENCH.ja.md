@@ -68,7 +68,9 @@ simkivo-bench run --resume var/bench/reports/my-run --add-langs en   # 英語の
   前に、選んだケースをすべて確認する。Gmsh の要らないケースだけなら `--cases ST-BEAM,CFD-CH` で実行できる。
   レポートにはケース名と「スイート 3 ケース中 2 ケース」が載る。その点数を、スイート全体の点数と比べてはいけない。
 - 計画と oracle には、ケース、スイートのハッシュ、メッシャーの版を記録する。ケースかメッシャーの版が違う oracle は、
-  ないものとして扱う。中断したランは、計画したときと同じ版のメッシャーでだけ再開できる。
+  ないものとして扱う。中断したランは、計画したときと同じ版のメッシャーでだけ再開できる。0.9.0 より前の計画には
+  版の記録がないため、メッシャーを使うケースを試行済みなら再開しない（自分で版を確かめた場合は
+  `--assume-installed-mesher`）。
 - モデルは `種類:モデル` で、種類は `ollama`・`anthropic`・`openai`・`openai_compat`（OpenAI 互換の Chat
   Completions API を持つローカルのサーバー。mlx-lm や vLLM など。URL は `SIMKIVO_OPENAI_COMPAT_URL`）。ローカルの
   モデル（`ollama`、`openai_compat`）は 1 本の列で順番に動き、クラウドのモデルはそれぞれ別の列で動く。

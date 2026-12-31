@@ -278,6 +278,22 @@ uv pip install --python bin/python "simkivo-model[meshnavo] @ file://$(ls "$PWD"
 
 Without the extra `meshnavo` everything works except the crash box, which says what is missing. For a machine without network or Rust, build the MeshNavo wheel once on a machine with the same platform and Python (`uv build` or `pip wheel meshnavo`) and install it with the others.
 
+**Update an installation from the wheels** (`scripts/check_upgrade.sh` does this with every release, from 0.8.0 and back):
+
+```bash
+bin/simkivo-api backup --dir ../backup                # with the API stopped; keep the old *.whl files as well
+uv pip install --python bin/python "simkivo-model[meshnavo] @ file://$(ls "$PWD"/../dist/simkivo_model-*.whl)" \
+  $(ls ../dist/*.whl | grep -v simkivo_model-)
+uv pip uninstall --python bin/python gmsh             # came with 0.8.0; an installer does not remove it by itself
+bin/simkivo-api db upgrade && bin/simkivo-api kpis backfill
+```
+
+To go back, install the old wheels and put the backup in place of `simkivo.db`: an older version cannot read a newer database.
+
+Checked platforms: Linux x86_64 (all tests) and macOS arm64 (in daily use). Others, and an installation without network, are not tested.
+
+Runs, studies and models of 0.8.0 stay readable. They do not say which Gmsh version meshed them, so they count as "gmsh of unknown version": new runs are not ranked with them, and a model of them cannot propose or check new designs. Start a new DOE to go on with a study.
+
 Cases that need a mesher that is not installed are refused before a run is created; Simkivo never uses another mesher instead, because the meshes and so the results differ. `scripts/services.sh` starts what is installed and installs nothing. **After every update of the checkout (`git pull`), run `uv sync` (with `--group gmsh` if you added it), build the dashboard, then `scripts/services.sh restart`.**
 
 ### 6.2 A cluster to run on

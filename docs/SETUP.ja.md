@@ -284,6 +284,22 @@ uv pip install --python bin/python "simkivo-model[meshnavo] @ file://$(ls "$PWD"
 
 追加指定 `meshnavo` を付けない場合は、クラッシュボックス以外が使えます。クラッシュボックスは、何が足りないかを示して止まります。ネットワークや Rust のない機械には、同じプラットフォームと Python の機械で MeshNavo の wheel を 1 回作り（`pip wheel meshnavo`）、ほかの wheel と一緒に導入します。
 
+**wheel で導入した環境を更新する場合**（リリースごとに `scripts/check_upgrade.sh` が、0.8.0 からの更新と復元を同じ手順で確認しています）：
+
+```bash
+bin/simkivo-api backup --dir ../backup                # API を止めてから。以前の *.whl も残しておく
+uv pip install --python bin/python "simkivo-model[meshnavo] @ file://$(ls "$PWD"/../dist/simkivo_model-*.whl)" \
+  $(ls ../dist/*.whl | grep -v simkivo_model-)
+uv pip uninstall --python bin/python gmsh             # 0.8.0 が導入したもの。更新だけでは消えない
+bin/simkivo-api db upgrade && bin/simkivo-api kpis backfill
+```
+
+元に戻すには、以前の wheel を導入し、`simkivo.db` をバックアップに置き換えます。以前の版は、新しいデータベースを読めません。
+
+確認済みの環境は、Linux x86_64（全テスト）と macOS arm64（日常の利用）です。ほかの環境と、ネットワークのない環境への導入は試していません。
+
+0.8.0 のラン、スタディ、モデルは引き続き見られます。どの版の Gmsh で作ったかの記録がないため「版不明の Gmsh」として扱います。新しいランと一緒に順位を付けることはなく、それらで学習したモデルから新しい設計を提案、検証することもできません。スタディを続けるには、新しい DOE から始めてください。
+
 導入していないメッシャーが必要なケースは、ランを作る前に断ります。メッシュが違えば結果も変わるため、別のメッシャーに自動で切り替えることはありません。`scripts/services.sh` は導入済みのものを起動するだけで、何も導入しません。**チェックアウトを更新（`git pull`）したら、毎回 `uv sync`（Gmsh を追加した場合は `--group gmsh` 付き）を実行し、Dashboard をビルドしてから `scripts/services.sh restart` を実行します。**
 
 ### 6.2 計算に使うクラスタ

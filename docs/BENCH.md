@@ -74,7 +74,8 @@ simkivo-bench run --resume var/bench/reports/my-run --add-langs en   # add the E
   full suite.
 - The plan and the oracle record the cases, the suite's hash and the mesher versions. An oracle made with
   another case version or mesher version counts as missing, and a run is resumed only with the mesher
-  versions it was planned with.
+  versions it was planned with. A plan from before 0.9.0 does not name them: once a meshed case has been
+  tried it is not resumed, unless you have checked the versions yourself (`--assume-installed-mesher`).
 - Models are `kind:model` with kind `ollama`, `anthropic`, `openai` or `openai_compat` (a local server
   with an OpenAI-compatible Chat Completions API, such as mlx-lm or vLLM, at `SIMKIVO_OPENAI_COMPAT_URL`).
   Local models (`ollama`, `openai_compat`) share one lane and run one after another; each cloud model has

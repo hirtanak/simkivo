@@ -49,6 +49,15 @@ OpenCourant results at element size 5 (Gmsh / MeshNavo; 50 kg at 10 m/s, 20 ms, 
 | Plain | 24.00 / 24.03 (+0.1 %) | 212.4 / 212.4 (0.0 %) | 102.7 / 102.6 (−0.1 %) | 2466 / 2466 (0.0 %) | 10.8 / 11.0 s |
 | One bead | 32.20 / 33.40 (+3.7 %) | 123.6 / 133.0 (+7.7 %) | 76.4 / 73.6 (−3.7 %) | 2462 / 2459 (−0.1 %) | 17.8 / 14.3 s |
 
-On the plain tube both meshers make the same 5 mm grid. With the bead the results differ, so do not mix the two meshers in one study. No mesh convergence study was made: this does not tell which is closer to the converged value. The absorbed energy says little here, because nearly all of the 2500 J of impact energy is absorbed in every case. Treat MeshNavo as experimental.
+On the plain tube both meshers make the same 5 mm grid. The absorbed energy says little here, because nearly all of the 2500 J of impact energy is absorbed in every case. With the bead the results differ at 5 mm. With smaller elements they come together (one bead, same conditions):
+
+| Element size | Crush (mm) | Peak force (kN) | Mean force (kN) | Engine time |
+|---|---|---|---|---|
+| 5 | 32.20 / 33.40 (+3.7 %) | 123.6 / 133.0 (+7.7 %) | 76.4 / 73.6 (−3.7 %) | 18 / 14 s |
+| 4 | 35.61 / 34.88 (−2.0 %) | 119.3 / 119.1 (−0.2 %) | 69.3 / 70.6 (+1.9 %) | 35 / 29 s |
+| 3 | 37.86 / 37.46 (−1.1 %) | 114.8 / 116.8 (+1.8 %) | 65.2 / 65.8 (+0.9 %) | 66 / 69 s |
+| 2 | 39.41 / 39.34 (−0.2 %) | 110.5 / 110.5 (0.0 %) | 62.8 / 62.9 (+0.2 %) | 218 / 254 s |
+
+The values themselves have not converged at 2 mm: from 3 to 2 mm the crush still grows by 4 to 5 %. With either mesher, the default 5 mm gives 15 to 18 % less crush and 17 to 22 % more mean force than 2 mm. Use 5 mm results to compare designs with care, not as absolute values, and do not mix the two meshers or element sizes in one study. Other beads, sizes and loads were not checked, nor was any result compared with a test. Treat MeshNavo as experimental.
 
 Note: OpenFOAM tutorial `controlDict` files may define function objects inline. Edits to separate files such as `system/forceCoeffs` are then ignored. Simkivo edits `functions/<name>` in `controlDict` with `foamDictionary` and checks that the change was applied.

@@ -256,6 +256,8 @@ class Study(Base):
     product: Mapped[str] = mapped_column(String(50), index=True)
     # KPI keys to optimise, most important first; directions come from the product
     objectives: Mapped[list] = mapped_column(JSON, default=list)
+    # the objectives are the product's defaults of the day they were stored, not a user's choice
+    objectives_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     baseline_run_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     description: Mapped[str] = mapped_column(Text, default="")
     # active | done | archived

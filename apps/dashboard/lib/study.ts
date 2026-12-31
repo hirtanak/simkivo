@@ -49,6 +49,10 @@ export function violations(k: Kpis, constraints: Constraint[]): Violation[] | nu
   return out;
 }
 
+/** A completed run whose KPIs can be ranked (the product's valid_when), as in the API's studies.py. */
+export const comparable = (r: { state: string; kpis: Kpis }, product: Product) =>
+  r.state === "COMPLETED" && feasible(r.kpis, product.valid_when);
+
 /** Every constraint holds (a missing constrained KPI counts as not feasible). */
 export const feasible = (k: Kpis, constraints: Constraint[]) => violations(k, constraints)?.length === 0;
 

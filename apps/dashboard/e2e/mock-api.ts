@@ -9,8 +9,8 @@ type Run = Json & { id: string; product: string; state: string; kpis: Json; para
 type Study = Json & { id: string; name: string; product: string; budget: Json | null; trials: Json[] };
 
 const NOW = "2026-12-01T10:00:00+00:00";
-const crashKpis = (e: number, f: number) => ({ absorbed_energy_J: e, peak_force_kN: f, max_crush_mm: 20,
-  mean_force_kN: 120, crush_force_efficiency: 0.5 });
+const crashKpis = (e: number, f: number, crush = 20) => ({ absorbed_energy_J: e, peak_force_kN: f, max_crush_mm: crush,
+  final_impactor_velocity_ms: -1.1,  mean_force_kN: 120, crush_force_efficiency: 0.5 });
 
 export function run(id: string, label: string, over: Partial<Run> = {}): Run {
   return { id, label, product: "crashbox", params: { width: 60, depth: 60, length: 200, thickness: 1.6, beads: [] },
@@ -68,7 +68,8 @@ export class MockApi {
     const counts = (rs: Run[]) => ({ runs: rs.length, completed: rs.filter((r) => r.state === "COMPLETED").length,
       failed: rs.filter((r) => r.state === "FAILED").length, active: 0, best: null });
     const max = (s.budget as { max_runs?: number } | null)?.max_runs ?? this.maxRuns;
-    return { ...s, ...counts(runs), objectives: ["absorbed_energy_J", "peak_force_kN"], objectives_set: false,
+    return { ...s, ...counts(runs), objectives: s.objectives ?? products.find((p) => p.name === s.product)!.objectives,
+      objectives_set: !!s.objectives,
       constraints: s.constraints ?? [],
       baseline_run_id: s.baseline_run_id ?? null, description: s.description ?? "", status: s.status ?? "active",
       trials_count: s.trials.length, trial_seq: Object.fromEntries(s.trials.map((t) => [t.id, t.seq])),
@@ -253,12 +254,12 @@ export class MockApi {
         const done = this.runs.filter((r) => r.study_id === g![1] && r.state === "COMPLETED");
         const sg = { id: this.id("g"), study_id: g[1], owner_id: "tester", kind: body.kind, status: "ready",
           inputs: ["thickness"], ranges: { thickness: [1.4, 2.2] },
-          outputs: ["absorbed_energy_J", "peak_force_kN", "max_crush_mm"], objectives: ["absorbed_energy_J", "peak_force_kN"],
+          outputs: ["max_crush_mm", "peak_force_kN", "mean_force_kN"], objectives: ["max_crush_mm", "peak_force_kN"],
           training_run_ids: done.map((r) => r.id),
-          metrics: { absorbed_energy_J: { n: done.length, r2: 0.981, rmse: 4, err_pct: 0.4, grade: "good" },
+          metrics: { max_crush_mm: { n: done.length, r2: 0.981, rmse: 4, err_pct: 0.4, grade: "good" },
                      peak_force_kN: { n: done.length, r2: 0.62, rmse: 9, err_pct: 3.8, grade: "poor" },
-                     max_crush_mm: { n: done.length, r2: null, rmse: 0, err_pct: 0, grade: "n/a" } },
-          cv: Object.fromEntries(done.map((r) => [r.id, { absorbed_energy_J: (r.kpis.absorbed_energy_J as number) + 2,
+                     mean_force_kN: { n: done.length, r2: null, rmse: 0, err_pct: 0, grade: "n/a" } },
+          cv: Object.fromEntries(done.map((r) => [r.id, { max_crush_mm: (r.kpis.max_crush_mm as number) + 2,
                                                          peak_force_kN: (r.kpis.peak_force_kN as number) - 3 }])),
           worker: body.kind === "nn" ? "ssh:gpu-host" : "api", device: body.kind === "nn" ? "cuda (NVIDIA GeForce GTX 1070), torch 2.14" : "cpu (API)",
           seconds: 1.2, error: null, created_at: NOW, finished_at: NOW };
@@ -284,7 +285,7 @@ export class MockApi {
       const sg = this.surrogates.find((x) => x.id === g![2]);
       if (!sg) return ok({ detail: "surrogate not found" }, 404);
       const predict = (t: number) => ({ params: { thickness: t },
-        pred: { absorbed_energy_J: [2000 + 400 * (t - 1.4), 3], peak_force_kN: [150 + 300 * (t - 1.4) ** 2, 5], max_crush_mm: [40, 0] },
+        pred: { max_crush_mm: [80 - 20 * (t - 1.4), 3], peak_force_kN: [150 + 300 * (t - 1.4) ** 2, 5], mean_force_kN: [40, 0] },
         novelty: 0.2, extrapolated: t > 2.25 });
       if (g[3] === "/predict") return ok((body.designs as { thickness: number }[]).map((d) => predict(d.thickness)));
       if (g[3] === "/screen") {
@@ -293,7 +294,7 @@ export class MockApi {
         return ok({ surrogate_id: sg.id, n: body.n, predict_ms: 12.5, objectives: sg.objectives, inputs: sg.inputs,
           outputs: sg.outputs, designs: ts.map(predict), front_size: 20000,
           sample: { params: sample.map((t) => [t]), outputs: sample.map((t) => Object.values(predict(t).pred).map((v) => v[0])) },
-          sensitivity: { absorbed_energy_J: { thickness: 1 }, peak_force_kN: { thickness: 0.98 } } });
+          sensitivity: { max_crush_mm: { thickness: 1 }, peak_force_kN: { thickness: 0.98 } } });
       }
       if (method === "DELETE") { this.surrogates = this.surrogates.filter((x) => x !== sg); return ok(null, 204); }
       const trials = this.studies.find((x) => x.id === sg.study_id)?.trials ?? [];
@@ -301,9 +302,9 @@ export class MockApi {
         ((t.spec as { designs: { thickness: number }[] }).designs).map((d, i) => {
           const r = this.runs.find((x) => x.trial_id === t.id && x.params.thickness === d.thickness);
           const p = predict(d.thickness).pred;
-          const actual = r ? { absorbed_energy_J: r.kpis.absorbed_energy_J as number, peak_force_kN: r.kpis.peak_force_kN as number } : {};
+          const actual = r ? { max_crush_mm: r.kpis.max_crush_mm as number, peak_force_kN: r.kpis.peak_force_kN as number } : {};
           return { trial_seq: t.seq, design: i + 1, params: d, run_id: r?.id ?? null, state: r?.state ?? null,
-            pred: { absorbed_energy_J: p.absorbed_energy_J, peak_force_kN: p.peak_force_kN }, actual,
+            pred: { max_crush_mm: p.max_crush_mm, peak_force_kN: p.peak_force_kN }, actual,
             error_pct: Object.fromEntries(Object.entries(actual).map(([k, a]) =>
               [k, +((((p as Record<string, number[]>)[k][0]) - a) / a * 100).toFixed(2)])) };
         }));
@@ -337,8 +338,8 @@ export class MockApi {
       const problems = runsNow + n > max ? [`${runsNow} runs + ${n} new would exceed the study's limit of ${max} runs`] : [];
       if (g[2] && body.kind === "surrogate") {
         return ok({ designs, spec: { ...spec, surrogate_kind: "gp", training_runs: 6,
-          objectives: ["absorbed_energy_J", "peak_force_kN"],
-          predictions: designs.map(() => ({ absorbed_energy_J: [2100, 3], peak_force_kN: [170, 5], extrapolated: false })) },
+          objectives: ["max_crush_mm", "peak_force_kN"],
+          predictions: designs.map(() => ({ max_crush_mm: [70, 3], peak_force_kN: [170, 5], extrapolated: false })) },
           estimate: { runs: n, core_hours: n * 0.02, cost_usd: null, basis: "median", priced: false, ok: true, problems: [],
                       budget: this.studyView(s).budget } });
       }
@@ -346,8 +347,8 @@ export class MockApi {
         const q = (spec as { q?: number }).q ?? 4;
         const sug = Array.from({ length: q }, (_, i) => ({ thickness: +(1.8 + 0.05 * i).toFixed(4) }));
         return ok({ designs: sug, spec: { ...spec, ranges: { thickness: [1.4, 2.2] }, training_runs: 6,
-          objectives: ["absorbed_energy_J", "peak_force_kN"],
-          predictions: sug.map((_, i) => ({ absorbed_energy_J: [2470 + i, 3.5], peak_force_kN: [240 + i, 6.1], ei: 0.1 })) },
+          objectives: ["max_crush_mm", "peak_force_kN"],
+          predictions: sug.map((_, i) => ({ max_crush_mm: [30 + i, 3.5], peak_force_kN: [240 + i, 6.1], ei: 0.1 })) },
           estimate: { runs: q, core_hours: q * 0.02, cost_usd: null, basis: "median", priced: false, ok: true, problems: [],
                       budget: this.studyView(s).budget } });
       }
@@ -364,7 +365,7 @@ export class MockApi {
       s.trials.push(trial);
       const made = designs.map((d, i) => run(this.id("r"), `${s.name} T${seq} D${String(i + 1).padStart(2, "0")}`,
         { study_id: s.id, trial_id: trial.id, params: { ...run("x", "x").params, ...d },
-          kpis: crashKpis(2460 + i, 200 + 10 * i) }));
+          kpis: crashKpis(2460 + i, 200 + 10 * i, 30 - i) }));
       this.runs.unshift(...made);
       return ok({ trial, runs: made }, 201);
     }

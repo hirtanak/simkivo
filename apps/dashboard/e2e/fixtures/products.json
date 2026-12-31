@@ -214,6 +214,13 @@
    "max_crush_mm",
    "peak_force_kN"
   ],
+  "valid_when": [
+   {
+    "kpi": "final_impactor_velocity_ms",
+    "op": "<=",
+    "value": 0.0
+   }
+  ],
   "walltime": "02:00:00",
   "resumable": false
  },
@@ -337,6 +344,7 @@
    "Cd",
    "Cl"
   ],
+  "valid_when": [],
   "walltime": "02:00:00",
   "resumable": false
  },
@@ -463,6 +471,7 @@
    "Cd",
    "Cd_helmet"
   ],
+  "valid_when": [],
   "walltime": "02:00:00",
   "resumable": false
  },
@@ -606,6 +615,7 @@
    "Cd_mean",
    "Cd_rms"
   ],
+  "valid_when": [],
   "walltime": "24:00:00",
   "resumable": true
  },
@@ -724,6 +734,7 @@
    "peak_down_N_total",
    "impulse_Ns_total"
   ],
+  "valid_when": [],
   "walltime": "24:00:00",
   "resumable": false
  }

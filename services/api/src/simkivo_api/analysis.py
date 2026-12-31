@@ -8,6 +8,7 @@ front. The dashboard's `lib/study.ts` implements the same definitions.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -15,7 +16,7 @@ Kpis = Mapping[str, Any]
 
 
 def _num(v: Any) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def objective_value(kpis: Kpis, key: str, better: str) -> float:

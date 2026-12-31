@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 from simkivo_model.kpi import crash_kpis, engine_status
-from simkivo_model.meshers import load_mesher, mesh_step_shell
+from simkivo_model.meshers import DEFAULT, load_mesher, mesh_step_shell
 from simkivo_model.opencourant_deck import ImpactLoad, RunControl, write_deck
 from simkivo_model.products.crashbox import Bead, CrashBoxParams, export
 from simkivo_scheduler import Cluster, JobSpec, Resources, load_config
@@ -28,7 +28,7 @@ RUN = RunControl(end_time_ms=20)
 def build(name: str, p: CrashBoxParams, root: Path, size: float) -> tuple[Path, dict]:
     case = root / name
     case.mkdir(parents=True, exist_ok=True)
-    load_mesher("gmsh")  # before CadQuery, which the export loads
+    load_mesher(DEFAULT)  # before CadQuery, which the export loads
     export(p, str(case / "midsurface.step"))
     mesh = mesh_step_shell(case / "midsurface.step", size)[0]
     starter, _ = write_deck(case, "CRASHBOX", mesh, p.thickness, load=LOAD, run=RUN,

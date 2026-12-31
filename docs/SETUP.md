@@ -13,7 +13,7 @@ flowchart LR
   end
   subgraph server["Simkivo server"]
     W["Dashboard<br/>server.mjs (Next.js)<br/>HTTPS :8443, HTTP :8080 → HTTPS<br/>IP allowlist"]
-    A["API (FastAPI)<br/>127.0.0.1:8000<br/>SQLite, results, case builder<br/>(CadQuery, Gmsh, VTK)"]
+    A["API (FastAPI)<br/>127.0.0.1:8000<br/>SQLite, results, case builder<br/>(CadQuery, MeshNavo, VTK)"]
     W -- "/api/* (loopback)" --> A
   end
   subgraph llm["LLM host (optional)"]
@@ -45,7 +45,7 @@ Browser ──HTTPS :8443──▶ Dashboard (server.mjs) ──loopback──�
 
 What happens in a run:
 
-1. The API builds the case on the server: parametric CAD (CadQuery), meshing (Gmsh), solver input decks.
+1. The API builds the case on the server: parametric CAD (CadQuery), meshing (MeshNavo), solver input decks.
 2. It copies the case to the cluster over SSH, writes a Slurm or PBS job script and submits it.
 3. It polls the scheduler and the solver logs (live progress), then fetches the results as one archive.
 4. It computes KPIs and 3D views, and the dashboard shows them.
@@ -258,22 +258,15 @@ cp local.env.example local.env && chmod 600 local.env   # then edit (section 4)
 uv run simkivo-api user add USERNAME      # first login
 ```
 
-Optional: MeshNavo as a second mesher for the crash box (option `mesher: meshnavo`; Gmsh stays the default).
+`uv sync` builds [MeshNavo](https://github.com/hirtanak/MeshNavo), the mesher of the crash box, from source where it has no wheel: that needs Rust (checked with 1.100.1) and a C linker. There are wheels for macOS arm64 and Linux arm64 (glibc 2.28 or later), not for x86_64. What it can mesh and how its meshes differ from Gmsh's: [simkivo-model](../packages/simkivo-model/README.md#meshnavo-the-mesher-of-the-crash-box).
+
+**Gmsh is not installed.** It is GPL and, in version 5, AGPL software ([why it is left out](compliance/licensing-0.9.0.md#gmsh-is-left-out)). Only the product `bench_cylinder` and crash box runs with `mesher: gmsh` need it: all crash box runs from before 0.9.0, and so further trials under their conditions. To add it for your own use:
 
 ```bash
-uv sync --group meshnavo                   # a later `uv sync` without the group removes it again
+uv sync --group gmsh                       # a later `uv sync` without the group removes it again
 ```
 
-**Without Gmsh.** Gmsh and the package that uses it are GPL and AGPL software ([what that means](compliance/licensing-0.9.0.md#installations-with-gmsh)). To leave them out, set `UV_NO_GROUP` in the shell (and in its profile) before any `uv` command: a plain `uv run` installs the default packages again.
-
-```bash
-export UV_NO_GROUP=gmsh
-uv sync --group meshnavo                   # or plain `uv sync`, without any mesher for the crash box
-```
-
-Cases that need a mesher that is not installed are then refused before a run is created; Simkivo never uses another mesher instead, because the meshes and so the results differ. `scripts/services.sh` starts what is installed and installs nothing. **After every update of the checkout (`git pull`), run `uv sync` with your groups, build the dashboard, then `scripts/services.sh restart`.**
-
-There are wheels for macOS arm64 and Linux arm64 (glibc 2.28 or later). On other machines, x86_64 included, uv builds it from source, which needs Rust (checked with 1.100.1) and a C linker. What it can mesh and how its meshes differ from Gmsh's: [simkivo-model](../packages/simkivo-model/README.md#meshnavo-as-the-mesher-of-the-crash-box).
+Cases that need a mesher that is not installed are refused before a run is created; Simkivo never uses another mesher instead, because the meshes and so the results differ. `scripts/services.sh` starts what is installed and installs nothing. **After every update of the checkout (`git pull`), run `uv sync` (with `--group gmsh` if you added it), build the dashboard, then `scripts/services.sh restart`.**
 
 ### 6.2 A cluster to run on
 

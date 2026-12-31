@@ -136,7 +136,7 @@ class ResultCache:
             return None
         product = PRODUCTS[run.product]
         params = product.params.model_validate(run.params).model_dump()
-        options = product.options.model_validate(run.options).model_dump()
+        options = product.options.model_validate(product.stored(run.options)).model_dump()
         versions = _built_with(run)
         key = case_key(run.product, run.cluster, params, options, versions)
         kpis = PRODUCTS[run.product].kpis(results, run.options, run.params)

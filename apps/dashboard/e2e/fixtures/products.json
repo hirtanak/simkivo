@@ -149,12 +149,12 @@
      "type": "number"
     },
     "mesher": {
-     "default": "gmsh",
+     "default": "meshnavo",
      "enum": [
-      "gmsh",
-      "meshnavo"
+      "meshnavo",
+      "gmsh"
      ],
-     "title": "Mesher (meshnavo: optional package)",
+     "title": "Mesher (gmsh: separate GPL package)",
      "type": "string"
     },
     "load": {
@@ -179,7 +179,7 @@
    },
    "options": {
     "element_size_mm": 5.0,
-    "mesher": "gmsh",
+    "mesher": "meshnavo",
     "load": {
      "mass_kg": 50.0,
      "velocity_ms": 10.0,

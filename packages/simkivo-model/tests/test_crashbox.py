@@ -9,7 +9,9 @@ from simkivo_model.opencourant_deck import RWALL_TH_TITLE, write_deck
 from simkivo_model.products.crashbox import Bead, CrashBoxParams, export, midsurface
 from simkivo_model.shell_mesh import ShellMesh
 
-meshers.load_mesher("gmsh")  # before CadQuery (see simkivo_model.meshers)
+MESHERS = [m for m in ("meshnavo", "gmsh") if meshers.problem(m) is None]
+if "gmsh" in MESHERS:
+    meshers.load_mesher("gmsh")  # before CadQuery (see simkivo_model.meshers)
 
 
 def free_edges(m: ShellMesh) -> int:
@@ -30,10 +32,11 @@ def test_midsurface_area_and_bead_validation():
         CrashBoxParams(beads=[Bead(z=50, depth=20)])
 
 
+@pytest.mark.parametrize("mesher", MESHERS)
 @pytest.mark.parametrize("params", [CrashBoxParams(), CrashBoxParams(beads=[Bead(z=60, faces="xy")])])
-def test_mesh_is_conformal(tmp_path, params):
+def test_mesh_is_conformal(tmp_path, params, mesher):
     export(params, str(tmp_path / "m.step"))
-    m = meshers.mesh_step_shell(tmp_path / "m.step", 5.0)[0]
+    m = meshers.mesh_step_shell(tmp_path / "m.step", 5.0, mesher)[0]
     perimeter_elems = round(2 * (params.width + params.depth) / 5.0)
     # only the two open ends are free edges -> faces are stitched together
     assert free_edges(m) == 2 * perimeter_elems
@@ -55,9 +58,10 @@ def _check_columns(text: str) -> list[str]:
     return problems
 
 
-def test_deck_fixed_width_columns(tmp_path):
+@pytest.mark.parametrize("mesher", MESHERS)
+def test_deck_fixed_width_columns(tmp_path, mesher):
     export(CrashBoxParams(), str(tmp_path / "m.step"))
-    m = meshers.mesh_step_shell(tmp_path / "m.step", 10.0)[0]
+    m = meshers.mesh_step_shell(tmp_path / "m.step", 10.0, mesher)[0]
     starter, engine = write_deck(tmp_path, "cb", m, 1.6)
     text = starter.read_text()
     assert _check_columns(text) == []

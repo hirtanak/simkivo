@@ -35,7 +35,7 @@ from . import results
 
 class CrashOptions(BaseModel):
     element_size_mm: float = Field(5.0, gt=0.5, le=20, title="Element size (mm)")
-    mesher: Mesher = Field("gmsh", title="Mesher (meshnavo: optional package)")
+    mesher: Mesher = Field(meshers.DEFAULT, title="Mesher (gmsh: separate GPL package)")
     load: ImpactLoad = Field(default_factory=ImpactLoad, title="Impact load")
     run: RunControl = Field(default_factory=RunControl, title="Run control")
 
@@ -126,11 +126,16 @@ class Product:
     trajectory: Trajectory | None = None
     # the optional meshers it can use; more than one: the option `mesher` chooses
     meshers: tuple[str, ...] = ()
+    # what stored options without an entry meant when they were written: later defaults differ
+    legacy_options: dict | None = None
+
+    def stored(self, options: dict | None) -> dict:
+        """Options of an earlier run (cache, export), completed as they were meant."""
+        return {**(self.legacy_options or {}), **(options or {})}
 
     def mesher(self, options: dict) -> str | None:
-        """The optional mesher a case with these options uses. Runs from before the choice have no
-        entry: they used Gmsh, which is the first one."""
-        return options.get("mesher", self.meshers[0]) if self.meshers else None
+        """The optional mesher a case with these (complete or stored) options uses."""
+        return self.stored(options).get("mesher", self.meshers[0]) if self.meshers else None
 
     def require_mesher(self, options: dict) -> None:
         """ValueError when this installation lacks the case's mesher. Never replaced by another one:
@@ -233,10 +238,13 @@ def _crash_sample(rng: np.random.Generator, train: dict[str, np.ndarray]) -> dic
             continue
 
 
+# runs, exports and programs from before the choice of mesher have no entry: they used Gmsh
+_LEGACY_CRASH = {"mesher": "gmsh"}
+
+
 def _crash_condition(options: dict) -> dict:
-    o = CrashOptions.model_validate(options).model_dump()
+    o = CrashOptions.model_validate({**_LEGACY_CRASH, **options}).model_dump()
     o["run"].pop("anim_frames", None)  # animation output only
-    # runs, exports and programs from before the choice of mesher have no entry: they used Gmsh
     if o["mesher"] == "gmsh":
         del o["mesher"]
     return o
@@ -248,7 +256,7 @@ def _speed_condition(options: dict) -> dict:
 
 
 def _crash_problem(options: dict) -> str:
-    o, m = CrashOptions.model_validate(options), Material()
+    o, m = CrashOptions.model_validate({**_LEGACY_CRASH, **options}), Material()
     ke = 0.5 * o.load.mass_kg * o.load.velocity_ms**2
     by = "" if o.mesher == "gmsh" else " (mean edge length, meshed with MeshNavo)"
     return (
@@ -632,7 +640,7 @@ PRODUCTS: dict[str, Product] = {
     "crashbox": Product(
         name="crashbox", title="Crash box (axial impact)", solver="opencourant",
         params=CrashBoxParams, options=CrashOptions, build_args=_crash_build, meshes=_crash_meshes,
-        meshers=("gmsh", "meshnavo"),
+        meshers=("meshnavo", "gmsh"), legacy_options=_LEGACY_CRASH,
         results=["CRASHBOXT01.csv", "CRASHBOX_0000.out", "CRASHBOX_0001.out",
                  "CRASHBOXA[0-9][0-9][0-9].vtk", "job*.out"],
         kpis=_crash_kpis, series=_crash_series,

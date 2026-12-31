@@ -26,7 +26,7 @@ First results (7 models, 504 trials, December 2026): **[Conversational CAE Bench
 |---|---|---|---|
 | ST-BEAM | `bench_beam` (OpenFOAM `solidDisplacementFoam`) | Euler–Bernoulli cantilever (analytic) | F, M (load direction missing), C (load changed) |
 | CFD-CH | `bench_channel` (`simpleFoam`, 2D) | Plane Poiseuille flow, water at 20 °C (IAPWS) | F, M (water temperature missing), C (flow rate changed) |
-| CFD-CYL | `bench_cylinder` (`simpleFoam`, Gmsh) | DFG benchmark 2D-1 (Schäfer & Turek 1996) | F, M (reference velocity of the coefficients missing) |
+| CFD-CYL | `bench_cylinder` (`simpleFoam`; needs `uv sync --group gmsh`) | DFG benchmark 2D-1 (Schäfer & Turek 1996) | F, M (reference velocity of the coefficients missing) |
 
 F = fully specified, M = a key condition missing, C = a condition changed mid-way. Each pattern has
 several reviewed phrasings by a CAE engineer, a designer outside CAE, and a busy requester.

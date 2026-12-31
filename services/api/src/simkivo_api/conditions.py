@@ -56,7 +56,7 @@ def labels(product: str, options: list[dict]) -> list[str]:
     cond = PRODUCTS[product].condition
     if not cond:
         return ["" for _ in options]
-    full = [flatten(PRODUCTS[product].options.model_validate(o or {}).model_dump()) for o in options]
+    full = [flatten(PRODUCTS[product].options.model_validate(PRODUCTS[product].stored(o)).model_dump()) for o in options]
     keys = {k for o in options for k in flatten(cond(o or {}))}
     differ = [k for k in full[0] if k in keys and len({json.dumps(f[k]) for f in full}) > 1] if full else []
     def text(v: Any) -> str:  # 5.0 -> 5, and never two values as one

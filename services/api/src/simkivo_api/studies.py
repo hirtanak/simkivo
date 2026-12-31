@@ -104,7 +104,7 @@ def resolve_design(db: Database, owner: str, product: str, params: dict | None,
         base = (reader or (lambda i: owned_run(db, owner, i)))(base_run_id)
         if base.product != product:
             raise ValueError(f"base run {base_run_id} is a {base.product}, not a {product}")
-        base_params, base_options = base.params, base.options
+        base_params, base_options = base.params, p.stored(base.options)
     full_params = p.params.model_validate(deep_merge(base_params, params or {})).model_dump()
     full_options = p.options.model_validate(deep_merge(base_options, options or {})).model_dump()
     return full_params, full_options
@@ -618,7 +618,7 @@ class Studies:
             spec["elite_run_ids"] = [r.id for r in elite]
             spec.update(objectives=self.objectives(st), constraints=self.constraints(st))  # chosen by
             if inherit:
-                options = dict(elite[0].options)
+                options = PRODUCTS[st.product].stored(elite[0].options)
             base = base or parent.spec.get("base_run_id")
             spec["base_run_id"] = base
             if not given_base:
@@ -661,7 +661,7 @@ class Studies:
                                           [*objs, *(c["kpi"] for c in cons)],
                                           None if inherit else self._options(owner, st.product, options, base))
         if inherit:
-            options = dict(done[-1].options)
+            options = PRODUCTS[st.product].stored(done[-1].options)
         fixed = self._fixed(owner, st.product, background(done, keys)[0], base)
         if left := self.left_out(st, keys, done, spec.get("trial_ids")):
             spec["left_out"] = left
@@ -809,7 +809,7 @@ class Studies:
             raise ValueError("the surrogate learnt from runs under different conditions, from runs that differ in "
                              "parameters it does not know, or from runs that no longer exist, so its designs cannot be checked: train a new surrogate")
         if inherit:
-            options = dict(trained["options"])
+            options = PRODUCTS[st.product].stored(trained["options"])
         else:
             asked = self._options(owner, st.product, options, base)
             if condition_key(st.product, trained["options"]) != condition_key(st.product, asked):

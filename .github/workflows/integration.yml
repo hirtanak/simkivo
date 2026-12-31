@@ -1,11 +1,13 @@
 # End-to-end check on the bundled Docker clusters: build Slurm and PBS, install OpenCourant,
 # run the cluster check, one crash box and one short OpenFOAM motorBike job.
 # A second job does the same on Kubernetes (kind), with the runner as the submission host.
-# About 10 min (mostly image builds), so it runs weekly and on demand only.
+# Also the products meshed with Gmsh, which is not installed by default (check_gmsh.py).
+# About 10 min (mostly image builds), so it runs weekly, on demand and before every release.
 name: Integration (dev clusters)
 
 on:
   workflow_dispatch:
+  workflow_call:  # release.yml
   schedule:
     - cron: "17 3 * * 1"   # Mondays 03:17 UTC
 
@@ -28,7 +30,11 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-      - run: uv sync --locked
+      - name: Rust (for MeshNavo, no x86_64 wheel)
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
+      - run: uv sync --locked --group gmsh
       - name: OpenCourant release (checked by SHA-256) for the containers
         run: SIMKIVO_SOLVERS="$PWD/solvers" solvers/opencourant/install.sh
       - name: Start the dev clusters (sized for a 4-CPU runner)
@@ -50,6 +56,8 @@ jobs:
           done
       - name: Crash box on Slurm (OpenCourant)
         run: uv run python examples/p2_crashbox.py --cluster dev-slurm --only plain --ntasks 2
+      - name: Gmsh (crash box against MeshNavo, cylinder against its reference)
+        run: uv run python infra/dev-cluster/check_gmsh.py
       - name: Terminals as personal accounts (two people, Slurm)
         run: uv run python infra/dev-cluster/check_terminal_accounts.py
       - name: Ending a person's account (their jobs and processes, Slurm and PBS)
@@ -81,6 +89,10 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+      - name: Rust (for MeshNavo, no x86_64 wheel)
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
       - run: uv sync --locked
       - name: Cluster (kind, on the runner image), account, shared volume and job image
         run: |

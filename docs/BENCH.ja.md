@@ -25,7 +25,7 @@ LLM ベンチは、会話で受けた CAE の依頼を、LLM が Simkivo の Cha
 |---|---|---|---|
 | ST-BEAM | `bench_beam`（OpenFOAM `solidDisplacementFoam`） | Euler–Bernoulli の片持ち梁（解析解） | F、M（荷重の向きが欠落）、C（荷重の変更） |
 | CFD-CH | `bench_channel`（`simpleFoam`、2 次元） | 平面ポアズイユ流、20 °C の水（IAPWS） | F、M（水温が欠落）、C（流量の変更） |
-| CFD-CYL | `bench_cylinder`（`simpleFoam`、Gmsh） | DFG ベンチマーク 2D-1（Schäfer & Turek 1996） | F、M（係数の代表速度が欠落） |
+| CFD-CYL | `bench_cylinder`（`simpleFoam`。`uv sync --group gmsh` が必要） | DFG ベンチマーク 2D-1（Schäfer & Turek 1996） | F、M（係数の代表速度が欠落） |
 
 F = 完全指定、M = 重要条件の欠落、C = 途中変更。各パターンに、CAE 技術者・CAE が専門外の設計者・多忙な依頼者の
 言い回しを複数（レビュー済み）用意している。

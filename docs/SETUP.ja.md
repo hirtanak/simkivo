@@ -19,7 +19,7 @@ flowchart LR
   end
   subgraph server["Simkivo サーバー"]
     W["Dashboard<br/>server.mjs（Next.js）<br/>HTTPS :8443、HTTP :8080 → HTTPS<br/>接続元 IP 制限"]
-    A["API（FastAPI）<br/>127.0.0.1:8000<br/>SQLite、結果、ケース作成<br/>（CadQuery、Gmsh、VTK）"]
+    A["API（FastAPI）<br/>127.0.0.1:8000<br/>SQLite、結果、ケース作成<br/>（CadQuery、MeshNavo、VTK）"]
     W -- "/api/*（ループバック）" --> A
   end
   subgraph llm["LLM ホスト（任意）"]
@@ -51,7 +51,7 @@ flowchart LR
 
 1 件のランの流れ：
 
-1. API がサーバー上でケースを作る（CadQuery による CAD、Gmsh によるメッシュ、ソルバーの入力）。
+1. API がサーバー上でケースを作る（CadQuery による CAD、MeshNavo によるメッシュ、ソルバーの入力）。
 2. SSH でクラスタにコピーし、Slurm / PBS のジョブスクリプトを書いて投入する。
 3. スケジューラとソルバーのログを監視し（進捗のライブ表示）、終了後に結果を 1 つのアーカイブで取得する。
 4. KPI と 3D 表示を作り、Dashboard に表示する。
@@ -264,22 +264,15 @@ cp local.env.example local.env && chmod 600 local.env   # 編集する（4 章�
 uv run simkivo-api user add USERNAME      # 最初のログインを作成
 ```
 
-任意：クラッシュボックスの 2 つ目のメッシャーとして MeshNavo を使える（オプション `mesher: meshnavo`。既定は Gmsh のまま）。
+`uv sync` は、クラッシュボックスのメッシャー [MeshNavo](https://github.com/hirtanak/MeshNavo) も導入します。wheel があるのは macOS arm64 と Linux arm64（glibc 2.28 以上）だけです。x86_64 を含むほかの環境ではソースからビルドするため、Rust（1.100.1 で確認）と C のリンカーが必要です。使える形状と Gmsh のメッシュとの違いは [simkivo-model](../packages/simkivo-model/README.ja.md#クラッシュボックスのメッシャー-meshnavo) を参照してください。
+
+**Gmsh は導入しません。** Gmsh は GPL で、バージョン 5 は AGPL のソフトウェアです（[外した理由](compliance/licensing-0.9.0.md#gmsh-is-left-out)、英語）。必要になるのは、製品 `bench_cylinder` と、`mesher: gmsh` のクラッシュボックスだけです。0.9.0 より前のクラッシュボックスのランはすべて Gmsh なので、同じ条件でトライアルを追加する場合にも必要です。自分で使う場合は、次のように追加します。
 
 ```bash
-uv sync --group meshnavo                   # あとで --group なしの `uv sync` を実行すると外れる
+uv sync --group gmsh                       # あとで --group なしの `uv sync` を実行すると外れる
 ```
 
-**Gmsh を入れない場合。** Gmsh と、それを使うパッケージは GPL と AGPL のソフトウェアです（[その意味](compliance/licensing-0.9.0.md#installations-with-gmsh)、英語）。入れないときは、`uv` のコマンドより先に、シェル（とそのプロファイル）で `UV_NO_GROUP` を設定します。設定しないと、ただの `uv run` でも既定のパッケージが入り直します。
-
-```bash
-export UV_NO_GROUP=gmsh
-uv sync --group meshnavo                   # `uv sync` だけなら、クラッシュボックスのメッシャーは入らない
-```
-
-導入していないメッシャーが必要なケースは、ランを作る前に断ります。メッシュが違えば結果も変わるため、別のメッシャーに自動で切り替えることはありません。`scripts/services.sh` は導入済みのものを起動するだけで、何も導入しません。**チェックアウトを更新（`git pull`）したら、毎回、使っているグループを付けて `uv sync` を実行し、Dashboard をビルドしてから `scripts/services.sh restart` を実行します。**
-
-wheel があるのは macOS arm64 と Linux arm64（glibc 2.28 以上）だけ。x86_64 を含むほかの環境では uv がソースからビルドするため、Rust（1.100.1 で確認）と C のリンカーが必要。使える形状と Gmsh のメッシュとの違いは [simkivo-model](../packages/simkivo-model/README.ja.md#クラッシュボックスを-meshnavo-でメッシュ化する) を参照。
+導入していないメッシャーが必要なケースは、ランを作る前に断ります。メッシュが違えば結果も変わるため、別のメッシャーに自動で切り替えることはありません。`scripts/services.sh` は導入済みのものを起動するだけで、何も導入しません。**チェックアウトを更新（`git pull`）したら、毎回 `uv sync`（Gmsh を追加した場合は `--group gmsh` 付き）を実行し、Dashboard をビルドしてから `scripts/services.sh restart` を実行します。**
 
 ### 6.2 計算に使うクラスタ
 

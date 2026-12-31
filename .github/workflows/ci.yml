@@ -32,24 +32,25 @@ jobs:
         with:
           enable-cache: true
       # MeshNavo has no x86_64 wheel: uv builds its source distribution with the runner's rustup
-      - name: Rust (for the optional MeshNavo)
+      - name: Rust (for MeshNavo)
         run: |
           rustup toolchain install 1.100.1 --profile minimal
           echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
       - name: Install (Python version from .python-version, exact versions from uv.lock)
-        run: uv sync --locked --group meshnavo
+        run: uv sync --locked --group gmsh
       - name: Lint
         run: uv run ruff check .
       - name: Tests
         env:
           SIMKIVO_REQUIRE_MESHNAVO: "1"  # fail instead of skipping the MeshNavo tests
-        run: uv run --group meshnavo pytest -q
-      - name: Without Gmsh (GPL/AGPL), MeshNavo meshes the crash box
+        run: uv run --group gmsh pytest -q
+      - name: Default install, without Gmsh (GPL/AGPL)
         run: |
-          uv sync --locked --group meshnavo --no-group gmsh
+          uv sync --locked
           uv run --no-sync python -c "import importlib.util as u, sys; sys.exit(any(map(u.find_spec, ('gmsh', 'simkivo_gmsh'))))"
           uv run --no-sync python -c "import simkivo_api.main"
-          uv run --no-sync simkivo-model crashbox -o "$RUNNER_TEMP/crashbox" --mesher meshnavo
+          uv run --no-sync simkivo-model crashbox -o "$RUNNER_TEMP/crashbox"
+          uv run --no-sync pytest -q packages/simkivo-model  # the tests that need Gmsh are skipped
           # the documented way to start and restart must not bring Gmsh back
           scripts/services.sh start api
           curl -fsS http://127.0.0.1:8000/api/health
@@ -74,7 +75,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-      - name: Rust (for the optional MeshNavo)
+      - name: Rust (for MeshNavo)
         run: |
           rustup toolchain install 1.100.1 --profile minimal
           echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
@@ -86,7 +87,7 @@ jobs:
         run: scripts/check_wheel_install.sh dist
 
   python-without-meshnavo:
-    name: Python without MeshNavo (default install)
+    name: Python with Gmsh only (no MeshNavo)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -102,13 +103,13 @@ jobs:
         with:
           enable-cache: true
       - name: Install
-        run: uv sync --locked
+        run: uv sync --locked --group gmsh --no-group meshnavo
       - name: MeshNavo is not installed
         run: |
-          uv run python -c "import importlib.util as u, sys; sys.exit(u.find_spec('meshnavo') is not None)"
+          uv run --no-sync python -c "import importlib.util as u, sys; sys.exit(u.find_spec('meshnavo') is not None)"
       - name: Tests of the parts that know the mesher
         run: |
-          uv run pytest -q packages/simkivo-model services/api/tests/test_result_cache.py \
+          uv run --no-sync pytest -q packages/simkivo-model services/api/tests/test_result_cache.py \
             services/api/tests/test_autosim_export.py services/api/tests/test_programs.py
 
   dashboard:

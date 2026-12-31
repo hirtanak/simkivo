@@ -221,13 +221,13 @@ test("new run: clusters without the product's solver cannot be chosen", async ({
 
 test("new run: a case whose mesher is not installed cannot be submitted", async ({ page }) => {
   const api = new MockApi();
-  api.meshers = { crashbox: { gmsh: "Gmsh is not installed", meshnavo: null } };
+  api.meshers = { crashbox: { meshnavo: null, gmsh: "Gmsh is not installed" } };
   const errors = await open(page, api, "/runs/new");
   const submit = page.getByRole("button", { name: "Build and submit" });
+  await expect(submit).toBeEnabled();
+  await page.getByLabel(/^Mesher/).selectOption("gmsh");
   await expect(page.getByText("Gmsh is not installed")).toBeVisible();
   await expect(submit).toBeDisabled();
-  await page.getByLabel(/^Mesher/).selectOption("meshnavo");
-  await expect(submit).toBeEnabled();
   expect(errors).toEqual([]);
 });
 

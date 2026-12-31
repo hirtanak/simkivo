@@ -3,7 +3,8 @@
 
     uv build --all-packages -o dist && python3 scripts/check_dist.py dist
 
-Only simkivo-gmsh may be GPL and need Gmsh (docs/compliance/licensing-0.9.0.md).
+Only simkivo-gmsh may be GPL and need Gmsh, and it is not released: with --release it must be
+absent (docs/compliance/licensing-0.9.0.md).
 """
 
 import re
@@ -60,14 +61,16 @@ def problems(path: Path) -> list[str]:
     return out
 
 
-def main(dist: Path) -> int:
+def main(dist: Path, release: bool = False) -> int:
     paths = sorted([*dist.glob("*.whl"), *dist.glob("*.tar.gz")])
     kinds = {(re.match(r"[a-z_]+(?=-)", p.name)[0].replace("_", "-"), p.suffix) for p in paths}
-    failed = [f"missing: {n} ({s})" for n in EXPECTED for s in (".whl", ".gz") if (n, s) not in kinds]
+    wanted = {(n, s) for n in EXPECTED for s in (".whl", ".gz") if not (release and n == "simkivo-gmsh")}
+    failed = [f"missing: {n} ({s})" for n, s in sorted(wanted - kinds)]
+    failed += [f"must not be here: {n} ({s})" for n, s in sorted(kinds - wanted)]
     failed += [f"{p.name}: {x}" for p in paths for x in problems(p)]
     print("\n".join(failed) or f"{len(paths)} packages ok")
     return bool(failed)
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1])))
+    sys.exit(main(Path(sys.argv[1]), "--release" in sys.argv[2:]))

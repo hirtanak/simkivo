@@ -239,7 +239,7 @@ class Runner:
             depth += 1
         label = f"{re.sub(r' · (retry|resume) \d+$', '', old.label)} · {mode} {depth}"
         if mode == "retry":
-            return self.create(old.owner_id, old.product, old.cluster, old.params, old.options,
+            return self.create(old.owner_id, old.product, old.cluster, old.params, PRODUCTS[old.product].stored(old.options),
                                old.ntasks, label, old.study_id, old.trial_id, walltime,
                                restart_of=old.id, restart_mode="retry")
         product = PRODUCTS[old.product]

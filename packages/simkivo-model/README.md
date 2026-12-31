@@ -2,18 +2,18 @@
 
 [日本語](README.ja.md)
 
-Turns product parameters (JSON) into case directories a solver can run: CAD (CadQuery) → mesh (Gmsh or snappyHexMesh) → solver input → KPI extraction.
+Turns product parameters (JSON) into case directories a solver can run: CAD (CadQuery) → mesh (MeshNavo, snappyHexMesh or, on request, Gmsh) → solver input → KPI extraction.
 
 | Product | CAD | Mesh | Solver | KPIs |
 |---|---|---|---|---|
-| `crashbox` square tube with beads (crush triggers) | Mid-surface loft in CadQuery | Quad shells with Gmsh (100 % quads without beads) or, optionally, MeshNavo | OpenCourant: rigid wall + moving wall (mass, initial velocity) + self-contact TYPE7, units g-mm-ms | Absorbed energy, crush, peak and mean force, CFE |
+| `crashbox` square tube with beads (crush triggers) | Mid-surface loft in CadQuery | Quad shells with MeshNavo or, on request, Gmsh | OpenCourant: rigid wall + moving wall (mass, initial velocity) + self-contact TYPE7, units g-mm-ms | Absorbed energy, crush, peak and mean force, CFE |
 | `ahmed` Ahmed body | CadQuery, variable slant angle | snappyHexMesh on the cluster | OpenFOAM simpleFoam, k-ω SST, moving ground | Cd, Cl (mean and spread of the last 50 iterations) |
 | `motorbike-screen` windscreen on the tutorial motorBike | CadQuery screen (length, rake, width) replacing the tutorial's | snappyHexMesh | simpleFoam, forces per part (screen, rider, helmet) | Cd, Cl, part Cd |
 | `motorbike-les` transient motorBike | Tutorial geometry | snappyHexMesh, 806k cells | pimpleFoam DDES, adaptive time step | Mean and RMS Cd, Cl, dominant lift frequency, Strouhal number |
 | `motorbike-splash` water dumped on the motorBike | Tutorial geometry | Dynamic interface refinement | interFoam (VOF) | Peak downward load, time of peak, impulse |
 | `bench-beam` cantilever with an end load (LLM bench) | Block, plane stress | blockMesh, 20 cells through the depth | solidDisplacementFoam, stops on the residual; parallel on real clusters (at least 1000 cells per rank), 1 rank in the dev containers; reactions from equilibrium | Tip deflection, reaction, root moment |
 | `bench-channel` laminar flow between parallel plates (LLM bench) | 2D channel | blockMesh | simpleFoam (laminar) | Pressure drop between two sections, flow balance |
-| `bench-cylinder` 2D laminar flow past a cylinder (LLM bench, DFG 2D-1) | Channel with a cylinder | Gmsh, boundary-layer quads, extruded one cell, gmshToFoam | simpleFoam (laminar), parabolic inlet | Cd, Cl (chosen reference velocity and length), force per depth, front-rear pressure difference |
+| `bench-cylinder` 2D laminar flow past a cylinder (LLM bench, DFG 2D-1) | Channel with a cylinder | Gmsh (on request), boundary-layer quads, extruded one cell, gmshToFoam | simpleFoam (laminar), parabolic inlet | Cd, Cl (chosen reference velocity and length), force per depth, front-rear pressure difference |
 
 ```bash
 simkivo-model schema crashbox                 # JSON Schema of the parameters (UI forms, LLM tools)
@@ -24,9 +24,9 @@ simkivo-model motorbike-screen -o runs/s1 --params '{"length": 0.2, "rake_deg": 
 
 Each command writes the case and prints JSON with the solver command to run on the cluster. Reference results and how to reproduce every sample are in [docs/SAMPLES.md](../../docs/SAMPLES.md).
 
-## MeshNavo as the mesher of the crash box
+## MeshNavo, the mesher of the crash box
 
-`simkivo-model crashbox --mesher meshnavo` (option `mesher: meshnavo` of the product) meshes with [MeshNavo](https://github.com/hirtanak/MeshNavo) 0.5 instead of Gmsh, the default (in the separate GPL-3.0 package [simkivo-gmsh](../simkivo-gmsh)). Install it with `uv sync --group meshnavo` or `simkivo-model[meshnavo]`; without a wheel for your machine (x86_64, for example) this builds it from source and needs Rust.
+`simkivo-model crashbox` meshes with [MeshNavo](https://github.com/hirtanak/MeshNavo) 0.5, installed by `uv sync` or `simkivo-model[meshnavo]`. Without a wheel for your machine (x86_64, for example) this builds it from source and needs Rust. `--mesher gmsh` (option `mesher: gmsh` of the product) uses Gmsh, the only mesher up to 0.8.0. It is in the GPL-3.0 package [simkivo-gmsh](../simkivo-gmsh), which you add on purpose: `uv sync --group gmsh`.
 
 - **Geometry**: one connected STEP shell of flat faces without holes, bounded by straight edges. Curved faces or edges, holes, separate shells and gaps are refused with an error.
 - **Element size**: `--size` is the mean element edge to come close to. When every face of the shell has four sides (convex), each edge gets the number of elements that fits its length; opposite edges of a face get the same number, so neighbouring faces share their nodes and the mesh is all quads. Simkivo makes this grid from blocks meshed by MeshNavo.

@@ -158,7 +158,7 @@ def test_rekey_with_mesher_versions(make_client, monkeypatch, tmp_path):
     monkeypatch.setenv("SIMKIVO_RESULT_CACHE", str(cache_dir))
     installed(monkeypatch, gmsh="5.0.0")
     client, fake = make_client(FIXTURES / "crashbox")
-    body = {"product": "crashbox", "cluster": "dev"}
+    body = {"product": "crashbox", "cluster": "dev", "options": {"mesher": "gmsh"}}
     with client:
         first = wait_state(client, client.post("/api/runs", json=body).json()["id"], DONE)
         [entry] = stored(cache_dir)

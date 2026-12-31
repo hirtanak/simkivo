@@ -23,7 +23,7 @@
 | 分野 | 内容 |
 |---|---|
 | 製品 | JSON Schema のフォームで扱うパラメトリックモデル：クラッシュボックス、Ahmed body、motorBike のウインドスクリーン、motorBike の非定常計算、水かけ。参照解付きの検証用製品（片持ち梁、平行平板の流れ、DFG の円柱）と最適化のベンチマーク（梁の断面、10 本・25 本トラス、RAE 2822 翼型） |
-| CAD・メッシュ | CadQuery、Gmsh、snappyHexMesh。クラッシュボックスでは任意で MeshNavo も使える |
+| CAD・メッシュ | CadQuery、MeshNavo、snappyHexMesh。Gmsh は希望する人だけが追加する（同梱しない） |
 | ソルバー | OpenCourant（OpenRadioss のコミュニティ継続版）、OpenFOAM v2606。任意で CalculiX 2.24 と SU2 8.5.0 |
 | クラスタ | SSH 経由の Slurm / PBS / Kubernetes、接続診断、ソルバーの配置、クラウドの起動・停止、アイドル時の自動停止、コア時間と費用の表示 |
 | ターミナル | Azure CycleCloud のクラスタへのブラウザの SSH ターミナル（スケジューラノード、ランのジョブディレクトリや計算ノード）を別タブで開く。ログインごとに有効化し、すべてのセッションを記録。本人の Linux アカウント（新しい Azure のクラスタでは既定）か、クラスタの共有アカウントで開く |
@@ -59,7 +59,7 @@
 | [`packages/simkivo-llm`](packages/simkivo-llm) | LLM プロバイダ（Ollama、Claude API、OpenAI API）、ツール呼び出しのループ |
 | [`packages/simkivo-bench`](packages/simkivo-bench) | LLM ベンチ：ケースのスイート、ハーネス、判定、レポート、CLI `simkivo-bench` |
 | [`packages/simkivo-model`](packages/simkivo-model) | 製品パラメータ → CadQuery → メッシュ → ソルバーのケース、KPI |
-| [`packages/simkivo-gmsh`](packages/simkivo-gmsh) | Gmsh によるメッシュ作成。GPL-3.0-only のため別のパッケージにしている |
+| [`packages/simkivo-gmsh`](packages/simkivo-gmsh) | Gmsh によるメッシュ作成。GPL-3.0-only で、既定では導入せず、リリースにも含めない |
 | [`services/api`](services/api) | FastAPI のバックエンド：ランのライフサイクル、KPI、3D メッシュ、イベント配信、Chat エージェント |
 | [`apps/dashboard`](apps/dashboard) | Next.js の Dashboard |
 | [`solvers`](solvers) | クラスタで動かすソルバーのラッパー、OpenCourant のインストーラ、サンプルの取得スクリプト |
@@ -70,6 +70,8 @@
 | [`examples`](examples) | クラスタ設定の例とサンプルのスクリプト |
 
 ## クイックスタート（開発用）
+
+x86_64 では、`uv sync` が MeshNavo をソースからビルドするため、Rust が必要です（[docs/SETUP.ja.md 6.1](docs/SETUP.ja.md#61-サーバー)）。
 
 ```bash
 uv sync && uv run pytest
@@ -115,9 +117,8 @@ Simkivo は、[MIT ライセンス](LICENSE-MIT)と [Apache License 2.0](LICENSE
 | [`packages/simkivo-gmsh`](packages/simkivo-gmsh)（Gmsh によるメッシュ作成） | GPL-3.0-only |
 | [`solvers/openfoam`](solvers/openfoam)（OpenFOAM の実行スクリプトと設定。一部は OpenFOAM のチュートリアルが元） | GPL-3.0-only |
 | `packages/simkivo-model/src/simkivo_model/step_shell.py` とそのテスト（MeshNavo のコードが元） | MIT |
-| [`docs/assets`](docs/assets) の動画と画像 | GPL-3.0-only（公開時のまま） |
 
-導入方法は 2 つあります（[docs/SETUP.ja.md 6.1](docs/SETUP.ja.md#61-サーバー)）。Gmsh を含む `uv sync`（既定）と、含まない `UV_NO_GROUP=gmsh` の設定です。上のライセンスは Simkivo 自身のコードのものです。`simkivo-gmsh` と Gmsh 5 を含む環境は、他者に配布する場合に GPL と AGPL の条件も満たす必要があります。ネットワーク越しに他者に使わせる場合にも、必要になることがあります（[考慮点](docs/compliance/licensing-0.9.0.md#installations-with-gmsh)、英語）。0.8.0 までの版は GPL-3.0-only で公開したもので、今後もその条件で利用できます。確認した内容は [docs/compliance/licensing-0.9.0.md](docs/compliance/licensing-0.9.0.md)（英語）にあります。
+`uv sync` とリリースの配布物には Gmsh が入りません。バージョン 5 のバイナリは AGPL のソフトウェアで、それを含む環境の配布やネットワーク越しの提供には、このプロジェクトでは引き受けない条件が付くためです。自分で使う場合は `uv sync --group gmsh` で追加できます（[考慮点](docs/compliance/licensing-0.9.0.md#gmsh-is-left-out)、英語）。0.8.0 までの版は GPL-3.0-only で公開したもので、今後もその条件で利用できます。確認した内容は [docs/compliance/licensing-0.9.0.md](docs/compliance/licensing-0.9.0.md)（英語）にあります。
 
 特に断りがない限り、MIT OR Apache-2.0 の部分に取り込むことを意図して提出された貢献は、Apache-2.0 の定義に従い、追加の条件なしで同じデュアルライセンスになります。
 
@@ -128,7 +129,7 @@ Simkivo は、[MIT ライセンス](LICENSE-MIT)と [Apache License 2.0](LICENSE
 - `solvers/openfoam/les/` の OpenFOAM の設定は、OpenFOAM のチュートリアル `incompressible/pisoFoam/LES/motorBike` を元にしています。motorBike の形状と、`incompressible/simpleFoam/motorBike` および `multiphase/interFoam/RAS/motorBike` のケース（定常空力と水かけの製品のひな形）は、実行時に利用者の OpenFOAM のインストールからコピーします。このリポジトリでは再配布していません。
 - ソルバーのサンプルに使う OpenCourant の QA モデルは © Siemens Industry Software Inc. で、ライセンスは CC BY-NC 4.0（非商用のみ）です。このリポジトリには含めていません。`solvers/opencourant/fetch_samples.sh` でダウンロードします。
 - OpenRadioss は各権利者の商標です。OpenCourant は OpenRadioss の独立したコミュニティ継続版です。
-- Python と JavaScript の依存パッケージには、それぞれのライセンスが適用されます（`uv.lock` と `apps/dashboard/package-lock.json` を参照）。Gmsh は GPL-2.0-or-later で、5.0.0 のバイナリは全体として AGPL-3.0-or-later です。使うのは `simkivo-gmsh` だけです。任意で使う MeshNavo は MIT OR Apache-2.0 です。`packages/simkivo-model/src/simkivo_model/step_shell.py` は MeshNavo のプロジェクトのコードを元にしています（MIT。`packages/simkivo-model/LICENSES` を参照）。
+- Python と JavaScript の依存パッケージには、それぞれのライセンスが適用されます（`uv.lock` と `apps/dashboard/package-lock.json` を参照）。Gmsh は GPL-2.0-or-later で、5.0.0 のバイナリは全体として AGPL-3.0-or-later です。使うのは `simkivo-gmsh` だけで、どちらも既定では導入しません。MeshNavo は MIT OR Apache-2.0 です。`packages/simkivo-model/src/simkivo_model/step_shell.py` は MeshNavo のプロジェクトのコードを元にしています（MIT。`packages/simkivo-model/LICENSES` を参照）。
 
 ## 作者
 

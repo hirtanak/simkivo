@@ -17,7 +17,7 @@ Issues = "https://github.com/hirtanak/simkivo/issues"
 members = ["packages/*", "services/*"]
 
 [tool.uv]
-default-groups = ["dev", "gmsh"]
+default-groups = ["dev", "meshnavo"]
 
 [tool.uv.sources]
 simkivo-scheduler = { workspace = true }
@@ -29,11 +29,11 @@ simkivo-cloud = { workspace = true }
 simkivo-bench = { workspace = true }
 
 [dependency-groups]
-# meshing with Gmsh, GPL/AGPL software: installed by default, left out with
-# UV_NO_GROUP=gmsh (docs/SETUP.md, 6.1)
-gmsh = ["simkivo-gmsh"]
-# optional, not installed by default: `uv sync --group meshnavo`
+# the mesher of the crash box, installed by default
 meshnavo = ["simkivo-model[meshnavo]"]
+# meshing with Gmsh, GPL/AGPL software: never installed by default, not part of the releases;
+# `uv sync --group gmsh` (docs/SETUP.md, 6.1)
+gmsh = ["simkivo-gmsh"]
 dev = [
     "simkivo-scheduler",
     "simkivo-llm[anthropic,openai]",  # the online providers are tested here; installs leave them out

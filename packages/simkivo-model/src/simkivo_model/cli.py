@@ -16,6 +16,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from . import meshers
 from .meshers import load_mesher, mesh_step_shell
 from .opencourant_deck import ImpactLoad, RunControl, write_deck
 from .openfoam_case import ExternalAeroSetup, write_case
@@ -61,7 +62,7 @@ MOTORBIKE_PARTS = {"rider": "motorBike_rider-.*", "helmet": "motorBike_rider-(he
 
 
 def build_crashbox(out: Path, params: dict, size: float, load: dict, run: dict,
-                   mesher: str = "gmsh") -> dict:
+                   mesher: str = meshers.DEFAULT) -> dict:
     p = crashbox.CrashBoxParams.model_validate(params)
     out.mkdir(parents=True, exist_ok=True)
     load_mesher(mesher)  # before CadQuery, which the export loads
@@ -137,8 +138,8 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("-o", "--out", required=True)
     c.add_argument("--params", default="{}", help="JSON (or @file.json)")
     c.add_argument("--size", type=float, default=5.0, help="element size [mm]")
-    c.add_argument("--mesher", choices=("gmsh", "meshnavo"), default="gmsh",
-                   help="meshnavo needs the optional extra simkivo-model[meshnavo]")
+    c.add_argument("--mesher", choices=("meshnavo", "gmsh"), default=meshers.DEFAULT,
+                   help="gmsh needs the GPL package simkivo-gmsh")
     c.add_argument("--load", default="{}", help='JSON, e.g. {"mass_kg": 50, "velocity_ms": 10}')
     c.add_argument("--run", default="{}", help='JSON, e.g. {"end_time_ms": 20}')
     h = sub.add_parser("ahmed")

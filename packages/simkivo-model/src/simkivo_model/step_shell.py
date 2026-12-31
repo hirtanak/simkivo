@@ -215,6 +215,10 @@ def _mesh_outlines(faces, outlines, size, recombine):
     levels, coarser = 0, None
     while True:
         if triangles > _MAX_TRIANGLES:
+            # The refused depth would halve every edge (recombination shifts the mean a little):
+            # without meshing it, keep the depth before when that is at least as close.
+            if coarser is not None and coarser[0] <= size - (coarser[0] + size) / 2:
+                return levels - 1, coarser[1]
             raise ValueError(f"element size {size:g} mm exceeds the element limit of the MeshNavo mesher "
                              f"({_MAX_TRIANGLES:,} triangles before recombination): use larger elements")
         meshes = {outline: _face_mesh(face, levels, recombine) for outline, face in distinct.items()}

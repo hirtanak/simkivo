@@ -30,7 +30,7 @@ Each command writes the case and prints JSON with the solver command to run on t
 
 - **Geometry**: one connected STEP shell of flat faces without holes, bounded by straight edges. Curved faces or edges, holes, separate shells and gaps are refused with an error.
 - **Element size**: every face is split in the same number of halving steps, so neighbouring faces share their nodes. `--size` picks the number of steps whose mean element edge is closest to it. More than 500,000 triangles before recombination (about 250,000 quads) are refused.
-- **Element shape**: elements keep the proportions of their face. Gmsh keeps its elements close to the asked size instead. With beads, the narrow bead faces get much shorter edges than the rest. Shorter edges mean a smaller time step of the explicit solver, so a run with MeshNavo can take several times as long. For beaded tubes Gmsh is the better choice.
+- **Element shape**: elements keep the proportions of their face. Gmsh keeps its elements close to the asked size instead. With beads, the narrow bead faces get much shorter edges than the rest. Shorter edges mean a smaller time step of the explicit solver, so a run with MeshNavo can take much longer (22 times in the beaded case below). For beaded tubes Gmsh is the better choice.
 
 Default tube (60 × 60 × 200 mm) and the same with one bead at z = 170 mm; elements; shortest / mean / longest edge in mm:
 
@@ -41,6 +41,13 @@ Default tube (60 × 60 × 200 mm) and the same with one bead at z = 170 mm; elem
 | One bead, Gmsh | 1980; 3.3 / 5.0 / 6.1 | 567; 3.6 / 9.5 / 12.3 | 271; 3.6 / 14.1 / 16.6 |
 | One bead, MeshNavo | 4156; 0.5 / 3.4 / 10.3 | 1052; 0.9 / 6.8 / 20.5 | 268; 1.8 / 13.7 / 41.0 |
 
-Results of the solver with these meshes have not been compared with those of Gmsh meshes.
+OpenCourant results at element size 5 (Gmsh / MeshNavo; 50 kg at 10 m/s, 20 ms, 4 cores, 2026-12-31):
+
+| | Crush (mm) | Peak force (kN) | Mean force (kN) | Absorbed energy (J) | Engine time |
+|---|---|---|---|---|---|
+| Plain | 24.00 / 26.52 (+10.5 %) | 212.4 / 212.8 (+0.2 %) | 102.7 / 93.5 (−9.0 %) | 2466 / 2480 (+0.6 %) | 11.1 s / 33.0 s |
+| One bead | 32.20 / 35.38 (+9.9 %) | 123.6 / 113.9 (−7.8 %) | 76.4 / 69.6 (−8.9 %) | 2462 / 2463 (+0.1 %) | 17.4 s / 380.2 s |
+
+All four runs ended normally, but the results of the two meshers are not interchangeable: do not mix them in one study. No mesh convergence study was made, so this does not tell which is closer to the converged value. The absorbed energy says little here, because nearly all of the 2500 J of impact energy is absorbed in every case. Treat MeshNavo as experimental.
 
 Note: OpenFOAM tutorial `controlDict` files may define function objects inline. Edits to separate files such as `system/forceCoeffs` are then ignored. Simkivo edits `functions/<name>` in `controlDict` with `foamDictionary` and checks that the change was applied.

@@ -2,7 +2,7 @@
 # run the cluster check, one crash box and one short OpenFOAM motorBike job.
 # A second job does the same on Kubernetes (kind), with the runner as the submission host.
 # Also the products meshed with Gmsh, which is not installed by default (check_gmsh.py), and MeshNavo
-# compared with Gmsh on ten crash boxes (scripts/qualify_meshnavo.py; report: artifact `qualification`).
+# compared with Gmsh on eighteen crash boxes (scripts/qualify_meshnavo.py; report: artifact `qualification`).
 # About 10 min (mostly image builds), so it runs weekly, on demand and before every release.
 name: Integration (dev clusters)
 

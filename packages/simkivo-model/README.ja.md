@@ -6,7 +6,7 @@
 
 | 製品 | CAD | メッシュ | ソルバー | KPI |
 |---|---|---|---|---|
-| `crashbox` 角管＋ビード（クラッシュトリガー） | CadQuery で中立面をロフト（ルールド面） | Gmsh で四角形シェル（ビード無しは 100% 四角形） | OpenCourant：固定壁＋移動壁（質量・初速度）＋自己接触 TYPE7。単位は g-mm-ms | 吸収エネルギー、圧壊量、ピーク荷重、平均荷重、CFE（平均荷重 / ピーク荷重） |
+| `crashbox` 角管＋ビード（クラッシュトリガー） | CadQuery で中立面をロフト（ルールド面） | Gmsh で四角形シェル（ビード無しは 100% 四角形）。任意で MeshNavo も使える | OpenCourant：固定壁＋移動壁（質量・初速度）＋自己接触 TYPE7。単位は g-mm-ms | 吸収エネルギー、圧壊量、ピーク荷重、平均荷重、CFE（平均荷重 / ピーク荷重） |
 | `ahmed` Ahmed body | CadQuery（前端 R100、スラント角を可変） | クラスタ側の snappyHexMesh（motorBike チュートリアルの設定を流用） | OpenFOAM simpleFoam、kOmegaSST、移動地面 | Cd、Cl（最後の50反復の平均と標準偏差） |
 | `motorbike-screen` チュートリアルの motorBike のウインドスクリーン | CadQuery のスクリーン（長さ・傾斜角・幅）で元のものを置き換え | snappyHexMesh | simpleFoam、部品ごとの力（スクリーン・ライダー・ヘルメット） | Cd、Cl、部品ごとの Cd |
 | `motorbike-les` motorBike の非定常計算 | チュートリアルの形状 | snappyHexMesh、81 万セル | pimpleFoam の DDES、可変時間刻み | 平均・RMS の Cd、Cl、揚力の卓越周波数、ストローハル数 |
@@ -22,6 +22,25 @@ simkivo-model ahmed -o runs/a35 --params '{"slant_angle": 35}' --iterations 400
 uv run python examples/p2_crashbox.py --cluster dev-slurm   # 3 案を構築 → 投入 → KPI
 uv run python examples/p2_ahmed.py --cluster dev-pbs --angles 25 35
 ```
+
+## クラッシュボックスを MeshNavo でメッシュ化する
+
+`simkivo-model crashbox --mesher meshnavo`（製品のオプションでは `mesher: meshnavo`）を指定すると、既定の Gmsh の代わりに [MeshNavo](https://github.com/hirtanak/MeshNavo) 0.5 でメッシュを作る。`uv sync --group meshnavo` か `simkivo-model[meshnavo]` で導入する。wheel がない環境（x86_64 など）ではソースからビルドされるため、Rust が必要。
+
+- **使える形状**：穴のない平面と直線の辺でできた、つながった 1 つの STEP シェル。曲面、曲線の辺、穴、分かれたシェル、すき間はエラーになる。
+- **要素サイズ**：隣り合う面の節点を一致させるため、すべての面を同じ回数だけ二等分する。平均辺長が `--size` に最も近くなる回数が選ばれる。再結合前の三角形が 50 万（四角形で約 25 万）を超えるとエラーになる。
+- **要素の形**：要素は面の縦横比を引き継ぐ。Gmsh の要素は指定したサイズに近い。ビードがあると、幅の狭いビードの面で辺がほかの面よりずっと短くなる。辺が短いほど陽解法の時間刻みが小さくなり、計算時間が Gmsh の数倍になることがある。ビードのある角管には Gmsh が向く。
+
+既定の角管（60 × 60 × 200 mm）と、z = 170 mm にビードを 1 本付けた場合の比較（要素数；辺長の最小 / 平均 / 最大、mm）：
+
+| | 要素サイズ 5 | 10 | 15 |
+|---|---|---|---|
+| ビードなし, Gmsh | 1920; 5.0 / 5.0 / 5.0 | 480; 10.0 / 10.0 / 10.0 | 224; 14.2 / 14.6 / 15.2 |
+| ビードなし, MeshNavo | 4096; 1.9 / 4.1 / 6.3 | 1024; 3.8 / 8.1 / 12.5 | 256; 7.5 / 16.3 / 25.0 |
+| ビード 1 本, Gmsh | 1980; 3.3 / 5.0 / 6.1 | 567; 3.6 / 9.5 / 12.3 | 271; 3.6 / 14.1 / 16.6 |
+| ビード 1 本, MeshNavo | 4156; 0.5 / 3.4 / 10.3 | 1052; 0.9 / 6.8 / 20.5 | 268; 1.8 / 13.7 / 41.0 |
+
+このメッシュを使ったソルバーの結果は、Gmsh のメッシュの結果とまだ比べていない。
 
 ## 検証結果（2026-12-02、dev-cluster、4〜6 MPI）
 

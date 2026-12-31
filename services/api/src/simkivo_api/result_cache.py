@@ -1,10 +1,10 @@
 """Results of earlier runs reused for identical cases (LLM bench replay, LLM_BENCH_LARGE §11.7).
 
 Off unless SIMKIVO_RESULT_CACHE names a directory. A case is identical when the product, the
-cluster, the resolved parameters and options and the code that builds and reads the case (all of
-simkivo_model and the product catalogue) are the same; the built files themselves are not hashed
-(CAD files carry a timestamp). On a hit the run is neither built nor submitted:
-the cached result files are copied into the run and it ends in the cached state, with the KPIs
+cluster, the resolved parameters and options, the code that builds and reads the case (all of
+simkivo_model and the product catalogue) and the mesher versions (Gmsh, and MeshNavo for the cases
+that use it) are the same; the built files themselves are not hashed (CAD files carry a timestamp).
+On a hit the run is neither built nor submitted: the cached result files are copied into the run and it ends in the cached state, with the KPIs
 of the original run, its core-hours (`_usage`, so effort counts stay those of the real
 computation) and `_reused_from` = the original run. On a miss the run is computed as usual and its
 result is stored when it ends (COMPLETED or FAILED; cancelled and errored runs are not stored).
@@ -21,6 +21,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from simkivo_model.meshers import mesher_versions
 
 STORED_STATES = ("COMPLETED", "FAILED")
 
@@ -40,9 +42,17 @@ def code_fingerprint() -> str:
     return h.hexdigest()
 
 
-def case_key(product: str, cluster: str, params: dict, options: dict) -> str:
-    text = json.dumps([product, cluster, params, options, code_fingerprint()], sort_keys=True, default=str)
+def case_key(product: str, cluster: str, params: dict, options: dict,
+             versions: dict[str, str | None] | None = None) -> str:
+    """versions: the mesher versions of the case; default: the installed ones."""
+    versions = versions or mesher_versions(options.get("mesher", "gmsh"))
+    text = json.dumps([product, cluster, params, options, code_fingerprint(), versions], sort_keys=True, default=str)
     return hashlib.sha256(text.encode()).hexdigest()[:32]
+
+
+def _built_with(run: Any) -> dict[str, str | None] | None:
+    """The mesher versions recorded when the run was built."""
+    return (run.build_info or {}).get("mesher_versions")
 
 
 @dataclass
@@ -85,7 +95,9 @@ class ResultCache:
             (tmp / "meta.json").write_text(json.dumps({
                 "state": run.state, "kpis": run.kpis or {}, "error": run.error, "failure": run.failure,
                 "run_id": run.id, "product": run.product, "cluster": run.cluster,
-                "params": run.params, "options": run.options, "ntasks": run.ntasks}, indent=1, default=str))
+                "params": run.params, "options": run.options, "ntasks": run.ntasks,
+                "mesher_versions": _built_with(run) or mesher_versions(run.options.get("mesher", "gmsh")),
+            }, indent=1, default=str))
             try:
                 tmp.rename(self.root / key)
             except OSError:  # stored meanwhile by another run of the same case
@@ -99,7 +111,9 @@ class ResultCache:
         read again from its result files by today's product code. Its parameters and options are
         validated again, so fields added since get their defaults (which must reproduce what the
         code did before). Assumes the run's case is what today's code writes for them (the
-        operator's judgement: do not import runs that failed because of a bug fixed since)."""
+        operator's judgement: do not import runs that failed because of a bug fixed since). The key
+        gets the mesher versions the run was built with; a run from before they were recorded
+        counts as built with the installed ones."""
         from types import SimpleNamespace
 
         from .products import PRODUCTS
@@ -109,13 +123,15 @@ class ResultCache:
         product = PRODUCTS[run.product]
         params = product.params.model_validate(run.params).model_dump()
         options = product.options.model_validate(run.options).model_dump()
-        key = case_key(run.product, run.cluster, params, options)
+        versions = _built_with(run)
+        key = case_key(run.product, run.cluster, params, options, versions)
         kpis = PRODUCTS[run.product].kpis(results, run.options, run.params)
         if (run.kpis or {}).get("_usage"):
             kpis["_usage"] = run.kpis["_usage"]
         self.put(key, SimpleNamespace(state=run.state, kpis=kpis, error=run.error, failure=run.failure,
                                       id=run.id, product=run.product, cluster=run.cluster,
-                                      params=params, options=options, ntasks=run.ntasks), results)
+                                      params=params, options=options, ntasks=run.ntasks,
+                                      build_info={"mesher_versions": versions}), results)
         return key
 
     def rekey(self) -> list[tuple[str, str]]:
@@ -128,7 +144,8 @@ class ResultCache:
             m = json.loads((d / "meta.json").read_text())
             run = SimpleNamespace(state=m["state"], kpis=m["kpis"], error=m.get("error"), failure=m.get("failure"),
                                   id=m["run_id"], product=m["product"], cluster=m["cluster"],
-                                  params=m["params"], options=m["options"], ntasks=m.get("ntasks"))
+                                  params=m["params"], options=m["options"], ntasks=m.get("ntasks"),
+                                  build_info={"mesher_versions": m.get("mesher_versions")})
             new = self.import_run(run, d / "results")
             if new and new != d.name:
                 moved.append((d.name, new))

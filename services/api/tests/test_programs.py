@@ -209,6 +209,21 @@ def test_import_approve_enable_predict(svc, tmp_path):
         svc.predict(USER, "T", p.id, [design()])
 
 
+def test_training_data_from_before_the_mesher_option(svc):
+    """The training runs have no mesher entry: new Gmsh runs are the same load case, MeshNavo's are not."""
+    p = imported(svc)
+    assert "mesher" not in p.input_spec["options"]
+    for sid, mesher in (("G", "gmsh"), ("M", "meshnavo")):
+        svc.lab.study(sid)
+        for i, t in enumerate([1.4, 1.8, 2.0]):
+            svc.lab.run(f"{sid}{i}", sid, design(thickness=t), series(scale(t, ())),
+                        options=OPTIONS | {"mesher": mesher})
+    with pytest.raises(ValueError, match="another load case"):
+        svc.approve(USER, "T", p.id, ["M"])
+    svc.approve(USER, "T", p.id, ["G"])
+    assert svc.get(USER, "T", p.id).status == "evaluated"
+
+
 def test_initial_frame_dependence_blocks_enabling(svc):
     # reads the first frame's force: with the product's own first frame (force 0) it predicts otherwise
     code = PROGRAM.replace("+ 40, 2500", "+ float(initial_window[-1][2]), 2500")

@@ -23,7 +23,7 @@
 | 分野 | 内容 |
 |---|---|
 | 製品 | JSON Schema のフォームで扱うパラメトリックモデル：クラッシュボックス、Ahmed body、motorBike のウインドスクリーン、motorBike の非定常計算、水かけ。参照解付きの検証用製品（片持ち梁、平行平板の流れ、DFG の円柱） |
-| CAD・メッシュ | CadQuery、Gmsh、snappyHexMesh |
+| CAD・メッシュ | CadQuery、Gmsh、snappyHexMesh。クラッシュボックスでは任意で MeshNavo も使える |
 | ソルバー | OpenCourant（OpenRadioss のコミュニティ継続版）、OpenFOAM v2606 |
 | クラスタ | SSH 経由の Slurm / PBS / Kubernetes、接続診断、ソルバーの配置、クラウドの起動・停止、アイドル時の自動停止、コア時間と費用の表示 |
 | ターミナル | Azure CycleCloud のクラスタへのブラウザの SSH ターミナル（スケジューラノード、ランのジョブディレクトリや計算ノード）を別タブで開く。ログインごとに有効化し、すべてのセッションを記録。本人の Linux アカウント（新しい Azure のクラスタでは既定）か、クラスタの共有アカウントで開く |
@@ -116,7 +116,7 @@ Copyright (C) 2026 Hiroshi Tanaka
 - `solvers/openfoam/les/` の OpenFOAM の設定は、OpenFOAM のチュートリアル `incompressible/pisoFoam/LES/motorBike` を元にしています。motorBike の形状と、`incompressible/simpleFoam/motorBike` および `multiphase/interFoam/RAS/motorBike` のケース（定常空力と水かけの製品のひな形）は、実行時に利用者の OpenFOAM のインストールからコピーします。このリポジトリでは再配布していません。
 - ソルバーのサンプルに使う OpenCourant の QA モデルは © Siemens Industry Software Inc. で、ライセンスは CC BY-NC 4.0（非商用のみ）です。このリポジトリには含めていません。`solvers/opencourant/fetch_samples.sh` でダウンロードします。
 - OpenRadioss は各権利者の商標です。OpenCourant は OpenRadioss の独立したコミュニティ継続版です。
-- Python と JavaScript の依存パッケージには、それぞれのライセンスが適用されます（`uv.lock` と `apps/dashboard/package-lock.json` を参照）。Gmsh は GPL-2.0-or-later で、このプロジェクトのライセンスと両立します。
+- Python と JavaScript の依存パッケージには、それぞれのライセンスが適用されます（`uv.lock` と `apps/dashboard/package-lock.json` を参照）。Gmsh は GPL-2.0-or-later で、このプロジェクトのライセンスと両立します。任意で使う MeshNavo は MIT OR Apache-2.0 です。`packages/simkivo-model/src/simkivo_model/step_shell.py` は MeshNavo のプロジェクトのコードを元にしています（MIT。`packages/simkivo-model/LICENSES` を参照）。
 
 ## 作者
 

@@ -1,0 +1,54 @@
+"""Choosing the shell mesher; runs without the optional MeshNavo."""
+
+import json
+import re
+import tomllib
+from pathlib import Path
+
+import pytest
+from simkivo_model import meshers
+from simkivo_model.cli import main
+
+
+def with_versions(monkeypatch, **versions):
+    monkeypatch.setattr(meshers, "_installed", versions.get)
+
+
+@pytest.mark.parametrize("version, ok", [("0.5.0", True), ("0.5.1", True), ("0.5.12", True), ("0.4.1", False),
+                                         ("0.6.0", False), ("0.5.0rc1", False), ("0.50.0", False)])
+def test_supported_versions(monkeypatch, version, ok):
+    with_versions(monkeypatch, meshnavo=version)
+    if ok:
+        assert meshers.require_meshnavo() == version
+    else:
+        with pytest.raises(ValueError, match=re.escape(f"MeshNavo {version} is not supported (needs >=0.5.0,<0.6)")):
+            meshers.require_meshnavo()
+
+
+def test_the_range_is_that_of_the_package():
+    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())["project"]
+    assert project["optional-dependencies"]["meshnavo"] == ["meshnavo" + meshers.MESHNAVO_VERSIONS]
+
+
+def test_missing_meshnavo_says_how_to_install_it(monkeypatch, tmp_path, capsys):
+    with_versions(monkeypatch, gmsh="5.0.0")
+    with pytest.raises(SystemExit) as e:
+        main(["crashbox", "-o", str(tmp_path), "--mesher", "meshnavo"])
+    assert e.value.code
+    assert "uv sync --group meshnavo" in capsys.readouterr().err + str(e.value.code)
+
+
+def test_gmsh_stays_the_default(tmp_path, capsys):
+    main(["crashbox", "-o", str(tmp_path), "--size", "15"])
+    info = json.loads(capsys.readouterr().out)
+    assert info["mesher"] == "gmsh" and list(info["mesher_versions"]) == ["gmsh"]
+    with pytest.raises(ValueError, match="unknown mesher"):
+        meshers.mesh_step_shell(tmp_path / "midsurface.step", 15, "other")
+
+
+def test_versions_that_decide_the_mesh(monkeypatch):
+    with_versions(monkeypatch, gmsh="5.0.0", meshnavo="0.5.0")
+    assert meshers.mesher_versions() == {"gmsh": "5.0.0"}
+    assert meshers.mesher_versions("meshnavo") == {"gmsh": "5.0.0", "meshnavo": "0.5.0"}
+    with_versions(monkeypatch, gmsh="5.0.0")
+    assert meshers.mesher_versions("meshnavo") == {"gmsh": "5.0.0", "meshnavo": None}

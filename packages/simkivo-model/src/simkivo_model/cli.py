@@ -16,7 +16,8 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from .mesh import mesh_shell
+from .mesh import mesh_shell  # noqa: F401  (Gmsh must be loaded before CadQuery, see mesh.py)
+from .meshers import mesh_step_shell
 from .opencourant_deck import ImpactLoad, RunControl, write_deck
 from .openfoam_case import ExternalAeroSetup, write_case
 from .products import (
@@ -60,17 +61,18 @@ BENCH = {"bench-beam": (bench_beam, bench_beam.BeamParams, bench_beam.BeamOption
 MOTORBIKE_PARTS = {"rider": "motorBike_rider-.*", "helmet": "motorBike_rider-(helmet|visor).*"}
 
 
-def build_crashbox(out: Path, params: dict, size: float, load: dict, run: dict) -> dict:
+def build_crashbox(out: Path, params: dict, size: float, load: dict, run: dict,
+                   mesher: str = "gmsh") -> dict:
     p = crashbox.CrashBoxParams.model_validate(params)
     out.mkdir(parents=True, exist_ok=True)
     crashbox.export(p, str(out / "midsurface.step"))
-    mesh = mesh_shell(out / "midsurface.step", size)
+    mesh, mesh_info = mesh_step_shell(out / "midsurface.step", size, mesher)
     starter, engine = write_deck(out, "CRASHBOX", mesh, p.thickness,
                                  load=ImpactLoad.model_validate(load),
                                  run=RunControl.model_validate(run))
     (out / "params.json").write_text(p.model_dump_json(indent=2))
     return {"solver": "opencourant", "command": "${SIMKIVO_SOLVERS:-/opt/solvers}/opencourant/run.sh CRASHBOX_0000.rad",
-            "files": [starter.name, engine.name], "mesh": mesh.quality()}
+            "files": [starter.name, engine.name], "mesh": mesh.quality(), **mesh_info}
 
 
 def build_ahmed(out: Path, params: dict, iterations: int, velocity: float) -> dict:
@@ -135,6 +137,8 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("-o", "--out", required=True)
     c.add_argument("--params", default="{}", help="JSON (or @file.json)")
     c.add_argument("--size", type=float, default=5.0, help="element size [mm]")
+    c.add_argument("--mesher", choices=("gmsh", "meshnavo"), default="gmsh",
+                   help="meshnavo needs the optional extra simkivo-model[meshnavo]")
     c.add_argument("--load", default="{}", help='JSON, e.g. {"mass_kg": 50, "velocity_ms": 10}')
     c.add_argument("--run", default="{}", help='JSON, e.g. {"end_time_ms": 20}')
     h = sub.add_parser("ahmed")
@@ -170,7 +174,7 @@ def main(argv: list[str] | None = None) -> None:
             print(json.dumps(PRODUCTS[a.product].model_json_schema(), indent=2))
             return
         if a.cmd == "crashbox":
-            res = build_crashbox(Path(a.out), js(a.params), a.size, js(a.load), js(a.run))
+            res = build_crashbox(Path(a.out), js(a.params), a.size, js(a.load), js(a.run), a.mesher)
         elif a.cmd == "ahmed":
             res = build_ahmed(Path(a.out), js(a.params), a.iterations, a.velocity)
         elif a.cmd == "motorbike-screen":

@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 license = "GPL-3.0-only"
 authors = [{ name = "Hiroshi Tanaka" }]
 readme = "README.md"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "LICENSES/*"]
 dependencies = [
     "cadquery>=2.8",
     "gmsh>=4.13",
@@ -16,6 +16,10 @@ dependencies = [
     "jinja2>=3.1",
     "pydantic>=2.8",
 ]
+
+[project.optional-dependencies]
+# second mesher for the crash box; keep the range in step with meshers.py
+meshnavo = ["meshnavo>=0.5.0,<0.6"]
 
 [project.urls]
 Homepage = "https://github.com/hirtanak/simkivo"

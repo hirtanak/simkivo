@@ -4,8 +4,11 @@ import json
 import time
 
 from conftest import FIXTURES, wait_state
+from simkivo_model import meshers
 
 DONE = {"COMPLETED", "FAILED", "ERROR"}
+# CI also runs this file in an installation that has only Gmsh
+MESHER = {"mesher": "meshnavo" if meshers.problem("meshnavo") is None else "gmsh"}
 
 
 def stored(cache, n=1, timeout=20):
@@ -31,7 +34,7 @@ def test_identical_cases_reuse_the_result(make_client, monkeypatch, tmp_path):
     monkeypatch.setenv("SIMKIVO_RESULT_CACHE", str(cache))
     client, fake = make_client(FIXTURES / "crashbox")
     with client:
-        body = {"product": "crashbox", "cluster": "dev", "params": {"thickness": 1.8}}
+        body = {"product": "crashbox", "cluster": "dev", "params": {"thickness": 1.8}, "options": MESHER}
         first = wait_state(client, client.post("/api/runs", json=body | {"label": "a"}).json()["id"], DONE)
         assert first["state"] == "COMPLETED" and len(fake.submitted) == 1
         [entry] = stored(cache)
@@ -53,7 +56,7 @@ def test_identical_cases_reuse_the_result(make_client, monkeypatch, tmp_path):
         # a job array: the cached design is reused, only the new one is submitted
         st = client.post("/api/studies", json={"name": "S", "product": "crashbox"}).json()
         trial = client.post(f"/api/studies/{st['id']}/trials", json={
-            "kind": "manual", "cluster": "dev",
+            "kind": "manual", "cluster": "dev", "options": MESHER,
             "spec": {"designs": [{"thickness": 1.8}, {"thickness": 2.2}]}}).json()
         runs = [wait_state(client, r["id"], DONE) for r in trial["runs"]]
         reused = [r for r in runs if "_reused_from" in r["kpis"]]
@@ -67,7 +70,7 @@ def test_earlier_runs_can_be_imported(make_client, monkeypatch, tmp_path):
     monkeypatch.delenv("SIMKIVO_RESULT_CACHE", raising=False)
     client, _ = make_client(FIXTURES / "crashbox")
     with client:
-        run = wait_state(client, client.post("/api/runs", json={"product": "crashbox", "cluster": "dev"}).json()["id"],
+        run = wait_state(client, client.post("/api/runs", json={"product": "crashbox", "cluster": "dev", "options": MESHER}).json()["id"],
                          DONE)
         runner = client.app.state.runner
         db_run = runner.db.get(run["id"])
@@ -89,13 +92,13 @@ def test_rekey_after_a_model_change(make_client, monkeypatch, tmp_path):
     monkeypatch.setenv("SIMKIVO_RESULT_CACHE", str(cache_dir))
     client, fake = make_client(FIXTURES / "crashbox")
     with client:
-        wait_state(client, client.post("/api/runs", json={"product": "crashbox", "cluster": "dev"}).json()["id"], DONE)
+        wait_state(client, client.post("/api/runs", json={"product": "crashbox", "cluster": "dev", "options": MESHER}).json()["id"], DONE)
         old = {p.name for p in stored(cache_dir)}
         result_cache.code_fingerprint.cache_clear()
         monkeypatch.setattr(result_cache, "code_fingerprint", lambda mesher=None: "changed-model-code")
         moved = result_cache.ResultCache(cache_dir).rekey()
         assert len(moved) == 1 and moved[0][0] in old
-        again = wait_state(client, client.post("/api/runs", json={"product": "crashbox", "cluster": "dev"}).json()["id"],
+        again = wait_state(client, client.post("/api/runs", json={"product": "crashbox", "cluster": "dev", "options": MESHER}).json()["id"],
                            DONE)
         assert len(fake.submitted) == 1 and "_reused_from" in again["kpis"]  # found under the new key
 

@@ -70,6 +70,9 @@ export default function CompareView() {
           <span className="muted">Baseline: {base.label}. {baseValid ? "Deltas are relative to the baseline."
             : `No deltas: the baseline did not complete${product?.valid_when.length ? ` or does not meet ${product.valid_when.map(constraintText).join(", ")}` : ""}.`}
             {missing > 0 && ` ${missing} run(s) not found were skipped.`}</span>
+          {product?.screening && <div className="secondary" style={{ fontSize: 13 }}>⚠ {product.screening}</div>}
+          {runs.flatMap((r) => ((r.kpis?._warnings ?? []) as unknown as string[]).map((w) => (
+            <div key={r.id + w} className="error" style={{ fontSize: 13 }}>⚠ {r.label}: {w}</div>)))}
         </div>
       </div>
 

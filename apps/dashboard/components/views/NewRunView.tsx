@@ -72,6 +72,7 @@ export default function NewRunView() {
           {product && (
             <>
               <span className="muted">Solver: {product.solver}</span>
+              {product.screening && <span className="secondary" style={{ fontSize: 13 }}>⚠ {product.screening}</span>}
               <SchemaForm schema={product.params_schema} value={params} onChange={setParams} />
             </>
           )}

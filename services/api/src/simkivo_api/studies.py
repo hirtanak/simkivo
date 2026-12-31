@@ -40,14 +40,26 @@ from pydantic import ValidationError
 from sqlalchemy import or_, select, update
 
 from . import suggest as suggest_mod
-from .analysis import OPS, constraint_margin, feasible, objective_value, pareto, rank, violations
+from .analysis import (
+    OPS,
+    cautions,
+    constraint_margin,
+    feasible,
+    objective_value,
+    pareto,
+    rank,
+    violations,
+)
 from .conditions import (
     background,
-    condition_key,
     describe,
     flatten,
+    installed_version,
+    key_of,
     labels,
     main_group,
+    mesher_version,
+    run_key,
     split_params,
 )
 from .db import ChatSession, Database, Run, Study, StudyMember, Trial
@@ -573,11 +585,29 @@ class Studies:
         out["options"] = self._options(owner, product, out["options"], out["spec"].get("base_run_id") or None)
         PRODUCTS[product].require_mesher(out["options"])
         cond = PRODUCTS[product].condition
-        out["conditions"] = flatten(cond(out["options"])) if cond else None
+        version = installed_version(product, out["options"])
+        out["conditions"] = (flatten(cond(out["options"])) if cond else {}) | (
+            {"mesher_version": version} if version else {}) or None
+        out["cautions"] = self._plan_cautions(self.get(owner, study_id), out["spec"], version)
         fixed = {k: v for k, v in out["spec"].items() if k != "predictions"}
-        text = json.dumps([kind, parent_trial_id, out["designs"], out["options"], fixed], sort_keys=True, default=str)
+        text = json.dumps([kind, parent_trial_id, out["designs"], out["options"], fixed, version], sort_keys=True, default=str)
         out["plan_id"] = hashlib.sha256(text.encode()).hexdigest()[:16]
         return out
+
+    def _plan_cautions(self, st: Study, spec: dict, version: str | None) -> list[str]:
+        """What to know before a trial that builds on earlier runs is submitted."""
+        ids = spec.get("elite_run_ids") or spec.get("training_run_ids") or []
+        runs = [r for i in ids if (r := self.db.get(i))]
+        out = []
+        if other := sorted({v for r in runs if (v := mesher_version(r)) != version and v}):
+            out.append(f"the runs it is based on were meshed with version {', '.join(other)} of the mesher, the new ones "
+                       f"with {version}: they are compared among themselves, not with the earlier ones")
+        screening = PRODUCTS[st.product].screening
+        used = {*self.objectives(st), *(c["kpi"] for c in self.constraints(st))}
+        if screening and (n := sum(bool(used & set(screening.unsure(r.kpis))) for r in runs)):
+            out.append(f"in {n} of the {len(runs)} runs it is based on, {', '.join(sorted(used & {k for r in runs for k in screening.unsure(r.kpis)}))} "
+                       "is not reliable (it depends on the mesh)")
+        return out + ([screening.text] if screening else [])
 
     def _carry(self, owner: str, product: str, runs: list[Run], inputs: list[str], base: str | None,
                spec: dict) -> dict:
@@ -659,7 +689,8 @@ class Studies:
         cons = self.constraints(st)
         keys, ranges, done = self.dataset(st, spec.get("ranges"), spec.get("trial_ids"),
                                           [*objs, *(c["kpi"] for c in cons)],
-                                          None if inherit else self._options(owner, st.product, options, base))
+                                          None if inherit else self._options(owner, st.product, options, base),
+                                          for_new_runs=True)
         if inherit:
             options = PRODUCTS[st.product].stored(done[-1].options)
         fixed = self._fixed(owner, st.product, background(done, keys)[0], base)
@@ -714,21 +745,34 @@ class Studies:
         return resolve_design(self.db, owner, product, None, options, base, self._reader(owner))[1]
 
     def dataset(self, st: Study, ranges: dict | None = None, trial_ids: list[str] | None = None,
-                outputs: list[str] = (), options: dict | None = None,
+                outputs: list[str] = (), options: dict | None = None, for_new_runs: bool = False,
                 ) -> tuple[list[str], dict[str, list[float]], list[Run]]:
         """What a model of the study learns from: the parameter keys (sorted), their ranges
         (given; else the union of the study's trial ranges; else what the runs varied) and the
         completed, comparable runs that have every parameter and every KPI in `outputs`, all under the same
-        conditions: those of `options` (default: the most frequent ones). They also agree in every
+        conditions: those of `options` (default: the most frequent ones), and one version of the
+        mesher: the installed one `for_new_runs` (their results must compare with the model's) and
+        otherwise wherever enough runs have it. They also agree in every
         parameter that is no key (the most frequent combination); where too few do and no ranges
         were given, the numeric parameters in which they differ become keys."""
-        given = bool(ranges)
         runs = self.db.list(None, study_id=st.id, limit=2000)
         if trial_ids:
             runs = [r for r in runs if r.trial_id in set(trial_ids)]
         every = [r for r in runs if comparable(r)]
-        group = main_group(every) if options is None else [
-            r for r in every if condition_key(st.product, r.options) == condition_key(st.product, options)]
+        now = [r for r in every if mesher_version(r) == installed_version(st.product, r.options)]
+        if len(now) < len(every) and not for_new_runs and options is None:
+            try:  # enough runs of the installed mesher: a model of those can also be checked
+                return self._dataset(st, runs, every, main_group(now), ranges, outputs, None)
+            except ValueError:
+                pass
+            now = every
+        group = main_group(now) if options is None else [
+            r for r in every if run_key(r) == key_of(st.product, options, installed_version(st.product, options))]
+        return self._dataset(st, runs, every, group, ranges, outputs, options)
+
+    def _dataset(self, st: Study, runs: list[Run], every: list[Run], group: list[Run], ranges: dict | None,
+                 outputs: list[str], options: dict | None) -> tuple[list[str], dict[str, list[float]], list[Run]]:
+        given = bool(ranges)
         if not ranges:
             ranges, learnt = {}, {r.trial_id for r in group}
             for t in self.trials(st.id):
@@ -767,8 +811,7 @@ class Studies:
                 other = (f" (of {sum(map(len, alike))}) that agree in the parameters the model would not know "
                          f"({', '.join(differ)}; give ranges for the numeric ones to learn them as well);")
             if len(group) < len(every):  # say what the runs that do not count were computed with
-                rest = [c for c in describe(every)] or [{"label": labels(
-                    st.product, [every[0].options, options or {}])[0], "run_ids": [r.id for r in every]}]
+                rest = describe(every) or [{"label": self._differs(every[0], options), "run_ids": [r.id for r in every]}]
                 other = (" under the same conditions (the study's runs: "
                          + "; ".join(f"{len(c['run_ids'])} with {c['label']}" for c in rest)
                          + "). Give the trial the options of the runs to learn from, or")
@@ -776,13 +819,21 @@ class Studies:
                              f"at least {need}: run a DOE first")
         return keys, ranges, done
 
+    @staticmethod
+    def _differs(run: Run, options: dict | None) -> str:
+        """What the conditions of a run and of new runs with these options differ in."""
+        opts = run.options if options is None else options
+        was, now = mesher_version(run), installed_version(run.product, opts)
+        text = labels(run.product, [run.options, opts])[0]
+        return ", ".join(filter(None, (text, f"mesher version {was} (installed: {now})" if was != now else "")))
+
     def left_out(self, st: Study, keys: list[str], done: list[Run], trial_ids: list[str] | None = None) -> dict | None:
         """The runs under the conditions of `done` that a model of `keys` could not learn from too,
         because they differ in other parameters: {"runs": number, "differ_in": [parameters]}."""
         used = {r.id for r in done}
-        cond = condition_key(st.product, done[0].options)
+        cond = run_key(done[0])
         rest = [r for r in self.db.list(None, study_id=st.id, limit=2000)
-                if r.id not in used and comparable(r) and condition_key(st.product, r.options) == cond
+                if r.id not in used and comparable(r) and run_key(r) == cond
                 and (not trial_ids or r.trial_id in trial_ids) and background([done[0], r], keys)[1]]
         return {"runs": len(rest), "differ_in": background([*done, *rest], keys)[1]} if rest else None
 
@@ -812,10 +863,14 @@ class Studies:
             options = PRODUCTS[st.product].stored(trained["options"])
         else:
             asked = self._options(owner, st.product, options, base)
-            if condition_key(st.product, trained["options"]) != condition_key(st.product, asked):
+            if key_of(st.product, trained["options"], None) != key_of(st.product, asked, None):
                 a, b = labels(st.product, [asked, trained["options"]])
                 raise ValueError(f"the surrogate learnt from runs with {b}, these designs would run with {a}: "
                                  "give the same options, or train a surrogate on such runs")
+        was, now = trained.get("mesher_version"), installed_version(st.product, options)
+        if was != now:
+            raise ValueError(f"the surrogate learnt from runs meshed with version {was} of the mesher, and {now} is installed: "
+                             "its predictions cannot be checked with other meshes. Run a DOE and train a new surrogate")
         fixed = self._fixed(owner, st.product, trained["fixed"], base)
         planned = plan_designs(self.db, owner, st.product, base, spec.get("designs"), None,
                                self._reader(owner), fixed)
@@ -935,6 +990,8 @@ class Studies:
         superseded = {r.restart_of for r in runs if r.restart_of}
         cons = self.constraints(study)
 
+        screening = PRODUCTS[study.product].screening
+
         def counts(rs: list[Run]) -> dict:
             done = [r for r in rs if r.state == "COMPLETED"]
             return {"runs": len(rs), "completed": len(done),
@@ -953,9 +1010,11 @@ class Studies:
             if not order:
                 return None
             r = designs[order[0]]
-            return {"run_id": r.id, "label": r.label, "kpi": objs[0], "value": r.kpis[objs[0]]}
+            return {"run_id": r.id, "label": r.label, "kpi": objs[0], "value": r.kpis[objs[0]],
+                    "cautions": cautions(screening, r.kpis, objs, cons)}
 
         d = study.to_dict() | {"role": self.role(owner, study), "objectives": objs, "constraints": cons,
+                               "screening": screening and screening.text,
                                "objectives_set": bool(study.objectives) and not study.objectives_default,
                                **counts(runs), "best": best(runs),
                                "budget": self.budget_status(owner, study, runs)}
@@ -968,5 +1027,8 @@ class Studies:
                            for rs in [[r for r in runs if r.trial_id == t.id]]]
             # computed under different conditions: compared only within each (most runs first)
             d["conditions"] = describe((r for r in runs if r.state == "COMPLETED"), single=True)
+            # what not to conclude from the runs' objectives and constraints: {run id: [text]}
+            d["cautions"] = {r.id: c for r in runs if comparable(r)
+                             and (c := cautions(screening, r.kpis, objs, cons))}
             d["unassigned_runs"] = sum(r.trial_id is None for r in runs)
         return d

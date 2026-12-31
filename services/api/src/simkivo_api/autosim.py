@@ -27,7 +27,7 @@ import numpy as np
 from sqlalchemy import select
 
 from . import scoring
-from .conditions import flatten
+from .conditions import describe, flatten, mesher_version, run_condition_id
 from .db import Database, Run, Study
 from .products import PRODUCTS, Product, Trajectory
 
@@ -105,6 +105,10 @@ def _history(tr: Trajectory, res: Path, options: dict, source: str) -> tuple[dic
     return {f: np.interp(grid, t, np.asarray(a[f], float)) for f in tr.fields}, None
 
 
+def _choices(groups: list[dict]) -> str:
+    return "; ".join(f"{g['id']} ({g['label'] or 'all'}, {len(g['run_ids'])} runs)" for g in groups)
+
+
 def _condition_scalars(conds: list[dict]) -> list[str]:
     """The condition entries that differ between runs; numbers only (else no export)."""
     flat = [flatten(c) for c in conds]
@@ -157,13 +161,23 @@ def _split_file(path: Path, runs: list[Run], design_of: dict[str, str]) -> dict[
 
 def build(product: str, runs: list[Run], data_dir: Path, *, studies: list[str] | None = None,
           include_unassigned: bool = False, source: str = "csv", dedup: str = "none",
-          split: str = "stratified", seed: int = 0, allow_mixed: bool = False) -> Export:
+          split: str = "stratified", seed: int = 0, allow_mixed: bool = False,
+          condition: str | None = None) -> Export:
+    """condition: only the runs of one condition (`id` in the study's conditions)."""
     prod: Product = PRODUCTS[product]
     tr = prod.trajectory
     if tr is None:
         raise ValueError(f"{product} has no time histories for trajectory models")
     if source not in SOURCES or dedup not in DEDUP:
         raise ValueError(f"source must be one of {SOURCES}, dedup one of {DEDUP}")
+    groups = describe(runs, single=True)
+    if condition:
+        runs = [r for r in runs if run_condition_id(r) == condition]
+        if not runs:
+            raise ValueError(f"no run has the condition {condition!r}: " + _choices(groups))
+    elif len({mesher_version(r) for r in runs}) > 1:  # not even as a scalar: it is no number of the case
+        raise ValueError("the runs were meshed with different versions of the mesher, whose results are not "
+                         "mixed: export one condition, " + _choices(groups))
     excluded: list[dict] = []
     kept: list[tuple[Run, dict, dict[str, float], tuple[str, str], dict]] = []
     for r in runs:
@@ -177,6 +191,8 @@ def build(product: str, runs: list[Run], data_dir: Path, *, studies: list[str] |
             excluded.append({"run_id": r.id, "reason": why})
             continue
         cond = {"options": tr.condition(r.options), "solver": r.build_info.get("solver")}
+        if version := mesher_version(r):
+            cond["mesher_version"] = version
         kept.append((r, y, sc, tr.groups(r.params), cond))
     if not kept:
         raise ValueError("no run with a usable time history" + (

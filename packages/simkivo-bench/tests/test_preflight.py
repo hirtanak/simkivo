@@ -63,6 +63,39 @@ def test_the_plan_names_its_cases_and_meshers(gmsh, no_env, tmp_path, monkeypatc
         cli.main([*run, "--resume", str(full)])
 
 
+def test_a_plan_without_meshers_is_not_resumed_silently(gmsh, no_env, tmp_path, monkeypatch):
+    """Plans from before 0.9.0 do not say which Gmsh made their trials."""
+    monkeypatch.setenv("SIMKIVO_LLM_MODE", "offline")
+    gmsh("5.0.0")
+    out = tmp_path / "old"
+    resume = ["run", "--data", str(tmp_path / "data"), "--dry-run", "--resume", str(out)]
+    cli.main([*resume[:-2], "--models", "ollama:x", "--out", str(out), "--cases", "ST-BEAM,CFD-CYL"])
+    plan = json.loads((out / "plan.json").read_text())
+    del plan["meshers"]
+    old = json.dumps(plan)
+
+    def legacy(*cases):
+        (out / "plan.json").write_text(old)
+        (out / "progress.jsonl").write_text("".join(json.dumps(
+            {"key": c, "label": c, "case": c, "model": "ollama:x", "status": "done"}) + "\n" for c in cases))
+
+    legacy("ST-BEAM", "CFD-CYL")
+    with pytest.raises(SystemExit, match="does not say with which mesher"):
+        cli.main([*resume, "--add-models", "ollama:y", "--add-langs", "en"])
+    gmsh(None)
+    with pytest.raises(SystemExit, match="CFD-CYL"):
+        cli.main([*resume, "--add-models", "ollama:y"])
+    assert (out / "plan.json").read_text() == old  # a refused resume changes nothing
+    gmsh("5.0.0")
+    cli.main([*resume, "--assume-installed-mesher"])  # the operator has checked it: recorded
+    plan = json.loads((out / "plan.json").read_text())
+    assert plan["meshers_assumed"]["versions"] == {"CFD-CYL": {"gmsh": "5.0.0"}}
+    legacy("ST-BEAM")  # nothing meshed so far
+    cli.main(resume)
+    plan = json.loads((out / "plan.json").read_text())
+    assert plan["meshers"]["CFD-CYL"] == {"gmsh": "5.0.0"} and "meshers_assumed" not in plan
+
+
 def test_an_oracle_holds_for_its_cases_and_meshers(gmsh):
     gmsh("5.0.0")
     suite = load_suite("core")

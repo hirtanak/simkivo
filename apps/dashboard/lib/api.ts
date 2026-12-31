@@ -53,6 +53,8 @@ export interface Product {
   solver: string;
   /** optional meshers it can use: why one cannot be used in this installation, null when it can */
   meshers?: Record<string, string | null>;
+  /** set when its results only compare designs: what they are not good for */
+  screening?: string | null;
   params_schema: JsonSchema;
   options_schema: JsonSchema;
   defaults: { params: Record<string, unknown>; options: Record<string, unknown> };
@@ -328,6 +330,8 @@ export interface ChatPreview {
   /** what decides which runs a trial's runs compare with (load, mesh) */
   conditions?: Record<string, unknown> | null;
   plan_id?: string;
+  /** what to know before the runs are submitted */
+  cautions?: string[];
   /** parameters in which the earlier runs differ although the trial does not vary them */
   ignored_params?: string[] | null;
   left_out?: LeftOut | null;
@@ -438,7 +442,7 @@ export interface Estimate {
 /** Runs a model could not learn from, because they differ in parameters that are not its inputs. */
 export interface LeftOut { runs: number; differ_in: string[] }
 
-/** Runs computed under the same conditions (load, mesh): only these compare. */
+/** Runs computed under the same conditions (load, mesh, mesher version): only these compare. */
 export interface Condition { id: string; label: string; run_ids: string[] }
 
 export interface Study extends RunCounts {
@@ -465,6 +469,8 @@ export interface Study extends RunCounts {
   /** detail only */
   trials?: Trial[];
   unassigned_runs?: number;
+  /** run id -> what not to conclude from its objectives and constrained KPIs */
+  cautions?: Record<string, string[]>;
   /** the completed runs (baseline included) by the conditions they were computed under */
   conditions?: Condition[];
 }
@@ -562,6 +568,8 @@ export interface Screen {
   all_checked: boolean;
   /** false: the training conditions are mixed or unknown, so no trial can check its designs */
   can_check: boolean;
+  /** what its predictions must not be taken for */
+  cautions?: string[];
 }
 
 /** A chat kept live through the shared event stream. */

@@ -288,6 +288,7 @@ function ScreenCard({ sg, base, study, product, runs, trials, canEdit, onTrial }
             {res.feasible_designs != null && ` ${res.feasible_designs.toLocaleString()} probably meet ${res.constraints.map(constraintText).join(", ")}${res.status === "ok" ? "; the best are picked among them" : res.status === "closest" ? (res.all_checked ? "; none is a valid new design, so the closest are shown"
                     : "; no valid new design was found among those checked (the check stopped at its limit), so the closest are shown") : ""}.`}
           </span>
+          {res.cautions?.map((c) => <span key={c} className="secondary" style={{ fontSize: 13 }}>⚠ {c}</span>)}
           {res.unchecked_constraints.length > 0 && (
             <p className="error" style={{ margin: 0 }}>The model does not predict {res.unchecked_constraints.map((c) => c.kpi).join(", ")}: {res.unchecked_constraints.map(constraintText).join(", ")} is not checked. Train a new surrogate.</p>)}
           {res.study_objectives && (

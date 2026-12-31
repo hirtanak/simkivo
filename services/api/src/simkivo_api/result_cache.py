@@ -4,6 +4,9 @@ Off unless SIMKIVO_RESULT_CACHE names a directory. A case is identical when the 
 cluster, the resolved parameters and options, the code that builds and reads the case (all of
 simkivo_model and the product catalogue, and simkivo_gmsh for the cases meshed with Gmsh) and the
 version of the mesher the case uses (Gmsh, MeshNavo or neither) are the same; the built files themselves are not hashed (CAD files carry a timestamp).
+The number of ranks and the solver on the cluster are not part of the key: results differ by round-off between
+rank counts, and an updated solver needs a new cache directory. Both are why the cache is for replaying a bench,
+not for production studies. The build info of the computed run is kept with its result (`Entry.build_info`).
 On a hit the run is neither built nor submitted: the cached result files are copied into the run and it ends in the cached state, with the KPIs
 of the original run, its core-hours (`_usage`, so effort counts stay those of the real
 computation) and `_reused_from` = the original run. On a miss the run is computed as usual and its
@@ -12,6 +15,7 @@ result is stored when it ends (COMPLETED or FAILED; cancelled and errored runs a
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import hashlib
 import json
@@ -63,10 +67,16 @@ def _mesher(product: str, options: dict) -> str | None:
 
 
 def _built_with(run: Any) -> dict[str, str | None] | None:
-    """The version of the run's mesher recorded when it was built (records may name others too)."""
+    """The version of the run's mesher recorded when it was built (records may name others too); None: not
+    recorded, also where the record names the mesher without a version."""
     mesher = _mesher(run.product, run.options)
-    recorded = (run.build_info or {}).get("mesher_versions") or {}
-    return {mesher: recorded[mesher]} if mesher in recorded else None
+    version = ((run.build_info or {}).get("mesher_versions") or {}).get(mesher)
+    return {mesher: version} if version else None
+
+
+def _provenance(run: Any) -> dict[str, Any]:
+    """The build info worth keeping with a result: not where its job ran."""
+    return {k: v for k, v in (run.build_info or {}).items() if k not in ("cache_key", "array", "workdir")}
 
 
 @dataclass
@@ -79,6 +89,15 @@ class Entry:
     run_id: str
     results: Path
     mesher_versions: dict[str, str | None]  # empty: no mesher, or not recorded
+    ntasks: int | None = None
+    built: dict[str, Any] = dataclasses.field(default_factory=dict)  # build info of the run that was computed
+
+    @property
+    def build_info(self) -> dict[str, Any]:
+        """For a run that gets this result: how the computed case was built (its platform, versions and case
+        hash; no case was built now), and which run that was."""
+        return {**self.built, "cache_key": self.key, "reused_from": self.run_id, "mesher_versions": self.mesher_versions,
+                "reused": {"run_id": self.run_id, "ntasks": self.ntasks}}
 
 
 class ResultCache:
@@ -97,7 +116,8 @@ class ResultCache:
             return None
         m = json.loads(meta.read_text())
         return Entry(key, m["state"], m["kpis"], m.get("error"), m.get("failure"), m["run_id"],
-                     self.root / key / "results", m.get("mesher_versions") or {})
+                     self.root / key / "results", m.get("mesher_versions") or {}, m.get("ntasks"),
+                     m.get("build_info") or {})
 
     def put(self, key: str, run: Any, results: Path) -> None:
         """Store a finished run's result (first one wins: a key's result never changes)."""
@@ -111,7 +131,7 @@ class ResultCache:
                 "state": run.state, "kpis": run.kpis or {}, "error": run.error, "failure": run.failure,
                 "run_id": run.id, "product": run.product, "cluster": run.cluster,
                 "params": run.params, "options": run.options, "ntasks": run.ntasks,
-                "mesher_versions": _built_with(run) or {},
+                "mesher_versions": _built_with(run) or {}, "build_info": _provenance(run),
             }, indent=1, default=str))
             try:
                 tmp.rename(self.root / key)
@@ -140,11 +160,14 @@ class ResultCache:
         product = PRODUCTS[run.product]
         params = product.params.model_validate(run.params).model_dump()
         options = product.options.model_validate(product.stored(run.options)).model_dump()
-        versions = _built_with(run)
+        versions, assumed = _built_with(run), False
         if versions is None and product.mesher(options):
             if not assume_installed:
                 return None
             versions = mesher_versions(product.mesher(options))
+            if not all(versions.values()):
+                return None  # it is not installed: nothing to assume
+            assumed = True
         key = case_key(run.product, run.cluster, params, options, versions)
         kpis = PRODUCTS[run.product].kpis(results, run.options, run.params)
         if (run.kpis or {}).get("_usage"):
@@ -152,7 +175,8 @@ class ResultCache:
         self.put(key, SimpleNamespace(state=run.state, kpis=kpis, error=run.error, failure=run.failure,
                                       id=run.id, product=run.product, cluster=run.cluster,
                                       params=params, options=options, ntasks=run.ntasks,
-                                      build_info={"mesher_versions": versions}), results)
+                                      build_info={**(run.build_info or {}), "mesher_versions": versions,
+                                                  **({"mesher_version_assumed": True} if assumed else {})}), results)
         return key
 
     def rekey(self, assume_installed: bool = False) -> list[tuple[str, str]]:
@@ -167,7 +191,7 @@ class ResultCache:
             run = SimpleNamespace(state=m["state"], kpis=m["kpis"], error=m.get("error"), failure=m.get("failure"),
                                   id=m["run_id"], product=m["product"], cluster=m["cluster"],
                                   params=m["params"], options=m["options"], ntasks=m.get("ntasks"),
-                                  build_info={"mesher_versions": m.get("mesher_versions")})
+                                  build_info={**(m.get("build_info") or {}), "mesher_versions": m.get("mesher_versions")})
             new = self.import_run(run, d / "results", assume_installed=assume_installed)
             if new and new != d.name:
                 moved.append((d.name, new))

@@ -7,8 +7,8 @@ broken. Every release runs it (integration.yml); what it covers is what the defa
     SIMKIVO_SOLVERS=$PWD/solvers uv run --no-sync python scripts/qualify_meshnavo.py -o qualification
 
 The solves run on this machine, one core each. Writes report.json (inputs, versions, mesh and result
-numbers, limits), and per solve the deck, the logs and the time history; --compare judges such results
-again without solving. Gmsh is the comparison, not the
+numbers, limits) with its SHA-256, and per solve the deck, the logs and the time history; --compare judges
+such results again without solving. A missing, failed or doubled result is a failure, never left out. Gmsh is the comparison, not the
 truth: neither mesher's 5 mm result is converged, and no result was compared with a test.
 """
 
@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import itertools
 import json
+import math
 import os
 import platform
 import shutil
@@ -25,11 +26,14 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
+from simkivo_api.analysis import cautions, feasible, pareto
+from simkivo_api.products import PRODUCTS
 from simkivo_model.kpi import crash_arrays, crash_kpis, engine_status
 from simkivo_model.meshers import load_mesher, mesh_step_shell
 from simkivo_model.opencourant_deck import ImpactLoad, RunControl, write_deck
@@ -55,6 +59,19 @@ SOLVES: dict[str, dict] = {
                          "beads": [{"z": 165, "faces": "x", "depth": 5}, {"z": 120, "faces": "xy", "width": 20},
                                    {"z": 50, "faces": "y", "depth": 2}]},
 }
+# solved at 5 mm as well: designs chosen, and this file committed with the limits below, before any of them
+# was solved. The limits were set on SOLVES; these tell whether they hold for designs they were not made for
+HOLDOUT: dict[str, dict] = {
+    "h1-bead-x-mid": {"width": 50, "depth": 50, "thickness": 1.2, "beads": [{"z": 150, "faces": "x"}]},
+    "h2-bead-y": {"width": 70, "depth": 70, "beads": [{"z": 100, "faces": "y"}]},
+    "h3-bead-xy-mid": {"thickness": 1.8, "beads": [{"z": 120, "faces": "xy"}]},
+    "h4-beads-x-y": {"width": 75, "depth": 55, "thickness": 1.4, "beads": [{"z": 160, "faces": "x"}, {"z": 110, "faces": "y"}]},
+    "h5-bead-xy-low": {"width": 55, "depth": 55, "thickness": 1.6, "beads": [{"z": 60, "faces": "xy"}]},
+    "h6-bead-wide": {"width": 65, "depth": 45, "thickness": 1.7, "beads": [{"z": 100, "faces": "x", "width": 14, "depth": 4}]},
+    "h7-three-beads": {"thickness": 1.3, "beads": [{"z": 175, "faces": "x"}, {"z": 150, "faces": "y"}, {"z": 125, "faces": "x"}]},
+    "h8-plain-large": {"width": 80, "depth": 80, "thickness": 1.2},
+}
+DESIGNS = {**SOLVES, **HOLDOUT}
 # solved at 3 mm too: what the meshers differ in at 5 mm must shrink with the element size
 REFINED = ("bead-x", "bead-xy", "beads-xy")
 # meshed only: (parameters, element size)
@@ -73,14 +90,17 @@ MESH_ONLY: list[tuple[dict, float]] = [
 ]
 LIMITS = {
     "mesh": {"aspect_max": 10.5, "angle_min": 40.0, "angle_max": 140.0},  # MeshNavo, every case
-    # largest difference of MeshNavo from Gmsh, percent, by element size. The peak is that of the first
-    # 90 % of the crush: a peak at the very end, when the last folds close just before the impactor stops,
-    # changes with any detail of the mesh (bead-xy: 129 kN with Gmsh 4.15.2, 161 kN with 5.0.0). The
-    # peak of the whole run, the KPI, is reported too, without a limit
+    # largest difference of MeshNavo from Gmsh, percent, by element size. The peak force is the KPI the product
+    # optimises, that of the whole run. It has a limit unless the product itself says of either run that it is
+    # not reliable (late_force_ratio, kpi.py: the force is about as high at the very end of the crush); then the
+    # number is reported as LIMITED. The peak of the first 90 % of the crush has a limit in every case
     "crush_pct": {"5": 10.0, "3": 5.0, "2": 5.0}, "mean_force_pct": {"5": 10.0, "3": 5.0, "2": 5.0},
-    "peak_force_pct": {"5": 15.0, "3": 5.0, "2": 5.0},
-    "energy_balance_error_pct": 2.0,  # of a solve, absolute
-    "rank_correlation": 0.9,  # Spearman, of the designs by crush, peak and mean force at 5 mm
+    "peak_force_pct": {"5": 15.0, "3": 5.0, "2": 5.0}, "main_peak_force_pct": {"5": 15.0, "3": 5.0, "2": 5.0},
+    # of a solve
+    "energy_balance_error_pct": 2.0, "hourglass_energy_ratio": 0.05, "contact_energy_max_ratio": 0.05, "added_mass_pct": 1.0,
+    # decisions, at 5 mm: Spearman of the designs' order; how much worse, in Gmsh's numbers, a design chosen
+    # with MeshNavo may be than the one chosen with Gmsh (best by one KPI; each point of the Pareto front)
+    "rank_correlation": 0.9, "regret_pct": 10.0,
 }
 
 
@@ -160,6 +180,11 @@ def build(case: Path, params: dict, size: float, mesher: str) -> tuple[dict, lis
     return {"mesher_versions": info["mesher_versions"], "mesh_seconds": round(seconds, 3), "deck_sha256": deck, **numbers}, problems
 
 
+def history_kpis(history: Path) -> dict:
+    return crash_kpis(history.read_text(), LOAD.mass_kg, LOAD.velocity_ms, gap_mm=LOAD.gap_mm,
+                      th_dt_ms=RUN.th_dt_ms, end_time_ms=RUN.end_time_ms)
+
+
 def solve(case: Path) -> tuple[dict, list[str]]:
     run = Path(os.environ["SIMKIVO_SOLVERS"]) / "opencourant/run.sh"
     t0 = time.perf_counter()
@@ -171,17 +196,23 @@ def solve(case: Path) -> tuple[dict, list[str]]:
     out = {"exit_code": code, "seconds": round(seconds, 1)}
     if history.exists():
         out |= engine_status((case / "CRASHBOX_0001.out").read_text(errors="replace"))
-        out |= crash_kpis(history.read_text(), LOAD.mass_kg, LOAD.velocity_ms, gap_mm=LOAD.gap_mm,
-                          th_dt_ms=RUN.th_dt_ms, end_time_ms=RUN.end_time_ms)
+        out |= history_kpis(history)
     for f in case.iterdir():  # animations and restart files are large
         if f.name.startswith("CRASHBOXA") or f.suffix in (".rst", ".vtk"):
             f.unlink()
     problems = []
     if code or out.get("crush_complete") != 1:
         problems.append("the solve failed, or its history or crush is not complete")
-    elif abs(out["energy_balance_error_pct"]) > LIMITS["energy_balance_error_pct"]:
-        problems.append(f"energy balance error {out['energy_balance_error_pct']} %")
+    else:
+        problems += unhealthy(out)
     return out, problems
+
+
+def unhealthy(row: dict) -> list[str]:
+    """Which KPIs of a solve are missing, no numbers, or show a solution not to be used."""
+    checks = ("energy_balance_error_pct", "hourglass_energy_ratio", "contact_energy_max_ratio", "added_mass_pct")
+    bad = [f"{k} is {row.get(k)}" for k in (*KEYS.values(), "late_force_ratio", *checks) if not finite(row.get(k))]
+    return bad + [f"{k} {row[k]} over {LIMITS[k]}" for k in checks if finite(row.get(k)) and abs(row[k]) > LIMITS[k]]
 
 
 def loading(case: Path) -> tuple[np.ndarray, np.ndarray]:
@@ -191,55 +222,159 @@ def loading(case: Path) -> tuple[np.ndarray, np.ndarray]:
     return c["displacement_mm"][:end], c["force_kN"][:end]
 
 
-def main_peak(case: Path) -> float:
-    x, f = loading(case)
-    return round(float(f[x <= 0.9 * x[-1]].max()), 2)
-
-
-def curve_difference(a: Path, b: Path) -> float:
+def curve_difference(a: tuple, b: tuple) -> float:
     """Mean difference of the force over the travel, percent of the mean force (up to the smaller crush)."""
-    curves = [loading(a), loading(b)]
-    x = np.linspace(LOAD.gap_mm, min(c[0][-1] for c in curves), 500)
-    fa, fb = (np.interp(x, *c) for c in curves)
+    x = np.linspace(LOAD.gap_mm, min(a[0][-1], b[0][-1]), 500)
+    fa, fb = np.interp(x, *a), np.interp(x, *b)
     return float(100 * np.abs(fb - fa).mean() / fa.mean())
 
 
+def finite(v: object) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
 def spearman(a: list[float], b: list[float]) -> float:
-    ranks = [np.argsort(np.argsort(v)) for v in (a, b)]
-    return float(np.corrcoef(*ranks)[0, 1])
+    """Rank correlation; equal values share their mean rank. NaN when one side has a single value."""
+    def ranks(v: list[float]) -> np.ndarray:
+        x = np.asarray(v, float)
+        return np.array([(x < y).sum() + ((x == y).sum() - 1) / 2 for y in x])
+    ra, rb = ranks(a), ranks(b)
+    return float(np.corrcoef(ra, rb)[0, 1]) if ra.std() and rb.std() else float("nan")
 
 
-def compare(out: Path, report: dict, note) -> None:
-    """MeshNavo against Gmsh for the solves of the report that are sound."""
-    results = {(r["name"], r["size"], r["mesher"]): r for r in report["solves"] if not r["problems"]}
-    cases = {k: out / f"{k[0]}-{k[1]:g}-{k[2]}" for k in results}
-    for k, r in results.items():
-        r["main_peak_force_kN"] = main_peak(cases[k])
-    both = [(n, s) for n, s, m in results if m == "gmsh" and (n, s, "meshnavo") in results]
-    keys = {"crush_pct": "max_crush_mm", "peak_force_pct": "main_peak_force_kN", "mean_force_pct": "mean_force_kN"}
+KEYS = {"crush_pct": "max_crush_mm", "mean_force_pct": "mean_force_kN", "peak_force_pct": "peak_force_kN"}
+
+
+def matrix(refine_all: bool) -> tuple[list[tuple[str, dict, float]], list[tuple[str, dict, float]]]:
+    """What a complete run contains: (meshed only, solved), (name, parameters, element size) each."""
+    solves = [(n, p, 5.0) for n, p in DESIGNS.items()]
+    solves += [(n, SOLVES[n], 3.0) for n in (SOLVES if refine_all else REFINED)]
+    solves += [(n, SOLVES[n], 2.0) for n in REFINED if refine_all]
+    return [(f"mesh-{i:02d}", p, float(s)) for i, (p, s) in enumerate(MESH_ONLY)], solves
+
+
+def judge(report: dict, curve: Callable[[str, float, str], tuple], note: Callable[[str, list[str]], None]) -> dict:
+    """Compare MeshNavo with Gmsh for every solve of the matrix. Whatever is missing, there twice, failed or
+    no number is a failure, never left out. Returns the numbers; `note` gets each check and its problems."""
+    meshed, solved = matrix(bool(report.get("refine_all")))
+    found: dict[str, dict] = {}
+    for part, expected in (("meshes", meshed + solved), ("solves", solved)):
+        want = {(n, s, m) for n, _, s in expected for m in MESHERS}
+        rows = [((r["name"], r["size"], r["mesher"]), r) for r in report[part]]
+        count = Counter(k for k, _ in rows)
+        found[part] = dict(rows)
+        params = {n: p for n, p, _ in expected}
+        note(f"{part}: {len(rows)} rows for {len(want)} expected",
+             [f"no row for {k}" for k in sorted(want - set(count))]
+             + [f"{n} rows for {k}" for k, n in sorted(count.items()) if n > 1]
+             + [f"not in the matrix: {k}" for k in sorted(set(count) - want)]
+             + [f"other parameters for {k}" for k, r in rows if part == "meshes" and k in want and r["params"] != params[k[0]]]
+             + [f"{k}: {p}" for k, r in rows for p in r["problems"]
+                if k[2] == "meshnavo" or part == "solves" or k[0] in DESIGNS]
+             + [f"{k}: {p}" for k, r in rows if part == "solves" and not r["problems"] for p in unhealthy(r)])
+    results = found["solves"]
+    sound = {k for k, r in results.items() if not r["problems"] and not unhealthy(r)}
+    out: dict = {"comparison": [], "rank_correlation": {}, "decisions": {}}
+    both = [(n, s) for n, _, s in solved if {(n, s, m) for m in MESHERS} <= sound]
+    late = {}
     for name, size in both:
-        g, n = (results[name, size, m] for m in MESHERS)
-        diff = {k: round(100 * (n[v] / g[v] - 1), 2) for k, v in keys.items()}
-        whole = round(100 * (n["peak_force_kN"] / g["peak_force_kN"] - 1), 2)
-        curve = curve_difference(*(cases[name, size, m] for m in MESHERS))
-        report["comparison"].append({"name": name, "size": size, **diff, "whole_run_peak_pct": whole,
-                                     "curve_pct": round(curve, 2)})
-        note(f"{name} at {size:g} mm, MeshNavo to Gmsh: {diff}, peak of the whole run {whole}, force curve {curve:.1f} %",
-             [f"{k} {d} over {LIMITS[k][f'{size:g}']}" for k, d in diff.items() if abs(d) > LIMITS[k][f"{size:g}"]])
-    for size in (5.0, 3.0):
-        names = [n for n, s in both if s == size]
-        if len(names) < 5:
+        pair = [results[name, size, m] for m in MESHERS]
+        curves = [curve(name, size, m) for m in MESHERS]
+        main = [float(f[x <= 0.9 * x[-1]].max()) for x, f in curves]
+        diff = {k: 100 * (pair[1][v] / pair[0][v] - 1) for k, v in KEYS.items()}
+        diff["main_peak_force_pct"] = 100 * (main[1] / main[0] - 1)
+        late[name, size] = any(_unsure(r) for r in pair)
+        off = curve_difference(*curves)
+        out["comparison"].append({"name": name, "size": size, "holdout": name in HOLDOUT, **{k: round(v, 2) for k, v in diff.items()},
+                                  "main_peak_force_kN": [round(v, 2) for v in main], "peak_limited": late[name, size],
+                                  "curve_pct": round(off, 2)})
+        limited = "peak LIMITED (the product warns), " if late[name, size] else ""
+        note(f"{name} at {size:g} mm, MeshNavo to Gmsh: {({k: round(v, 2) for k, v in diff.items()})}, {limited}force curve {off:.2f} %",
+             [f"{k} {d:.2f} over {LIMITS[k][f'{size:g}']}" for k, d in diff.items()
+              if not abs(d) <= LIMITS[k][f"{size:g}"] and not (k == "peak_force_pct" and late[name, size])])
+    for size, group in ((5.0, DESIGNS), (3.0, SOLVES)) if report.get("refine_all") else ((5.0, DESIGNS),):
+        names = [n for n in group if (n, size) in both]
+        if len(names) < len(group):
+            note(f"decisions at {size:g} mm", [f"no sound pair of solves: {', '.join(n for n in group if n not in names)}"])
             continue
-        for v in (*keys.values(), "peak_force_kN"):
-            rho = spearman(*([results[n, size, m][v] for n in names] for m in MESHERS))
-            report.setdefault("rank_correlation", {}).setdefault(f"{size:g}", {})[v] = round(rho, 3)
-            limit = LIMITS["rank_correlation"] if v != "peak_force_kN" else None
-            note(f"order of {len(names)} designs by {v} at {size:g} mm: rank correlation {rho:.3f}",
-                 [f"below {limit}"] if limit and rho < limit else [])
-        # the designs no other beats in both, crush and peak force: recorded, without a limit
-        report.setdefault("pareto", {})[f"{size:g}"] = {m: [n for n in names if not any(
-            all(results[o, size, m][v] < results[n, size, m][v] for v in ("max_crush_mm", "peak_force_kN"))
-            for o in names)] for m in MESHERS}
+        kpis = {m: {n: results[n, size, m] for n in names} for m in MESHERS}
+        ranks, decided = {}, {}
+        sure = [n for n in names if not late[n, size]]
+        for v in KEYS.values():
+            use = sure if v == "peak_force_kN" else names
+            rho = spearman(*([kpis[m][n][v] for n in use] for m in MESHERS))
+            ranks[v] = round(rho, 3)
+            what = f" ({len(names) - len(use)} left out: the product warns)" if len(use) < len(names) else ""
+            note(f"order of {len(use)} designs by {v} at {size:g} mm{what}: rank correlation {rho:.3f}",
+                 [] if rho >= LIMITS["rank_correlation"] else [f"not {LIMITS['rank_correlation']} or more"])
+            best = {m: (max if v == "mean_force_kN" else min)(use, key=lambda n, m=m: kpis[m][n][v]) for m in MESHERS}
+            g, n = (kpis["gmsh"][best[m]][v] for m in MESHERS)
+            regret = 100 * abs(n / g - 1)
+            top = [set(sorted(use, key=lambda n, m=m: kpis[m][n][v], reverse=v == "mean_force_kN")[:3]) for m in MESHERS]
+            decided[v] = {"best": best, "regret_pct": round(regret, 2), "top3_shared": len(top[0] & top[1])}
+            note(f"best design by {v} at {size:g} mm: {best}, {regret:.2f} % worse in Gmsh's numbers, {len(top[0] & top[1])} of the best 3 the same",
+                 [] if regret <= LIMITS["regret_pct"] else [f"over {LIMITS['regret_pct']}"])
+        ranks["peak_force_kN of all"] = round(spearman(*([kpis[m][n]["peak_force_kN"] for n in names] for m in MESHERS)), 3)
+        # the default objectives, with the product's own definition of the front
+        goals = {"max_crush_mm": "lower", "peak_force_kN": "lower"}
+        front = {m: [sure[i] for i in pareto([kpis[m][n] for n in sure], goals)] for m in MESHERS}
+        worse = {g: min(max(100 * (kpis["gmsh"][n][v] / kpis["gmsh"][g][v] - 1) for v in goals) for n in front["meshnavo"]) for g in front["gmsh"]}
+        decided["pareto"] = {**front, "regret_pct": {g: round(w, 2) for g, w in worse.items()}, "all": {
+            m: [names[i] for i in pareto([kpis[m][n] for n in names], goals)] for m in MESHERS}}
+        note(f"Pareto front (crush, peak force) at {size:g} mm: {front}; each design of Gmsh's front has one on MeshNavo's at most {max(worse.values()):.2f} % worse",
+             [f"{g}: {w:.2f} % over {LIMITS['regret_pct']}" for g, w in worse.items() if not w <= LIMITS["regret_pct"]])
+        flips = [f for v in KEYS.values() for f in constraint_flips(v, kpis)]
+        decided["constraint_flips"] = {"n": len(flips), "without_caution": [f for f in flips if not f["caution"]]}
+        note(f"limits at {size:g} mm that one mesher's run meets and the other's does not: {len(flips)}, all with a caution of the product",
+             [f"no caution: {f}" for f in decided["constraint_flips"]["without_caution"]])
+        out["rank_correlation"][f"{size:g}"] = ranks
+        out["decisions"][f"{size:g}"] = decided
+    return out
+
+
+def _unsure(row: dict) -> bool:
+    return "peak_force_kN" in PRODUCTS["crashbox"].screening.unsure(row)
+
+
+def constraint_flips(kpi: str, kpis: dict[str, dict[str, dict]]) -> list[dict]:
+    """Every design and limit (each value halfway between two designs' values, and each value itself) that the
+    two meshers judge differently, and whether the product warns in MeshNavo's run: what a user would see."""
+    values = sorted({kpis[m][n][kpi] for m in kpis for n in kpis[m]})
+    out = []
+    for limit in sorted({*values, *((a + b) / 2 for a, b in itertools.pairwise(values))}):
+        c = [{"kpi": kpi, "op": "<=", "value": limit}]
+        for n in kpis["gmsh"]:
+            rows = [kpis[m][n] for m in MESHERS]
+            if feasible(rows[0], c) != feasible(rows[1], c):
+                out.append({"design": n, "kpi": kpi, "limit": round(limit, 2), "values": [r[kpi] for r in rows],
+                            "caution": bool(cautions(PRODUCTS["crashbox"].screening, rows[1], [], c))})
+    return out
+
+
+def rejudge(out: Path) -> bool:
+    """Judge a finished run again with today's limits, from its report and its time histories. The report is
+    not changed: the result goes to rejudged.json. A report that was changed since does not pass."""
+    text = (out / "report.json").read_bytes()
+    report, failed = json.loads(text), []
+
+    def show(what: str, problems: list[str]) -> None:
+        print(("FAIL  " if problems else "ok    ") + what + "".join(f"\n      {p}" for p in problems))
+        failed.extend(f"{what}: {p}" for p in problems)
+
+    digest = hashlib.sha256(text).hexdigest()
+    seal = out / "report.sha256"
+    show("the report is the one written", [] if seal.exists() and seal.read_text().strip() == digest else [
+        "it was changed, or was not finished (report.sha256)"])
+    for r in report["solves"]:
+        name = f"{r['name']}-{r['size']:g}-{r['mesher']}"
+        history = out / name / "CRASHBOXT01.csv"
+        now = history_kpis(history) if history.exists() else {}
+        if bad := [k for k in (*KEYS.values(), "late_force_ratio") if now.get(k) != r.get(k)]:
+            show(f"{name}: KPIs from its history", [f"{k}: {now.get(k)}, the report says {r.get(k)}" for k in bad])
+    result = judge(report, lambda n, s, m: loading(out / f"{n}-{s:g}-{m}"), show) if not failed else {}
+    (out / "rejudged.json").write_text(json.dumps({"report_sha256": digest, "limits_then": report["limits"], "limits": LIMITS,
+                                                   **result, "failed": failed}, indent=1, default=float))
+    return not failed
 
 
 def main() -> None:
@@ -251,17 +386,7 @@ def main() -> None:
     ap.add_argument("--compare", action="store_true", help="only judge the solves in the output directory again")
     a = ap.parse_args()
     if a.compare:
-        report = json.loads((a.out / "report.json").read_text())
-        failed = [f"{r['name']}-{r['size']:g}-{r['mesher']}: {p}" for r in report["solves"] for p in r["problems"]]
-        report |= {"limits": LIMITS, "comparison": [], "failed": failed}
-
-        def show(what: str, problems: list[str]) -> None:
-            print(("FAIL  " if problems else "ok    ") + what + "".join(f"\n      {p}" for p in problems))
-            failed.extend(f"{what}: {p}" for p in problems)
-
-        compare(a.out, report, show)
-        (a.out / "report.json").write_text(json.dumps(report, indent=1, default=float))
-        sys.exit(bool(failed))
+        sys.exit(not rejudge(a.out))
     if a.out.exists():
         shutil.rmtree(a.out) if (a.out / "report.json").exists() else sys.exit(f"{a.out} exists")
     a.out.mkdir(parents=True)
@@ -272,8 +397,8 @@ def main() -> None:
     report: dict = {
         "platform": platform.platform(), "python": platform.python_version(), "cpus": os.cpu_count(),
         "versions": {n: version(n) for n in ("simkivo-model", "simkivo-gmsh", "gmsh", "meshnavo", "cadquery", "cadquery-ocp")},
-        "load": LOAD.model_dump(), "run": RUN.model_dump(), "limits": LIMITS, "meshes": [], "solves": [],
-        "comparison": [], "failed": failed}
+        "load": LOAD.model_dump(), "run": RUN.model_dump(), "limits": LIMITS,
+        "refine_all": a.refine_all, "holdout": list(HOLDOUT), "meshes": [], "solves": [], "failed": failed}
 
     def finish() -> None:
         (a.out / "report.json").write_text(json.dumps(report, indent=1, default=float))
@@ -283,9 +408,7 @@ def main() -> None:
         failed.extend(f"{what}: {p}" for p in problems)
         finish()
 
-    cases = [(f"mesh-{i:02d}", p, s) for i, (p, s) in enumerate(MESH_ONLY)]
-    solves = [(n, p, 5.0) for n, p in SOLVES.items()] + [(n, SOLVES[n], 3.0) for n in (SOLVES if a.refine_all else REFINED)]
-    solves += [(n, SOLVES[n], 2.0) for n in REFINED if a.refine_all]
+    cases, solves = matrix(a.refine_all)
     todo = []
     for name, params, size in cases + solves:
         for m in MESHERS:
@@ -303,24 +426,22 @@ def main() -> None:
             # Gmsh is only the comparison: what it does with a design nobody solves is recorded
             note(f"{case.name}: {numbers.get('elements')} elements, edges {numbers.get('edge_over_size')}, "
                  f"aspect {numbers.get('aspect_max')}, angles {numbers.get('angle_min')} to {numbers.get('angle_max')}",
-                 problems if m == "meshnavo" or name in SOLVES else [])
-            if name in SOLVES and not problems:
+                 problems if m == "meshnavo" or name in DESIGNS else [])
+            if name in DESIGNS and not problems:
                 todo.append((name, size, m, case))
             else:
                 shutil.rmtree(case)
     if a.mesh_only:
         sys.exit(bool(failed))
 
-    results: dict[tuple, dict] = {}
     with ThreadPoolExecutor(a.jobs) as pool:
         for (name, size, m, case), (out, problems) in zip(todo, pool.map(lambda t: solve(t[3]), todo)):
             report["solves"].append({"name": name, "size": size, "mesher": m, **out, "problems": problems})
             note(f"{case.name}: crush {out.get('max_crush_mm')} mm, peak {out.get('peak_force_kN')} kN, "
                  f"mean {out.get('mean_force_kN')} kN, {out['seconds']} s", problems)
-            if not problems:
-                results[name, size, m] = out
-    compare(a.out, report, note)
+    report |= judge(report, lambda n, s, m: loading(a.out / f"{n}-{s:g}-{m}"), note)
     finish()
+    (a.out / "report.sha256").write_text(hashlib.sha256((a.out / "report.json").read_bytes()).hexdigest() + "\n")
     print(f"{len(failed)} failed; {a.out / 'report.json'}")
     sys.exit(bool(failed))
 

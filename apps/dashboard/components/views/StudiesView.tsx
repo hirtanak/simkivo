@@ -337,7 +337,7 @@ function StudyDetail({ id, products, runs, runsKey, onChanged }: {
 
           <StudyAnalysis key={`${trialSel}|${study.objectives.join()}`} product={product} runs={scoped}
                          baselineId={study.baseline_run_id} objectives={study.objectives}
-                         constraints={study.constraints ?? []} conditions={study.conditions}
+                         constraints={study.constraints ?? []} conditions={study.conditions} cautions={study.cautions}
                          trialLabel={trialSel === "all" ? (r) => (r.trial_id ? `T${trialById.get(r.trial_id)?.seq ?? "?"}` : undefined) : undefined} />
         </>
       )}

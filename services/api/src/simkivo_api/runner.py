@@ -360,8 +360,7 @@ class Runner:
         if entry is None:
             return False
         fields = await asyncio.to_thread(self.result_cache.apply, entry, self.run_dir(run_id) / "results")
-        self._set(run_id, build_info={"cache_key": key, "reused_from": entry.run_id,
-                                      "mesher_versions": entry.mesher_versions}, **fields)
+        self._set(run_id, build_info=entry.build_info, **fields)
         log.info("run %s: result reused from run %s", run_id, entry.run_id)
         return True
 

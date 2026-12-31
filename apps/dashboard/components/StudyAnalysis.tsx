@@ -19,7 +19,7 @@ const GROUPS: ScatterGroup[] = [
 /** Scatter / Pareto, sensitivity and ranking for a set of runs of one product.
  *  `objectives` (most important first) set the initial axes and ranking; with `constraints`
  *  only the designs that meet them can be best or Pareto-optimal. */
-export default function StudyAnalysis({ product, runs, baselineId, objectives, constraints = [], conditions = [], trialLabel }: {
+export default function StudyAnalysis({ product, runs, baselineId, objectives, constraints = [], conditions = [], cautions, trialLabel }: {
   product: Product;
   runs: Run[];
   baselineId: string | null;
@@ -27,6 +27,8 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
   constraints?: Constraint[];
   /** runs computed under different conditions: only those of one are compared at a time */
   conditions?: Condition[];
+  /** run id -> what not to conclude from its values; without it, the runs' own warnings */
+  cautions?: Record<string, string[]>;
   /** short trial name per run (e.g. "T2"), shown in the ranking */
   trialLabel?: (r: Run) => string | undefined;
 }) {
@@ -100,6 +102,7 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
   const toggle = (id: string) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : s.length < 8 ? [...s, id] : s));
   const label = (k: string) => (numericParams.includes(k) ? (product.params_schema.properties?.[k]?.title ?? k) : kpiLabel(k));
   const dir = (k: string) => (better[k] === "lower" ? " ↓" : better[k] === "higher" ? " ↑" : "");
+  const cautionsOf = (r: Run) => cautions ? cautions[r.id] ?? [] : (r.kpis?._warnings ?? []) as unknown as string[];
   const bestDelta = best ? delta(best, rankKey) : null;
   const bestGood = bestDelta === null ? null : isImprovement(bestDelta, rankBetter);
 
@@ -129,10 +132,13 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
         </label>
       )}
 
+      {product.screening && <span className="secondary" style={{ fontSize: 13 }}>⚠ {product.screening}</span>}
+
       {best && (
         <div className="tiles">
           <div className="tile"><div className="label">Best design by {kpiLabel(rankKey)} (excluding baseline)</div>
-            <div className="value" style={{ fontSize: 18 }}><Link href={`/runs/${best.id}`}>{best.label}</Link></div></div>
+            <div className="value" style={{ fontSize: 18 }}><Link href={`/runs/${best.id}`}>{best.label}</Link></div>
+            {cautionsOf(best).map((c) => <div key={c} className="error" style={{ fontSize: 12 }}>⚠ {c}</div>)}</div>
           <div className="tile"><div className="label">Its {kpiLabel(rankKey)}{base ? " vs baseline" : ""}</div>
             <div className="value num">{fmt(best.kpis[rankKey])}
               {bestDelta !== null && (
@@ -216,6 +222,8 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
                   <td><Link href={`/runs/${r.id}`}>{r.label}</Link>
                     {isBaseline(r) && <span className="muted"> · baseline</span>}
                     {frontIds.has(r.id) && <span className="muted"> · Pareto</span>}
+                    {cautionsOf(r).length > 0 && <span className="error" style={{ fontSize: 12 }} title={cautionsOf(r).join("\n")}
+                      aria-label={cautionsOf(r).join(" ")}> · ⚠ not decided</span>}
                     {broken === null && <span className="muted"> · constraint KPI missing</span>}
                     {broken && broken.length > 0 && <span className="error" style={{ fontSize: 12 }}>
                       {" · breaks "}{broken.map((v) => `${constraintText(v)} (${fmt(v.actual)})`).join(", ")}</span>}</td>

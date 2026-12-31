@@ -66,6 +66,22 @@ def feasible(kpis: Kpis, constraints: Sequence[Mapping[str, Any]]) -> bool:
     return violations(kpis, constraints) == []
 
 
+def cautions(screening: Any, kpis: Kpis, objectives: Sequence[str],
+             constraints: Sequence[Mapping[str, Any]] = ()) -> list[str]:
+    """What not to conclude from a run's KPIs (products.Screening; None: nothing is known): the values
+    used that depend on the mesh, and those so near a limit that another mesh may be on its other side."""
+    if screening is None:
+        return []
+    unsure = screening.unsure(kpis)
+    out = [why for k, why in unsure.items() if k in {*objectives, *(c["kpi"] for c in constraints)}]
+    for c in constraints:
+        k, v, limit, spread = c["kpi"], kpis.get(c["kpi"]), c["value"], screening.spread.get(c["kpi"])
+        if k not in unsure and spread and _num(v) and abs(v - limit) <= spread * abs(limit):
+            out.append(f"{k} {v:g} is within {spread:.0%} of the limit {limit:g}, which is what the mesh can "
+                       f"change: whether it is {c['op']} {limit:g} is not decided")
+    return list(dict.fromkeys(out))
+
+
 def constraint_margin(kpis: Kpis, c: Mapping[str, Any]) -> float:
     """<= 0 where the constraint holds, scaled by the limit (for models of the constraint)."""
     v = kpis[c["kpi"]] - c["value"] if c["op"] == "<=" else c["value"] - kpis[c["kpi"]]

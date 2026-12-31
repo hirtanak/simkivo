@@ -278,6 +278,24 @@ def _budget(text: str | None) -> dict[str, float]:
     return {k: float(v) for k, v in (x.split("=") for x in text.split(","))} if text else {}
 
 
+def same_meshers(plan: dict, versions: dict[str, dict], tried: set[str], assume: bool = False) -> None:
+    """A resumed run goes on only with the meshers its trials so far were made with: other meshes give
+    other results, and one score must not mix them. A plan from before versions were recorded says
+    nothing about them: it is refused once a meshed case was `tried`, unless the operator vouches (`assume`)."""
+    if "meshers" not in plan:
+        unknown = {c: versions[c] for c in sorted(tried) if versions.get(c)}
+        if unknown and not assume:
+            sys.exit("the plan does not say with which mesher its trials so far were made (it is from before 0.9.0), "
+                     f"and this installation has {unknown}: start a new run. Only if you have checked that the same "
+                     "versions made them, go on with --assume-installed-mesher (recorded in the plan)")
+        if unknown:
+            plan["meshers_assumed"] = {"at": _now(), "versions": unknown}
+        plan["meshers"] = versions
+    if plan["meshers"] != versions:
+        sys.exit(f"the run was planned with the meshers {plan['meshers']}, this installation has {versions}: "
+                 "install the same versions, or start a new run")
+
+
 def pending(rd: RunDir) -> list[dict]:
     done = {t["key"] for t in rd.done()}
     return [i for i in rd.plan["trials"] if i["key"] not in done]
@@ -297,8 +315,6 @@ async def run_bench(a) -> Path:
             # trials recorded so far stay; the report re-scores them with the current cases
             plan.setdefault("suite_history", []).append({**plan["suite"], "until": _now()})
             plan["suite"] = {"id": suite.id, "version": suite.version, "hash": suite.content_hash}
-            rd.save_plan(plan)
-            print(f"plan upgraded to suite {suite.version}", flush=True)
         sel = plan["selection"]
         if a.add_langs or a.add_models:
             langs = a.add_langs.split(",") if a.add_langs else []
@@ -309,12 +325,10 @@ async def run_bench(a) -> Path:
             plan["trials"] += [i for i in extra if i["key"] not in have]
             plan["models"] = models
             sel["langs"] = sorted(set(sel["langs"]) | set(langs), key=["ja", "en"].index)
-            rd.save_plan(plan)
         cluster = plan["cluster"]
+        # the stored plan changes only once all checks have passed (below)
         versions = preflight(suite, sel["cases"])
-        if plan.setdefault("meshers", versions) != versions:
-            sys.exit(f"the run was planned with the meshers {plan['meshers']}, this installation has {versions}: "
-                     "install the same versions, or start a new run")
+        same_meshers(plan, versions, {t["case"] for t in rd.progress()}, a.assume_installed_mesher)
     else:
         suite = load_suite(a.suite)
         cases = a.cases.split(",") if a.cases else list(suite.cases)
@@ -572,6 +586,9 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--dry-run", action="store_true", help="plan and estimate only")
     r.add_argument("--upgrade-suite", action="store_true",
                    help="with --resume: go on with the current suite version (only when the judging changed)")
+    r.add_argument("--assume-installed-mesher", action="store_true",
+                   help="with --resume of a plan from before 0.9.0: you have checked that its trials so far were "
+                        "made with the mesher versions installed now")
     ci = sub.add_parser("cache-import", help="store earlier runs of a Simkivo data directory in the result cache")
     ci.add_argument("data_dir", help="the data directory (simkivo.db, runs/)")
     ci.add_argument("--cache", required=True)

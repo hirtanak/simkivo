@@ -41,8 +41,8 @@ from simkivo_model import meshers
 from simkivo_model.products import bench_beam, bench_channel, bench_cylinder
 
 from . import logs
-from .analysis import change_pct, feasible, pareto, rank, verdict, violations
-from .conditions import condition_key, describe, main_group
+from .analysis import cautions, change_pct, feasible, pareto, rank, verdict, violations
+from .conditions import describe, main_group, run_key
 from .db import ChatSession, ChatStore, LlmUsage, Run, Study
 from .events import Broker
 from .placement import AUTO, is_auto
@@ -59,6 +59,7 @@ MCP = "mcp"  # provider of the chats that hold MCP clients' requests for approva
 MAX_LISTED_FILES = 300
 MAX_READ_BYTES = 20_000_000
 MAX_LINES = 400
+MAX_CAUTIONS = 10  # runs whose cautions get_study lists
 MAX_READ_CHARS = 16_000  # per reply: a solver log line is ~100 characters
 MAX_IMAGE_BYTES = 3_000_000
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
@@ -519,6 +520,7 @@ class Toolbox:
         missing = {m: why for m in p.meshers if (why := meshers.problem(m))}
         return {"name": p.name, "title": p.title, "solver": p.solver,
                 **({"meshers_not_installed": missing} if missing else {}),
+                **({"scope": p.screening.text} if p.screening else {}),
                 "params": _schema_summary(p.params.model_json_schema()),
                 "options": _schema_summary(p.options.model_json_schema()),
                 "kpis": [{"key": k, "unit": u, "better": b} for k, u, b in p.kpi_columns]}
@@ -626,6 +628,13 @@ class Toolbox:
                 **({"baseline_note": "no change is given, the baseline cannot be compared with: " + base_out}
                    if base_out else {}),
                 **({"not_comparable": out} if out else {}),
+                **({"conditions": [{"differs_in": c["label"], "runs": [r.label for r in (base, *others) if r.id in c["run_ids"]]}
+                                   for c in groups],
+                    "conditions_note": "computed under different conditions: differences are not only due to the designs"}
+                   if (groups := describe([base, *others])) else {}),
+                **({"scope": screening.text} if (screening := PRODUCTS[base.product].screening) else {}),
+                **({"cautions": say} if (say := {r.label: c for r in (base, *others) if comparable(r) and (
+                    c := cautions(screening, r.kpis, list(PRODUCTS[base.product].better)))}) else {}),
                 "kpis": kpis, "compare_url": "/compare?ids=" + ",".join(ids)}
 
     async def check_design(self, product: str, params: dict | None = None,
@@ -686,7 +695,9 @@ class Toolbox:
         base = self.runner.db.get(st.baseline_run_id) if st.baseline_run_id else None
         return {"id": st.id, "name": st.name, "product": st.product, "status": st.status,
                 "description": st.description, "objectives": d["objectives"],
-                "constraints": d["constraints"],
+                "constraints": d["constraints"], **({"scope": d["screening"]} if d["screening"] else {}),
+                **({"cautions": say[:MAX_CAUTIONS], "runs_with_cautions": len(say)} if (say := [
+                    {"run_id": i, "cautions": c} for i, c in d["cautions"].items()]) else {}),
                 "baseline": {"id": base.id, "label": base.label} if base else None,
                 "trials_count": d["trials_count"], "runs_total": d["runs"],
                 "runs_completed": d["completed"], "runs_feasible": d["feasible"], "best": d["best"],
@@ -778,7 +789,7 @@ class Toolbox:
         return {"surrogate_id": sg.id, "kind": sg.kind, "screened": r["n"], "predict_ms": r["predict_ms"],
                 "objectives": r["objectives"], "accuracy": self._accuracy(sg),
                 **{k: r[k] for k in ("status", "all_checked", "study_objectives", "constraints", "feasible_designs",
-                                     "unchecked_constraints", "training_conditions", "can_check") if r.get(k) is not None and r[k] != []},
+                                     "unchecked_constraints", "training_conditions", "can_check", "cautions") if r.get(k) is not None and r[k] != []},
                 "best_designs": [{"params": d["params"],
                                   **({"feasible_p": d["feasible_p"]} if "feasible_p" in d else {}),
                                   "predicted": {k: {"mean": round(m, 6), "sd": round(s, 6)}
@@ -792,6 +803,7 @@ class Toolbox:
         st = self._study(study_id)
         sg = self._surrogate(st, surrogate_id)
         return {"surrogate_id": sg.id, "accuracy": self._accuracy(sg),
+                **({"cautions": say} if (say := self.studies.surrogates.cautions(st, sg)) else {}),
                 "predictions": self.studies.surrogates.predict(self.owner, st.id, sg.id, designs)}
 
     async def create_study(self, name: str, product: str, objectives: list[str] | None = None,
@@ -871,8 +883,7 @@ class Toolbox:
                 else next((r for r in runs if r.state == "COMPLETED" and "baseline" in r.label.lower()), None))
 
         def same_as_base(r: Run) -> bool:
-            return base is not None and comparable(base) and (condition_key(product, r.options)
-                                         == condition_key(product, base.options))
+            return base is not None and comparable(base) and run_key(r) == run_key(base)
         # a study compares only runs under the same conditions; runs named by the user are all
         # ranked, with the differences said
         designs = [r for r in cands if not base or r.id != base.id]
@@ -893,6 +904,7 @@ class Toolbox:
             p = change_pct(r.kpis.get(k), base.kpis.get(k) if base else None)
             return round(p, 2) if p is not None else None
 
+        screening, used = PRODUCTS[product].screening, list(filter(None, (sort_by, second_objective)))
         front: list[str] = []
         if second_objective:
             objs = {sort_by: better[sort_by], second_objective: better[second_objective]}
@@ -919,6 +931,7 @@ class Toolbox:
                else {"baseline_note": "the baseline was computed under other conditions than ranked runs: "
                                  "do not compare those with it, and no change is given for them"}
                if base and done and any(not same_as_base(r) for r in done) else {}),
+            **({"scope": screening.text} if screening else {}),
             "ranking": [{"rank": i + 1, "label": r.label, "id": r.id, sort_by: r.kpis[sort_by],
                          **({second_objective: r.kpis.get(second_objective)} if second_objective else {}),
                          # per objective: % change and whether that is better or worse, so the
@@ -927,6 +940,7 @@ class Toolbox:
                                          for k in filter(None, (sort_by, second_objective))}
                          if same_as_base(r) and r.id != base.id else None,
                          "params": r.params,
+                         **({"cautions": say} if (say := cautions(screening, r.kpis, used, cons)) else {}),
                          **({"feasible": feasible(r.kpis, cons),
                              "violations": [{k: v[k] for k in ("kpi", "op", "value", "actual")}
                                             for v in violations(r.kpis, cons) or []]}
@@ -1046,7 +1060,7 @@ class Toolbox:
                     "kind": a.get("kind") or ("manual" if a.get("designs") else "doe"),
                     "cluster": cluster, "ntasks": a.get("ntasks", 4), **_placement_note(placement),
                     "base_run": base.label if base else None,
-                    **({k: planned[k] for k in ("conditions", "plan_id")} if call.name == "create_trial" else {}),
+                    **({k: planned[k] for k in ("conditions", "plan_id", "cautions")} if call.name == "create_trial" else {}),
                     "ignored_params": spec.get("ignored_params"), "left_out": spec.get("left_out"),
                     "count": len(patches) + bool(a.get("include_baseline")),
                     "include_baseline": bool(a.get("include_baseline")),
@@ -1176,6 +1190,8 @@ How to work:
   or residual_energy_ratio (<=, the impactor's remaining kinetic energy).
   For an allowable stroke constrain crush_stroke_mm (<=, from the first contact); max_crush_mm
   also counts the initial gap.
+- Where a tool gives `cautions` or a `scope`, tell the user: a run with a caution on peak_force_kN is not
+  the best design, nor within or over a peak force limit, by that value. Say that chosen designs and those near a limit need an independent check.
 - Units: crash box geometry in mm, impact speed in m/s, mass in kg; Ahmed body geometry in mm.
 - Say when a number is an estimate (check_design) rather than a simulation result.
 - Mention dashboard links as plain paths like /runs/<id> or /compare?ids=a,b.

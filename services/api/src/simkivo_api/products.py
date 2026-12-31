@@ -76,6 +76,17 @@ class Trajectory:
     sample: Callable[[np.random.Generator, dict[str, np.ndarray]], dict] | None = None
 
 
+@dataclass(frozen=True)
+class Screening:
+    """A product whose results compare designs but are no predictions: what to say wherever designs are
+    chosen by them (analysis.cautions)."""
+    text: str
+    # KPI -> share of its value that another mesh of the same design can change (from the comparison of
+    # the meshers, scripts/qualify_meshnavo.py, which fails when a decision changes without a caution)
+    spread: dict[str, float]
+    unsure: Callable[[dict], dict[str, str]]  # KPIs of a run -> {KPI not to be relied on: why}
+
+
 @dataclass
 class Product:
     name: str
@@ -106,6 +117,8 @@ class Product:
     # options -> what runs must share for their KPIs to be compared or learnt from together (load,
     # mesh, solver run); None: options are not told apart (e.g. a study varies them)
     condition: Callable[[dict], dict] | None = None
+    # set when the KPIs are good for comparing designs only
+    screening: Screening | None = None
     # 3D views for the viewer: (results dir, options) -> {view name: mesh json}
     meshes: Callable[[Path, dict], dict[str, dict]] | None = None
     # the full-resolution surface field kept for field surrogates (results/field.npz):
@@ -155,6 +168,7 @@ class Product:
             "kpi_columns": [{"key": k, "unit": u, "better": b} for k, u, b in self.kpi_columns],
             "checks": [{"key": k, "unit": u} for k, u in self.checks],
             "objectives": self.objectives, "valid_when": self.valid_when, "walltime": self.walltime, "resumable": self.resumable,
+            "screening": self.screening and self.screening.text,
             "surface_field": self.field is not None and self.field_parts is not None,
             "trajectory": self.trajectory is not None and self.trajectory.initial is not None,
         }
@@ -184,7 +198,35 @@ def _crash_kpis(res: Path, options: dict, params: dict | None = None) -> dict:
     if th:
         out |= kpi.crash_kpis(th, o.load.mass_kg, o.load.velocity_ms, gap_mm=o.load.gap_mm,
                                th_dt_ms=o.run.th_dt_ms, end_time_ms=o.run.end_time_ms)
+        if why := _crash_unsure(out).get("peak_force_kN"):
+            out["_warnings"] = [*out.get("_warnings", []), why]
     return out
+
+
+def _crash_unsure(kpis: dict) -> dict[str, str]:
+    """The KPIs of a run that depend on details of its mesh, and why."""
+    if not isinstance(kpis.get("peak_force_kN"), (int, float)):
+        return {}
+    late = kpis.get("late_force_ratio")
+    if late is None:
+        why = ("peak_force_kN is not judged: this run is from before late_force_ratio "
+               "(`simkivo-api kpis backfill` adds it)")
+    elif late >= kpi.LATE_FORCE_RATIO:
+        why = (f"peak_force_kN is not reliable for this design: in the last fifth of the crush the force reaches {late:.0%} of it, "
+               "and that depends on the mesh (two meshers differed by 27 % at 5 and at 3 mm; smaller elements do not "
+               "settle it). Do not rank the design or decide a limit by it")
+    else:
+        return {}
+    return {"peak_force_kN": why, "crush_force_efficiency": why.replace("peak_force_kN", "crush_force_efficiency", 1)}
+
+
+_CRASH_SCREENING = Screening(
+    "For comparing designs, not for absolute values: crush, mean and peak force of one design differ by up to "
+    "10 to 15 % between two meshes, and the model is not validated against tests. Check a chosen design, and one "
+    "near a limit, independently.",
+    spread={"max_crush_mm": 0.10, "crush_stroke_mm": 0.10, "mean_force_kN": 0.10, "peak_force_kN": 0.15,
+            "crush_force_efficiency": 0.15},
+    unsure=_crash_unsure)
 
 
 def _crash_series(res: Path, options: dict) -> dict:
@@ -665,7 +707,7 @@ PRODUCTS: dict[str, Product] = {
         checks=[("energy_error_pct", "%"), ("energy_balance_error_pct", "%"), ("hourglass_energy_ratio", ""),
                 ("contact_energy_ratio", ""), ("contact_energy_max_ratio", ""), ("added_mass_pct", "%"),
                 ("base_force_work_ratio", ""),
-                ("peak_force_raw_kN", "kN"), ("contact_time_ms", "ms"), ("stop_time_ms", "ms"),
+                ("peak_force_raw_kN", "kN"), ("late_force_ratio", ""), ("contact_time_ms", "ms"), ("stop_time_ms", "ms"),
                 ("crush_stroke_tol_mm", "mm"), ("history_complete", ""), ("history_max_gap_ms", "ms"),
                 ("history_dropped_rows", "")],
         objectives=["max_crush_mm", "peak_force_kN"],
@@ -675,7 +717,7 @@ PRODUCTS: dict[str, Product] = {
         # Nor can a run be compared whose time history has holes. Both are in crush_complete (kpi.py)
         valid_when=[{"kpi": "crush_complete", "op": ">=", "value": 1}],
         judged=("crush_complete", "history_complete"),
-        condition=_crash_condition,
+        condition=_crash_condition, screening=_CRASH_SCREENING,
     ),
     "ahmed": Product(
         name="ahmed", title="Ahmed body (external aero)", solver="openfoam",

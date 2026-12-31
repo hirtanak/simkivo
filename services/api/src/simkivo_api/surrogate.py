@@ -39,7 +39,7 @@ from scipy.stats import norm
 from sqlalchemy import select
 
 from .analysis import _num
-from .conditions import background, describe, split, split_params
+from .conditions import background, describe, installed_version, mesher_version, split, split_params
 from .db import Database, Run, Study, Surrogate
 from .products import PRODUCTS
 from .suggest import GP, MIN_GAP
@@ -489,18 +489,36 @@ class Surrogates:
 
     @staticmethod
     def _shared(runs: list[Run], inputs: list[str]) -> dict:
-        return {"options": runs[-1].options, "fixed": background(runs, inputs)[0]}
+        return {"options": runs[-1].options, "fixed": background(runs, inputs)[0],
+                "mesher_version": mesher_version(runs[-1])}
 
     def trained_on(self, sg: Surrogate) -> dict | None:
         """The options and other parameters of its training runs ({options, fixed, ...}); None:
         they differ in their conditions or in parameters that are no inputs, or it is not known any more."""
         if sg.trained_on:
-            return sg.trained_on
+            if "mesher_version" in sg.trained_on:
+                return sg.trained_on
+            # from before versions were told apart (0.9.0): what its runs say
+            runs = self.training_runs(sg)
+            versions = {mesher_version(r) for r in runs}
+            if len(runs) < len(sg.training_run_ids) or len(versions) != 1:
+                return None
+            return {**sg.trained_on, "mesher_version": versions.pop()}
         runs = self.training_runs(sg)
         if not runs or len(runs) < len(sg.training_run_ids) or len(split(runs)) > 1 \
                 or len(split_params(runs, sg.inputs)) > 1:
             return None
         return self._shared(runs, sg.inputs)
+
+    def cautions(self, st: Study, sg: Surrogate) -> list[str]:
+        """What a prediction of the model must not be taken for."""
+        screening = PRODUCTS[st.product].screening
+        if screening is None:
+            return []
+        unsure = [set(screening.unsure(r.kpis)) & set(sg.outputs) for r in self.training_runs(sg)]
+        n, keys = sum(map(bool, unsure)), sorted(set().union(*unsure))
+        return ([f"in {n} of its {len(unsure)} training runs, {', '.join(keys)} is not reliable (it depends on the mesh)"]
+                if n else []) + [screening.text]
 
     def screen_objectives(self, st: Study, sg: Surrogate) -> list[str]:
         """What designs are picked by: the study's objectives where the model knows them all, else
@@ -641,7 +659,8 @@ class Surrogates:
             # false: shapes were left unchecked (MAX_CHECKS), so a better valid design may exist
             "all_checked": complete,
             # whether a trial may check its designs: its training conditions are known and one
-            "can_check": trained is not None,
+            "can_check": trained is not None and trained["mesher_version"] == installed_version(st.product, trained["options"]),
+            "cautions": self.cautions(st, sg),
             # set when the model lacks one of the study's objectives (train again to use them)
             "study_objectives": want if (want := self.studies.objectives(st)) != objs else None,
             "constraints": known, "unchecked_constraints": [c for c in cons if c not in known],

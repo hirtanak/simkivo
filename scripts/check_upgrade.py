@@ -85,16 +85,22 @@ async def check(step: str, app) -> None:
     ok(d["best"]["run_id"] == "done5" and d["best"]["cautions"], "the study is ranked, with a caution on the old peak forces")
     ok([c["mesher_version"] for c in d["conditions"]] == ["unknown"], "its runs count as meshed by an unknown version")
 
-    def refused(what: str, call) -> None:
+    def refused(what: str, call, why: str = "") -> None:
         try:
             call()
         except ValueError as e:
-            ok("gmsh" in str(e).lower() or "version" in str(e), f"{what}: refused ({str(e)[:90]}...)")
+            text = str(e)
+            ok(why in text if why else "gmsh" in text.lower() or "version" in text, f"{what}: refused ({text[:90]}...)")
         else:
             ok(False, f"{what}: not refused")
 
     refused("retry of an old run", lambda: runner.restart("failed", "retry"))
-    refused("a further trial from the old runs", lambda: st.plan("local", "s1", "suggest", {"q": 1}))
+    suggest = lambda: st.plan("local", "s1", "suggest", {"q": 1})
+    refused("a further trial from peak forces that nothing judges yet", suggest, "kpis backfill")
+    for r in db.list(None, study_id="s1", limit=100):  # as the backfill does where the results are kept
+        if r.state == "COMPLETED":
+            db.update(r.id, kpis={**r.kpis, "late_force_ratio": 0.5})
+    refused("a further trial from the old runs", suggest)
     for _ in range(600):  # taken up when the API started
         if (q := db.get("queued")).state in ("ERROR", "FAILED", "COMPLETED"):
             break

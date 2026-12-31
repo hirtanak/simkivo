@@ -793,6 +793,8 @@ class Studies:
         out = {r.id for r in self.unreliable(st, runs)}
         runs = [r for r in runs if r.id not in out]
         every = [r for r in runs if comparable(r)]
+        if why and not every:
+            raise ValueError(f"no run to learn from: {why}")
         now = [r for r in every if mesher_version(r) == installed_version(st.product, r.options)]
         if len(now) < len(every) and not for_new_runs and options is None:
             try:  # enough runs of the installed mesher: a model of those can also be checked

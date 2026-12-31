@@ -617,10 +617,13 @@ PRODUCTS: dict[str, Product] = {
             initial=_crash_initial, initial_unknown=("force_kN",), sample=_crash_sample),
         kpi_columns=[("absorbed_energy_J", "J", "higher"), ("max_crush_mm", "mm", "lower"),
                      ("peak_force_kN", "kN", "lower"), ("mean_force_kN", "kN", "higher"),
-                     ("crush_force_efficiency", "", "higher")],
+                     ("crush_force_efficiency", "", "higher"),
+                     # absorbed / impact energy: to ask for a least absorption with a constraint
+                     ("energy_absorption_ratio", "", "none")],
         objectives=["max_crush_mm", "peak_force_kN"],
         # the impactor has stopped (or rebounds): in a run that ends before, crush and peak force
-        # are those so far, and look better the earlier it ends
+        # are those so far, and look better the earlier it ends. How much energy the tube must absorb is a requirement
+        # of the design: a constraint of the study (energy_absorption_ratio)
         valid_when=[{"kpi": "final_impactor_velocity_ms", "op": "<=", "value": 0.0}],
     ),
     "ahmed": Product(

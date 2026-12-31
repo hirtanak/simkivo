@@ -64,10 +64,12 @@ def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float
     crush = float(a["displacement_mm"].max())
     absorbed_j = float(a["internal_energy_J"][-1])
     peak_kn = float(a["force_kN"].max())
+    initial_j = 0.5 * mass_kg * velocity_ms**2
     mean_kn = absorbed_j / crush if crush > 0 else 0.0  # J/mm = kN
     return {
         "absorbed_energy_J": round(absorbed_j, 1),
-        "initial_kinetic_energy_J": round(0.5 * mass_kg * velocity_ms**2, 1),
+        "initial_kinetic_energy_J": round(initial_j, 1),
+        "energy_absorption_ratio": round(absorbed_j / initial_j, 4) if initial_j > 0 else None,
         "max_crush_mm": round(crush, 2),
         "peak_force_kN": round(peak_kn, 2),
         "mean_force_kN": round(mean_kn, 2),

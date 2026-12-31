@@ -208,6 +208,11 @@
     "key": "crush_force_efficiency",
     "unit": "",
     "better": "higher"
+   },
+   {
+    "key": "energy_absorption_ratio",
+    "unit": "",
+    "better": "none"
    }
   ],
   "objectives": [

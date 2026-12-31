@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from sqlalchemy import select
 
+from .analysis import _num
 from .db import Database, Run, Study, Surrogate
 from .products import PRODUCTS
 from .suggest import GP, MIN_GAP
@@ -378,8 +379,7 @@ class Surrogates:
         keys, ranges, done = self.studies.dataset(st, outputs=objs)
         others = [k for k, _u, _b in PRODUCTS[st.product].kpi_columns if k not in objs]
         outputs = objs + [k for k in others
-                          if all(isinstance(r.kpis.get(k), (int, float)) and not isinstance(r.kpis.get(k), bool)
-                                 for r in done)]
+                          if all(_num(r.kpis.get(k)) for r in done)]
         return keys, ranges, outputs[:MAX_OUTPUTS], objs, done
 
     def train(self, user: str, study_id: str, kind: str = "gp") -> Surrogate:

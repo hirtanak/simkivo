@@ -5,6 +5,7 @@ const LABELS: Record<string, string> = {
   mean_force_kN: "Mean force",
   crush_force_efficiency: "Crush force efficiency",
   initial_kinetic_energy_J: "Impact energy",
+  energy_absorption_ratio: "Absorbed / impact energy",
   final_impactor_velocity_ms: "Rebound velocity",
   cycles: "Cycles",
   Cd: "Drag coefficient Cd",

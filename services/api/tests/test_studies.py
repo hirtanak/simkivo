@@ -383,3 +383,33 @@ def test_a_new_product_default_leaves_studies_as_they_are(make_client, monkeypat
         client.patch(url, json={"objectives": []})  # back to the defaults, the current ones
         st = client.get(url).json()
         assert st["objectives"] == ["mean_force_kN"] and st["objectives_set"] is False
+
+
+def test_a_rebound_that_absorbs_little_breaks_the_absorption_constraint(make_client):
+    import asyncio
+
+    from conftest import USER
+    from simkivo_api.chat import Toolbox
+
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        cons = [{"kpi": "energy_absorption_ratio", "op": ">=", "value": 0.9}]
+        st = _study(client, constraints=cons)
+        r = client.post(f"/api/studies/{st['id']}/trials", json={"kind": "manual", "cluster": "dev", "spec": {
+            "designs": [{"thickness": t} for t in (1.6, 1.8, 2.0)]}}).json()
+        ids = [x["id"] for x in r["runs"]]
+        for i in ids:
+            assert wait_state(client, i, DONE)["kpis"]["energy_absorption_ratio"] > 0.9  # from the solver's results
+        db = client.app.state.db
+        absorbs = {"max_crush_mm": 54.2, "peak_force_kN": 150.0, "energy_absorption_ratio": 0.984, **STOPPED}
+        rebounds = {"max_crush_mm": 40.0, "peak_force_kN": 125.0, "final_impactor_velocity_ms": -10.0}
+        db.update(ids[0], kpis=absorbs)
+        db.update(ids[1], kpis={**rebounds, "energy_absorption_ratio": 0.0})
+        db.update(ids[2], kpis=rebounds)  # not known: not feasible either
+        d = client.get(f"/api/studies/{st['id']}").json()
+        assert d["best"]["run_id"] == ids[0] and (d["completed"], d["feasible"]) == (3, 1)
+        out = asyncio.run(Toolbox(client.app.state.runner, USER).rank_runs(study_id=st["id"]))
+        assert out["pareto_optimal"] == [r["runs"][0]["label"]] and out["ranking"][0]["id"] == ids[0]
+        prev = client.post(f"/api/studies/{st['id']}/trials/preview", json={
+            "kind": "refine", "parent_trial_id": r["trial"]["id"], "cluster": "dev", "spec": {"n": 2}}).json()
+        assert prev["spec"]["elite_run_ids"] == [ids[0]] and prev["spec"]["constraints"] == cons

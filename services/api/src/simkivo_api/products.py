@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 from pydantic import BaseModel, Field, model_validator
 from simkivo_model import kpi
+from simkivo_model.meshers import Mesher
 from simkivo_model.opencourant_deck import ImpactLoad, Material, RunControl
 from simkivo_model.products import (
     bench_airfoil_flow,
@@ -34,6 +35,7 @@ from . import results
 
 class CrashOptions(BaseModel):
     element_size_mm: float = Field(5.0, gt=0.5, le=20, title="Element size (mm)")
+    mesher: Mesher = Field("gmsh", title="Mesher (meshnavo: optional package)")
     load: ImpactLoad = Field(default_factory=ImpactLoad, title="Impact load")
     run: RunControl = Field(default_factory=RunControl, title="Run control")
 
@@ -138,7 +140,7 @@ def _read(path: Path) -> str:
 def _crash_build(out: Path, params: dict, options: dict) -> list[str]:
     o = CrashOptions.model_validate(options)
     return ["crashbox", "-o", str(out), "--params", json.dumps(params),
-            "--size", str(o.element_size_mm), "--load", o.load.model_dump_json(),
+            "--size", str(o.element_size_mm), "--mesher", o.mesher, "--load", o.load.model_dump_json(),
             "--run", o.run.model_dump_json()]
 
 
@@ -205,18 +207,22 @@ def _crash_sample(rng: np.random.Generator, train: dict[str, np.ndarray]) -> dic
 def _crash_condition(options: dict) -> dict:
     o = CrashOptions.model_validate(options).model_dump()
     o["run"].pop("anim_frames", None)  # animation output only
+    # runs, exports and programs from before the choice of mesher have no entry: they used Gmsh
+    if o["mesher"] == "gmsh":
+        del o["mesher"]
     return o
 
 
 def _crash_problem(options: dict) -> str:
     o, m = CrashOptions.model_validate(options), Material()
     ke = 0.5 * o.load.mass_kg * o.load.velocity_ms**2
+    by = "" if o.mesher == "gmsh" else " (mean edge length, meshed with MeshNavo)"
     return (
         "Each trajectory is one explicit-FE simulation (OpenCourant, g-mm-ms units) of a thin-walled "
         "steel rectangular tube (crash box) crushed axially by a rigid impactor. Impactor: "
         f"{o.load.mass_kg:g} kg rigid wall at {o.load.velocity_ms:g} m/s initial speed ({ke:g} J kinetic "
         f"energy), starting {o.load.gap_mm:g} mm above the tube top; the tube base is fixed on a rigid "
-        f"wall. Shell elements of {o.element_size_mm:g} mm. Tube: section width_mm x depth_mm, length "
+        f"wall. Shell elements of {o.element_size_mm:g} mm{by}. Tube: section width_mm x depth_mm, length "
         f"length_mm, wall thickness thickness_mm; {m.name} with Johnson-Cook plasticity sigma = "
         f"{m.a:g} + {m.b:g}*eps_p^{m.n:g} MPa (no strain-rate effect), rho {m.rho:g} g/mm^3, "
         f"E {m.E / 1000:g} GPa, nu {m.nu:g}. Optional crush-initiator beads (grooves pressed into "

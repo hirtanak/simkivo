@@ -1572,6 +1572,19 @@ wheels = [
 ]
 
 [[package]]
+name = "meshnavo"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9e/c1/a7aa169495a1a55221e898942c20493e5ae71bcbf751286443bcf3680247/meshnavo-0.5.0.tar.gz", hash = "sha256:388a97fb525824fb4e000d6788976c1a0abb77974c2304a32504ffb47b950cc0", size = 177207, upload-time = "2026-12-28T03:01:39.858Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a2/20/8f96304c86e57b1d11986d7c3baef6cf816fe1996194398e7cad813b0b45/meshnavo-0.5.0-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:471be8deda2071f1d25e78865c2f18de1ea6547c8b518afdf8b1a6b5356ae2e7", size = 475191, upload-time = "2026-12-28T03:01:37.847Z" },
+    { url = "https://files.pythonhosted.org/packages/10/0a/6efbbd8fcbace66e6041e6540575e8961fa0562bd7a34803bce63e8d1e07/meshnavo-0.5.0-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:f97a8f982c2aa9ce5af2655350ba65ebc9f87ddffad39c142758e3725530c929", size = 507455, upload-time = "2026-12-28T03:01:38.875Z" },
+]
+
+[[package]]
 name = "more-itertools"
 version = "11.2.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2821,16 +2834,23 @@ dependencies = [
     { name = "scipy" },
 ]
 
+[package.optional-dependencies]
+meshnavo = [
+    { name = "meshnavo" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "cadquery", specifier = ">=2.8" },
     { name = "gmsh", specifier = ">=4.13" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "matplotlib", specifier = ">=3.9" },
+    { name = "meshnavo", marker = "extra == 'meshnavo'", specifier = ">=0.5.0,<0.6" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pydantic", specifier = ">=2.8" },
     { name = "scipy", specifier = ">=1.14" },
 ]
+provides-extras = ["meshnavo"]
 
 [[package]]
 name = "simkivo-scheduler"
@@ -2872,6 +2892,9 @@ dev = [
     { name = "simkivo-model" },
     { name = "simkivo-scheduler" },
 ]
+meshnavo = [
+    { name = "simkivo-model", extra = ["meshnavo"] },
+]
 
 [package.metadata]
 
@@ -2889,6 +2912,7 @@ dev = [
     { name = "simkivo-model", editable = "packages/simkivo-model" },
     { name = "simkivo-scheduler", editable = "packages/simkivo-scheduler" },
 ]
+meshnavo = [{ name = "simkivo-model", extras = ["meshnavo"], editable = "packages/simkivo-model" }]
 
 [[package]]
 name = "sniffio"

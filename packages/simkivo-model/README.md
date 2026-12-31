@@ -6,7 +6,7 @@ Turns product parameters (JSON) into case directories a solver can run: CAD (Cad
 
 | Product | CAD | Mesh | Solver | KPIs |
 |---|---|---|---|---|
-| `crashbox` square tube with beads (crush triggers) | Mid-surface loft in CadQuery | Quad shells with Gmsh (100 % quads without beads) | OpenCourant: rigid wall + moving wall (mass, initial velocity) + self-contact TYPE7, units g-mm-ms | Absorbed energy, crush, peak and mean force, CFE |
+| `crashbox` square tube with beads (crush triggers) | Mid-surface loft in CadQuery | Quad shells with Gmsh (100 % quads without beads) or, optionally, MeshNavo | OpenCourant: rigid wall + moving wall (mass, initial velocity) + self-contact TYPE7, units g-mm-ms | Absorbed energy, crush, peak and mean force, CFE |
 | `ahmed` Ahmed body | CadQuery, variable slant angle | snappyHexMesh on the cluster | OpenFOAM simpleFoam, k-ω SST, moving ground | Cd, Cl (mean and spread of the last 50 iterations) |
 | `motorbike-screen` windscreen on the tutorial motorBike | CadQuery screen (length, rake, width) replacing the tutorial's | snappyHexMesh | simpleFoam, forces per part (screen, rider, helmet) | Cd, Cl, part Cd |
 | `motorbike-les` transient motorBike | Tutorial geometry | snappyHexMesh, 806k cells | pimpleFoam DDES, adaptive time step | Mean and RMS Cd, Cl, dominant lift frequency, Strouhal number |
@@ -23,5 +23,24 @@ simkivo-model motorbike-screen -o runs/s1 --params '{"length": 0.2, "rake_deg": 
 ```
 
 Each command writes the case and prints JSON with the solver command to run on the cluster. Reference results and how to reproduce every sample are in [docs/SAMPLES.md](../../docs/SAMPLES.md).
+
+## MeshNavo as the mesher of the crash box
+
+`simkivo-model crashbox --mesher meshnavo` (option `mesher: meshnavo` of the product) meshes with [MeshNavo](https://github.com/hirtanak/MeshNavo) 0.5 instead of Gmsh, the default. Install it with `uv sync --group meshnavo` or `simkivo-model[meshnavo]`; without a wheel for your machine (x86_64, for example) this builds it from source and needs Rust.
+
+- **Geometry**: one connected STEP shell of flat faces without holes, bounded by straight edges. Curved faces or edges, holes, separate shells and gaps are refused with an error.
+- **Element size**: every face is split in the same number of halving steps, so neighbouring faces share their nodes. `--size` picks the number of steps whose mean element edge is closest to it. More than 500,000 triangles before recombination (about 250,000 quads) are refused.
+- **Element shape**: elements keep the proportions of their face. Gmsh keeps its elements close to the asked size instead. With beads, the narrow bead faces get much shorter edges than the rest. Shorter edges mean a smaller time step of the explicit solver, so a run with MeshNavo can take several times as long. For beaded tubes Gmsh is the better choice.
+
+Default tube (60 × 60 × 200 mm) and the same with one bead at z = 170 mm; elements; shortest / mean / longest edge in mm:
+
+| | Element size 5 | 10 | 15 |
+|---|---|---|---|
+| Plain, Gmsh | 1920; 5.0 / 5.0 / 5.0 | 480; 10.0 / 10.0 / 10.0 | 224; 14.2 / 14.6 / 15.2 |
+| Plain, MeshNavo | 4096; 1.9 / 4.1 / 6.3 | 1024; 3.8 / 8.1 / 12.5 | 256; 7.5 / 16.3 / 25.0 |
+| One bead, Gmsh | 1980; 3.3 / 5.0 / 6.1 | 567; 3.6 / 9.5 / 12.3 | 271; 3.6 / 14.1 / 16.6 |
+| One bead, MeshNavo | 4156; 0.5 / 3.4 / 10.3 | 1052; 0.9 / 6.8 / 20.5 | 268; 1.8 / 13.7 / 41.0 |
+
+Results of the solver with these meshes have not been compared with those of Gmsh meshes.
 
 Note: OpenFOAM tutorial `controlDict` files may define function objects inline. Edits to separate files such as `system/forceCoeffs` are then ignored. Simkivo edits `functions/<name>` in `controlDict` with `foamDictionary` and checks that the change was applied.

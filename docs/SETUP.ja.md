@@ -264,6 +264,14 @@ cp local.env.example local.env && chmod 600 local.env   # 編集する（4 章�
 uv run simkivo-api user add USERNAME      # 最初のログインを作成
 ```
 
+任意：クラッシュボックスの 2 つ目のメッシャーとして MeshNavo を使える（オプション `mesher: meshnavo`。既定は Gmsh のまま）。
+
+```bash
+uv sync --group meshnavo                   # あとで --group なしの `uv sync` を実行すると外れる
+```
+
+wheel があるのは macOS arm64 と Linux arm64（glibc 2.28 以上）だけ。x86_64 を含むほかの環境では uv がソースからビルドするため、Rust（1.100.1 で確認）と C のリンカーが必要。使える形状と Gmsh のメッシュとの違いは [simkivo-model](../packages/simkivo-model/README.ja.md#クラッシュボックスを-meshnavo-でメッシュ化する) を参照。
+
 ### 6.2 計算に使うクラスタ
 
 **A：ローカルの Docker クラスタ（開発・お試し用）**

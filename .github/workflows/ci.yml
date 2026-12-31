@@ -31,12 +31,19 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+      # MeshNavo has no x86_64 wheel: uv builds its source distribution with the runner's rustup
+      - name: Rust (for the optional MeshNavo)
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
       - name: Install (Python version from .python-version, exact versions from uv.lock)
-        run: uv sync --locked
+        run: uv sync --locked --group meshnavo
       - name: Lint
         run: uv run ruff check .
       - name: Tests
-        run: uv run pytest -q
+        env:
+          SIMKIVO_REQUIRE_MESHNAVO: "1"  # fail instead of skipping the MeshNavo tests
+        run: uv run --group meshnavo pytest -q
 
   dashboard:
     # name kept: it is a required status check in the main ruleset (the job also runs the e2e tests)

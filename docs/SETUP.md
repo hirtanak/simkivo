@@ -258,6 +258,14 @@ cp local.env.example local.env && chmod 600 local.env   # then edit (section 4)
 uv run simkivo-api user add USERNAME      # first login
 ```
 
+Optional: MeshNavo as a second mesher for the crash box (option `mesher: meshnavo`; Gmsh stays the default).
+
+```bash
+uv sync --group meshnavo                   # a later `uv sync` without the group removes it again
+```
+
+There are wheels for macOS arm64 and Linux arm64 (glibc 2.28 or later). On other machines, x86_64 included, uv builds it from source, which needs Rust (checked with 1.100.1) and a C linker. What it can mesh and how its meshes differ from Gmsh's: [simkivo-model](../packages/simkivo-model/README.md#meshnavo-as-the-mesher-of-the-crash-box).
+
 ### 6.2 A cluster to run on
 
 **Option A: local Docker clusters (development and trying things out)**

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-import gmsh
+import gmsh  # loaded before CadQuery: the other way round Gmsh 5.0.0 crashed on macOS when it read a STEP file
 import numpy as np
 
 

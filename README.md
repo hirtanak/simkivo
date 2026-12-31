@@ -23,7 +23,7 @@ Design studies keep the search for a better design together: trials of runs (a D
 | Area | What it does |
 |---|---|
 | Products | Parametric models with JSON Schema forms: crash box, Ahmed body, motorBike windscreen, transient motorBike, water splash; verification products with reference solutions (cantilever beam, parallel-plate channel, DFG cylinder) |
-| CAD and mesh | CadQuery, Gmsh, snappyHexMesh |
+| CAD and mesh | CadQuery, Gmsh, snappyHexMesh; optionally MeshNavo for the crash box |
 | Solvers | OpenCourant (OpenRadioss community continuation), OpenFOAM v2606 |
 | Clusters | Slurm, PBS and Kubernetes over SSH, readiness check, solver deployment, cloud start and stop, idle stop, core-hour and cost display |
 | Terminal | Browser SSH terminal on Azure CycleCloud clusters (scheduler node, a run's job directory or compute node) in a new tab; opt-in per login, every session logged and recorded. As each person's own Linux account (default on new Azure clusters) or the cluster's shared one |
@@ -116,7 +116,7 @@ This program is free software: you can redistribute it and/or modify it under th
 - The OpenFOAM settings in `solvers/openfoam/les/` are adapted from the OpenFOAM tutorial `incompressible/pisoFoam/LES/motorBike`. The motorBike geometry and the `incompressible/simpleFoam/motorBike` and `multiphase/interFoam/RAS/motorBike` cases (used as templates by the steady aero and water-splash products) are copied from the user's OpenFOAM installation at run time and are not redistributed here.
 - The OpenCourant QA models used as solver samples are © Siemens Industry Software Inc., licensed CC BY-NC 4.0 (non-commercial use only). They are not included in this repository. `solvers/opencourant/fetch_samples.sh` downloads them.
 - OpenRadioss is a trademark of its respective owner. OpenCourant is an independent community continuation of OpenRadioss.
-- Python and JavaScript dependencies keep their own licenses (see `uv.lock` and `apps/dashboard/package-lock.json`). Gmsh is GPL-2.0-or-later, which is compatible with this project's license.
+- Python and JavaScript dependencies keep their own licenses (see `uv.lock` and `apps/dashboard/package-lock.json`). Gmsh is GPL-2.0-or-later, which is compatible with this project's license. The optional MeshNavo is MIT OR Apache-2.0; `packages/simkivo-model/src/simkivo_model/step_shell.py` comes from that project (MIT, see `packages/simkivo-model/LICENSES`).
 
 ## Author
 

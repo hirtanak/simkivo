@@ -132,6 +132,23 @@ def test_checks_before_interpolation_and_the_study_boundary(lab):
         autosim.collect(lab.db, ["nope"])
 
 
+def test_runs_without_a_mesher_count_as_gmsh(lab):
+    a = lab.study("A")
+    lab.run("r1", a, design(thickness=1.4), series())  # from before the option existed
+    lab.run("r2", a, design(thickness=1.6), series(), options=OPTIONS | {"mesher": "gmsh"})
+    ex = lab.export(["A"], source="series")
+    assert len(ex.manifest["runs"]) == 2
+    # the condition reads as before, so older exports and programs still match new runs
+    assert "mesher" not in ex.manifest["condition"]["options"]
+    lab.run("r3", a, design(thickness=1.8), series(), options=OPTIONS | {"mesher": "meshnavo"})
+    for mixed in (False, True):
+        with pytest.raises(ValueError, match="options.mesher"):
+            lab.export(["A"], source="series", allow_mixed=mixed)
+    b = lab.study("B")
+    lab.run("r4", b, design(thickness=1.8), series(), options=OPTIONS | {"mesher": "meshnavo"})
+    assert lab.export(["B"], source="series").manifest["condition"]["options"]["mesher"] == "meshnavo"
+
+
 def test_load_cases_must_match_unless_given_as_scalars(lab):
     a = lab.study("A")
     heavy = json.loads(json.dumps(OPTIONS))

@@ -25,6 +25,8 @@ simkivo-cloud = { workspace = true }
 simkivo-bench = { workspace = true }
 
 [dependency-groups]
+# optional, not installed by default: `uv sync --group meshnavo`
+meshnavo = ["simkivo-model[meshnavo]"]
 dev = [
     "simkivo-scheduler",
     "simkivo-llm[anthropic,openai]",  # the online providers are tested here; installs leave them out

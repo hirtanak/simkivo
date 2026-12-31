@@ -6,7 +6,7 @@
 
 - **License: MIT OR Apache-2.0** (before: GPL-3.0-only), at your option. The new package `simkivo-gmsh` and `solvers/openfoam` are GPL-3.0-only. Versions up to 0.8.0 stay available under GPL-3.0-only. Details: [README](README.md#license).
 - **Gmsh is no longer installed or distributed, and MeshNavo is the default mesher of the crash box.** The binary packages of Gmsh 5 are AGPL software, whose conditions are hard to meet for a server application ([details](docs/compliance/licensing-0.9.0.md#gmsh-is-left-out)). What changes:
-  - New crash box runs use `mesher: meshnavo`. With one bead at the default 5 mm, crush was 3.7 % and peak force 7.7 % higher than with Gmsh; without beads the results agree within 0.1 % ([comparison](packages/simkivo-model/README.md#meshnavo-the-mesher-of-the-crash-box)). They are not compared with Gmsh runs.
+  - New crash box runs use `mesher: meshnavo`. With one bead at the default 5 mm, crush was 3.7 % and peak force 7.7 % higher than with Gmsh; without beads the results agree within 0.1 % ([comparison](packages/simkivo-model/README.md#meshnavo-the-mesher-of-the-crash-box)). It is qualified for comparing designs, not for absolute values ([ten designs, scope and limits](docs/validation/0.9.0-release-qualification.md)). They are not compared with Gmsh runs.
   - Earlier runs keep Gmsh. Retrying them, or adding trials under their conditions, needs it, and so does the product `bench_cylinder` (LLM bench case CFD-CYL). For your own use: `uv sync --group gmsh`.
   - `uv sync` now installs MeshNavo, which needs Rust on x86_64.
   - The code that uses Gmsh is in the package `simkivo-gmsh`; `simkivo_model.mesh` is now `simkivo_gmsh.shell`.
@@ -73,7 +73,7 @@
 
 - **ライセンスを MIT OR Apache-2.0 に変更**（以前は GPL-3.0-only）。どちらかを選べる。新しいパッケージ `simkivo-gmsh` と `solvers/openfoam` は GPL-3.0-only。0.8.0 までの版は、今後も GPL-3.0-only で利用できる。詳細は [README](README.ja.md#ライセンス)。
 - **Gmsh の導入と配布をやめ、クラッシュボックスの既定のメッシャーを MeshNavo にした。** Gmsh 5 のバイナリは AGPL のソフトウェアで、サーバーのアプリケーションではその条件を満たすのが難しいため（[詳細](docs/compliance/licensing-0.9.0.md#gmsh-is-left-out)、英語）。変わること：
-  - 新しいクラッシュボックスのランは `mesher: meshnavo` を使う。既定の 5 mm では、ビード 1 本の場合に Gmsh より圧壊量が 3.7 %、ピーク荷重が 7.7 % 大きかった。ビードなしの差は 0.1 % 以内（[比較](packages/simkivo-model/README.ja.md#クラッシュボックスのメッシャー-meshnavo)）。Gmsh のランとは比較されない。
+  - 新しいクラッシュボックスのランは `mesher: meshnavo` を使う。既定の 5 mm では、ビード 1 本の場合に Gmsh より圧壊量が 3.7 %、ピーク荷重が 7.7 % 大きかった。ビードなしの差は 0.1 % 以内（[比較](packages/simkivo-model/README.ja.md#クラッシュボックスのメッシャー-meshnavo)）。設計どうしの比較には使えるが、絶対値の評価には使わない（[10 設計での検証と適用範囲](docs/validation/0.9.0-release-qualification.md)、英語）。Gmsh のランとは比較されない。
   - 以前のランは Gmsh のまま。その再実行や、同じ条件でのトライアルの追加には Gmsh が必要。製品 `bench_cylinder`（LLM ベンチの CFD-CYL）にも必要。自分で使う場合は `uv sync --group gmsh` で追加する。
   - `uv sync` で MeshNavo が導入される。x86_64 では Rust が必要。
   - Gmsh を使うコードはパッケージ `simkivo-gmsh` に移した。`simkivo_model.mesh` は `simkivo_gmsh.shell` になった。

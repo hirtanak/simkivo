@@ -58,7 +58,9 @@ On the plain tube both meshers make the same 5 mm grid. The absorbed energy says
 | 3 | 37.86 / 37.46 (−1.1 %) | 114.8 / 116.8 (+1.8 %) | 65.2 / 65.8 (+0.9 %) | 66 / 69 s |
 | 2 | 39.41 / 39.34 (−0.2 %) | 110.5 / 110.5 (0.0 %) | 62.8 / 62.9 (+0.2 %) | 218 / 254 s |
 
-The values themselves have not converged at 2 mm: from 3 to 2 mm the crush still grows by 4 to 5 %. With either mesher, the default 5 mm gives 15 to 18 % less crush and 17 to 22 % more mean force than 2 mm. Use 5 mm results to compare designs with care, not as absolute values, and do not mix the two meshers or element sizes in one study. Other beads, sizes and loads were not checked, nor was any result compared with a test. Treat MeshNavo as experimental.
+The values themselves have not converged at 2 mm: from 3 to 2 mm the crush still grows by 4 to 5 %. With either mesher, the default 5 mm gives 15 to 18 % less crush and 17 to 22 % more mean force than 2 mm. Use 5 mm results to compare designs with care, not as absolute values, and do not mix the two meshers or element sizes in one study. No result was compared with a test.
+
+**What it is good for.** Ten designs (no bead to three, on two or four walls, narrow, near the end) were solved with both meshers, and the comparison runs before every release: [qualification](../../docs/validation/0.9.0-release-qualification.md). At 5 mm, crush and mean force differ by up to 5 %, the peak force in the first 90 % of the crush by up to 10 %, and the designs rank alike. Use MeshNavo at 5 mm to compare designs (screening), and compute the finalists again with 3 or 2 mm. With beads on all four walls the peak can come at the very end of the crush, when the last folds close; that value depends on the mesh, with either mesher (119 to 161 kN for one design), so look at the force curve before you rank by it. Other loads and materials were not checked.
 
 ### Crash box KPIs
 

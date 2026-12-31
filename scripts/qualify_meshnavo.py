@@ -7,7 +7,8 @@ broken. Every release runs it (integration.yml); what it covers is what the defa
     SIMKIVO_SOLVERS=$PWD/solvers uv run --no-sync python scripts/qualify_meshnavo.py -o qualification
 
 The solves run on this machine, one core each. Writes report.json (inputs, versions, mesh and result
-numbers, limits), and per solve the deck, the logs and the time history. Gmsh is the comparison, not the
+numbers, limits), and per solve the deck, the logs and the time history; --compare judges such results
+again without solving. Gmsh is the comparison, not the
 truth: neither mesher's 5 mm result is converged, and no result was compared with a test.
 """
 
@@ -72,7 +73,10 @@ MESH_ONLY: list[tuple[dict, float]] = [
 ]
 LIMITS = {
     "mesh": {"aspect_max": 10.5, "angle_min": 40.0, "angle_max": 140.0},  # MeshNavo, every case
-    # largest difference of MeshNavo from Gmsh, percent, by element size
+    # largest difference of MeshNavo from Gmsh, percent, by element size. The peak is that of the first
+    # 90 % of the crush: a peak at the very end, when the last folds close just before the impactor stops,
+    # changes with any detail of the mesh (bead-xy: 129 kN with Gmsh 4.15.2, 161 kN with 5.0.0). The
+    # peak of the whole run, the KPI, is reported too, without a limit
     "crush_pct": {"5": 10.0, "3": 5.0, "2": 5.0}, "mean_force_pct": {"5": 10.0, "3": 5.0, "2": 5.0},
     "peak_force_pct": {"5": 15.0, "3": 5.0, "2": 5.0},
     "energy_balance_error_pct": 2.0,  # of a solve, absolute
@@ -153,7 +157,7 @@ def build(case: Path, params: dict, size: float, mesher: str) -> tuple[dict, lis
     numbers, problems = mesh_checks(mesh, p, size)
     write_deck(case, "CRASHBOX", mesh, p.thickness, load=LOAD, run=RUN)
     deck = hashlib.sha256((case / "CRASHBOX_0000.rad").read_bytes()).hexdigest()
-    return {"mesher": info["mesher_versions"], "mesh_seconds": round(seconds, 3), "deck_sha256": deck, **numbers}, problems
+    return {"mesher_versions": info["mesher_versions"], "mesh_seconds": round(seconds, 3), "deck_sha256": deck, **numbers}, problems
 
 
 def solve(case: Path) -> tuple[dict, list[str]]:
@@ -180,13 +184,21 @@ def solve(case: Path) -> tuple[dict, list[str]]:
     return out, problems
 
 
+def loading(case: Path) -> tuple[np.ndarray, np.ndarray]:
+    """Travel and force up to the largest travel."""
+    c = crash_arrays((case / "CRASHBOXT01.csv").read_text(), LOAD.mass_kg, LOAD.velocity_ms)
+    end = int(np.argmax(c["displacement_mm"])) + 1
+    return c["displacement_mm"][:end], c["force_kN"][:end]
+
+
+def main_peak(case: Path) -> float:
+    x, f = loading(case)
+    return round(float(f[x <= 0.9 * x[-1]].max()), 2)
+
+
 def curve_difference(a: Path, b: Path) -> float:
     """Mean difference of the force over the travel, percent of the mean force (up to the smaller crush)."""
-    curves = []
-    for case in (a, b):
-        c = crash_arrays((case / "CRASHBOXT01.csv").read_text(), LOAD.mass_kg, LOAD.velocity_ms)
-        end = int(np.argmax(c["displacement_mm"])) + 1
-        curves.append((c["displacement_mm"][:end], c["force_kN"][:end]))
+    curves = [loading(a), loading(b)]
     x = np.linspace(LOAD.gap_mm, min(c[0][-1] for c in curves), 500)
     fa, fb = (np.interp(x, *c) for c in curves)
     return float(100 * np.abs(fb - fa).mean() / fa.mean())
@@ -197,13 +209,59 @@ def spearman(a: list[float], b: list[float]) -> float:
     return float(np.corrcoef(*ranks)[0, 1])
 
 
+def compare(out: Path, report: dict, note) -> None:
+    """MeshNavo against Gmsh for the solves of the report that are sound."""
+    results = {(r["name"], r["size"], r["mesher"]): r for r in report["solves"] if not r["problems"]}
+    cases = {k: out / f"{k[0]}-{k[1]:g}-{k[2]}" for k in results}
+    for k, r in results.items():
+        r["main_peak_force_kN"] = main_peak(cases[k])
+    both = [(n, s) for n, s, m in results if m == "gmsh" and (n, s, "meshnavo") in results]
+    keys = {"crush_pct": "max_crush_mm", "peak_force_pct": "main_peak_force_kN", "mean_force_pct": "mean_force_kN"}
+    for name, size in both:
+        g, n = (results[name, size, m] for m in MESHERS)
+        diff = {k: round(100 * (n[v] / g[v] - 1), 2) for k, v in keys.items()}
+        whole = round(100 * (n["peak_force_kN"] / g["peak_force_kN"] - 1), 2)
+        curve = curve_difference(*(cases[name, size, m] for m in MESHERS))
+        report["comparison"].append({"name": name, "size": size, **diff, "whole_run_peak_pct": whole,
+                                     "curve_pct": round(curve, 2)})
+        note(f"{name} at {size:g} mm, MeshNavo to Gmsh: {diff}, peak of the whole run {whole}, force curve {curve:.1f} %",
+             [f"{k} {d} over {LIMITS[k][f'{size:g}']}" for k, d in diff.items() if abs(d) > LIMITS[k][f"{size:g}"]])
+    for size in (5.0, 3.0):
+        names = [n for n, s in both if s == size]
+        if len(names) < 5:
+            continue
+        for v in (*keys.values(), "peak_force_kN"):
+            rho = spearman(*([results[n, size, m][v] for n in names] for m in MESHERS))
+            report.setdefault("rank_correlation", {}).setdefault(f"{size:g}", {})[v] = round(rho, 3)
+            limit = LIMITS["rank_correlation"] if v != "peak_force_kN" else None
+            note(f"order of {len(names)} designs by {v} at {size:g} mm: rank correlation {rho:.3f}",
+                 [f"below {limit}"] if limit and rho < limit else [])
+        # the designs no other beats in both, crush and peak force: recorded, without a limit
+        report.setdefault("pareto", {})[f"{size:g}"] = {m: [n for n in names if not any(
+            all(results[o, size, m][v] < results[n, size, m][v] for v in ("max_crush_mm", "peak_force_kN"))
+            for o in names)] for m in MESHERS}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-o", "--out", type=Path, default=Path("qualification"))
     ap.add_argument("--jobs", type=int, default=os.cpu_count(), help="solves at once")
     ap.add_argument("--mesh-only", action="store_true")
     ap.add_argument("--refine-all", action="store_true", help="solve every design at 3 mm too, and the refined ones at 2 mm (over an hour)")
+    ap.add_argument("--compare", action="store_true", help="only judge the solves in the output directory again")
     a = ap.parse_args()
+    if a.compare:
+        report = json.loads((a.out / "report.json").read_text())
+        failed = [f"{r['name']}-{r['size']:g}-{r['mesher']}: {p}" for r in report["solves"] for p in r["problems"]]
+        report |= {"limits": LIMITS, "comparison": [], "failed": failed}
+
+        def show(what: str, problems: list[str]) -> None:
+            print(("FAIL  " if problems else "ok    ") + what + "".join(f"\n      {p}" for p in problems))
+            failed.extend(f"{what}: {p}" for p in problems)
+
+        compare(a.out, report, show)
+        (a.out / "report.json").write_text(json.dumps(report, indent=1, default=float))
+        sys.exit(bool(failed))
     if a.out.exists():
         shutil.rmtree(a.out) if (a.out / "report.json").exists() else sys.exit(f"{a.out} exists")
     a.out.mkdir(parents=True)
@@ -261,28 +319,7 @@ def main() -> None:
                  f"mean {out.get('mean_force_kN')} kN, {out['seconds']} s", problems)
             if not problems:
                 results[name, size, m] = out
-    keys = {"crush_pct": "max_crush_mm", "peak_force_pct": "peak_force_kN", "mean_force_pct": "mean_force_kN"}
-    both = [(n, s) for n, _, s in solves if all((n, s, m) in results for m in MESHERS)]
-    for name, size in both:
-        g, n = (results[name, size, m] for m in MESHERS)
-        diff = {k: round(100 * (n[v] / g[v] - 1), 2) for k, v in keys.items()}
-        curve = curve_difference(*(a.out / f"{name}-{size:g}-{m}" for m in MESHERS))
-        report["comparison"].append({"name": name, "size": size, **diff, "curve_pct": round(curve, 2)})
-        note(f"{name} at {size:g} mm, MeshNavo to Gmsh: {diff}, force curve {curve:.1f} %",
-             [f"{k} {d} over {LIMITS[k][f'{size:g}']}" for k, d in diff.items() if abs(d) > LIMITS[k][f"{size:g}"]])
-    for size in (5.0, 3.0):
-        names = [n for n, s in both if s == size]
-        if len(names) < 5:
-            continue
-        for v in keys.values():
-            rho = spearman(*([results[n, size, m][v] for n in names] for m in MESHERS))
-            report.setdefault("rank_correlation", {}).setdefault(f"{size:g}", {})[v] = round(rho, 3)
-            note(f"order of {len(names)} designs by {v} at {size:g} mm: rank correlation {rho:.3f}",
-                 [f"below {LIMITS['rank_correlation']}"] if rho < LIMITS["rank_correlation"] else [])
-        # the designs no other beats in both, crush and peak force: recorded, without a limit
-        report.setdefault("pareto", {})[f"{size:g}"] = {m: [n for n in names if not any(
-            all(results[o, size, m][v] < results[n, size, m][v] for v in ("max_crush_mm", "peak_force_kN"))
-            for o in names)] for m in MESHERS}
+    compare(a.out, report, note)
     finish()
     print(f"{len(failed)} failed; {a.out / 'report.json'}")
     sys.exit(bool(failed))

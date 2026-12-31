@@ -45,6 +45,32 @@ jobs:
           SIMKIVO_REQUIRE_MESHNAVO: "1"  # fail instead of skipping the MeshNavo tests
         run: uv run --group meshnavo pytest -q
 
+  python-without-meshnavo:
+    name: Python without MeshNavo (default install)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System libraries for Gmsh and VTK
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            libglu1-mesa libgl1 libxrender1 libxcursor1 libxft2 libxinerama1 libxext6 libgomp1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked
+      - name: MeshNavo is not installed
+        run: |
+          uv run python -c "import importlib.util as u, sys; sys.exit(u.find_spec('meshnavo') is not None)"
+      - name: Tests of the parts that know the mesher
+        run: |
+          uv run pytest -q packages/simkivo-model services/api/tests/test_result_cache.py \
+            services/api/tests/test_autosim_export.py services/api/tests/test_programs.py
+
   dashboard:
     # name kept: it is a required status check in the main ruleset (the job also runs the e2e tests)
     name: Dashboard (types + build)

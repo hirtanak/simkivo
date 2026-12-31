@@ -1,7 +1,10 @@
 """Choosing the shell mesher; runs without the optional MeshNavo."""
 
 import json
+import os
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -52,3 +55,43 @@ def test_versions_that_decide_the_mesh(monkeypatch):
     assert meshers.mesher_versions("meshnavo") == {"gmsh": "5.0.0", "meshnavo": "0.5.0"}
     with_versions(monkeypatch, gmsh="5.0.0")
     assert meshers.mesher_versions("meshnavo") == {"gmsh": "5.0.0", "meshnavo": None}
+
+
+def test_gmsh_after_cadquery_is_an_error_on_macos(monkeypatch):
+    monkeypatch.setitem(sys.modules, "OCP", object())  # CadQuery's CAD kernel
+    monkeypatch.delitem(sys.modules, "gmsh", raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    with pytest.raises(RuntimeError, match="new process"):
+        meshers.load_mesher("gmsh")
+    monkeypatch.setitem(sys.modules, "gmsh", object())
+    meshers.load_mesher("gmsh")  # already loaded: any order will do
+
+
+BUILD = """
+import sys
+if {block!r}:
+    sys.modules[{block!r}] = None  # importing it raises ImportError
+from simkivo_model.cli import main
+assert not {{"gmsh", "meshnavo", "cadquery"}} & {{m for m in sys.modules if sys.modules[m]}}
+main(["crashbox", "-o", sys.argv[1], "--size", "15", "--mesher", {mesher!r}])
+"""
+
+
+def build_without(block: str, mesher: str, out: Path) -> dict:
+    """A crash box built in a fresh interpreter that cannot import the package `block`."""
+    r = subprocess.run([sys.executable, "-c", BUILD.format(block=block, mesher=mesher), str(out)],
+                       capture_output=True, text=True, timeout=120, check=False)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_the_gmsh_case_does_not_load_meshnavo(tmp_path):
+    assert build_without("meshnavo", "gmsh", tmp_path)["mesher"] == "gmsh"
+
+
+@pytest.mark.skipif(meshers._installed("meshnavo") is None and not os.environ.get("SIMKIVO_REQUIRE_MESHNAVO"),
+                    reason="optional: uv sync --group meshnavo")
+def test_the_meshnavo_case_does_not_load_gmsh(tmp_path):
+    info = build_without("gmsh", "meshnavo", tmp_path)
+    assert info["mesher"] == "meshnavo" and info["mesh"]["elements"] == 256
+    assert (tmp_path / "CRASHBOX_0000.rad").exists()

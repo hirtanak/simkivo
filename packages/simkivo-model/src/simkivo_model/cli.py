@@ -16,8 +16,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from .mesh import mesh_shell  # noqa: F401  (Gmsh must be loaded before CadQuery, see mesh.py)
-from .meshers import mesh_step_shell
+from .meshers import load_mesher, mesh_step_shell
 from .opencourant_deck import ImpactLoad, RunControl, write_deck
 from .openfoam_case import ExternalAeroSetup, write_case
 from .products import (
@@ -65,6 +64,7 @@ def build_crashbox(out: Path, params: dict, size: float, load: dict, run: dict,
                    mesher: str = "gmsh") -> dict:
     p = crashbox.CrashBoxParams.model_validate(params)
     out.mkdir(parents=True, exist_ok=True)
+    load_mesher(mesher)  # before CadQuery, which the export loads
     crashbox.export(p, str(out / "midsurface.step"))
     mesh, mesh_info = mesh_step_shell(out / "midsurface.step", size, mesher)
     starter, engine = write_deck(out, "CRASHBOX", mesh, p.thickness,

@@ -1,17 +1,18 @@
 """The choice of the shell mesher: Gmsh (default) or MeshNavo (optional extra `meshnavo`).
 
-Importing this module loads neither of them.
+Importing this module loads neither of them, and a case loads only the one it uses.
 """
 
 from __future__ import annotations
 
 import re
+import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from .mesh import ShellMesh
+    from .shell_mesh import ShellMesh
 
 Mesher = Literal["gmsh", "meshnavo"]
 MESHNAVO_VERSIONS = ">=0.5.0,<0.6"  # as in pyproject.toml
@@ -44,14 +45,31 @@ def require_meshnavo() -> str:
     return found
 
 
-def mesh_step_shell(step_path: str | Path, size: float, mesher: str = "gmsh") -> tuple[ShellMesh, dict[str, Any]]:
-    """Mesh a STEP mid-surface with elements of about `size` mm -> (mesh, facts for the build info)."""
-    from .mesh import ShellMesh, mesh_shell
-
+def load_mesher(mesher: str) -> None:
+    """Call before CadQuery is loaded: Gmsh 5.0.0 crashes on macOS when CadQuery came first (see
+    mesh.py). There that order is an error here instead of a crash, e.g. for a Gmsh case after a
+    MeshNavo case in one process. ValueError when MeshNavo is chosen but missing or not supported."""
     if mesher == "gmsh":
-        mesh, info = mesh_shell(step_path, size), {}
+        if sys.platform == "darwin" and "OCP" in sys.modules and "gmsh" not in sys.modules:
+            raise RuntimeError("Gmsh must be loaded before CadQuery on macOS: build this case in a new process, "
+                               "or import simkivo_model.mesh first")
+        from . import mesh  # noqa: F401
     elif mesher == "meshnavo":
         require_meshnavo()
+    else:
+        raise ValueError(f"unknown mesher {mesher!r} (gmsh or meshnavo)")
+
+
+def mesh_step_shell(step_path: str | Path, size: float, mesher: str = "gmsh") -> tuple[ShellMesh, dict[str, Any]]:
+    """Mesh a STEP mid-surface with elements of about `size` mm -> (mesh, facts for the build info)."""
+    from .shell_mesh import ShellMesh
+
+    load_mesher(mesher)
+    if mesher == "gmsh":
+        from .mesh import mesh_shell
+
+        mesh, info = mesh_shell(step_path, size), {}
+    else:
         from .step_shell import read_step_shell
 
         s = read_step_shell(step_path, size)
@@ -59,6 +77,4 @@ def mesh_step_shell(step_path: str | Path, size: float, mesher: str = "gmsh") ->
         info = {"step_shell": {"faces": s.faces, "shared_edges": s.shared_edges,
                                "boundary_segments": s.boundary_segments, "area_mm2": s.area_mm2,
                                "levels": s.levels}}
-    else:
-        raise ValueError(f"unknown mesher {mesher!r} (gmsh or meshnavo)")
     return mesh, {"mesher": mesher, "mesher_versions": mesher_versions(mesher), **info}

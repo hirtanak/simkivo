@@ -7,9 +7,12 @@ property, not geometry. Units: mm. The tube axis is +Z, base at z=0.
 from __future__ import annotations
 
 import itertools
+from typing import TYPE_CHECKING
 
-import cadquery as cq
 from pydantic import BaseModel, Field, model_validator
+
+if TYPE_CHECKING:
+    import cadquery as cq  # loaded where it is used: after Gmsh, see mesh.py
 
 
 class Bead(BaseModel):
@@ -42,6 +45,8 @@ class CrashBoxParams(BaseModel):
 
 
 def _section(p: CrashBoxParams, z: float, bead: Bead | None) -> cq.Wire:
+    import cadquery as cq
+
     w, d = p.width / 2, p.depth / 2
     if bead is not None:
         if "x" in bead.faces:
@@ -63,6 +68,8 @@ def stations(p: CrashBoxParams) -> list[tuple[float, Bead | None]]:
 
 def midsurface(p: CrashBoxParams) -> cq.Shell:
     """Open tube mid-surface as one shell (faces share edges -> conformal mesh)."""
+    import cadquery as cq
+
     wires = [_section(p, z, b) for z, b in stations(p)]
     solid = cq.Solid.makeLoft(wires, ruled=True)
     eps = 1e-6
@@ -74,6 +81,8 @@ def midsurface(p: CrashBoxParams) -> cq.Shell:
 
 
 def export(p: CrashBoxParams, step_path: str) -> cq.Shell:
+    import cadquery as cq
+
     shell = midsurface(p)
     cq.exporters.export(cq.Workplane().add(shell), step_path)
     return shell

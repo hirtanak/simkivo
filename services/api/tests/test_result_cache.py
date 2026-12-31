@@ -1,10 +1,22 @@
 """Identical cases reuse an earlier run's result instead of being computed again (opt-in)."""
 
 import json
+import time
 
 from conftest import FIXTURES, wait_state
 
 DONE = {"COMPLETED", "FAILED", "ERROR"}
+
+
+def stored(cache, n=1, timeout=20):
+    """The n entries of the cache: a result is stored just after its run shows the final state."""
+    deadline = time.time() + timeout
+    while True:
+        entries = [p for p in cache.iterdir() if not p.name.startswith(".")]  # .tmp-*: being written
+        if len(entries) >= n or time.time() > deadline:
+            assert len(entries) == n
+            return entries
+        time.sleep(0.05)
 
 
 def test_off_by_default(make_client, monkeypatch):
@@ -22,8 +34,8 @@ def test_identical_cases_reuse_the_result(make_client, monkeypatch, tmp_path):
         body = {"product": "crashbox", "cluster": "dev", "params": {"thickness": 1.8}}
         first = wait_state(client, client.post("/api/runs", json=body | {"label": "a"}).json()["id"], DONE)
         assert first["state"] == "COMPLETED" and len(fake.submitted) == 1
-        stored = list(cache.iterdir())
-        assert len(stored) == 1 and json.loads((stored[0] / "meta.json").read_text())["run_id"] == first["id"]
+        [entry] = stored(cache)
+        assert json.loads((entry / "meta.json").read_text())["run_id"] == first["id"]
 
         second = wait_state(client, client.post("/api/runs", json=body | {"label": "b"}).json()["id"], DONE)
         assert len(fake.submitted) == 1  # not computed again
@@ -46,7 +58,7 @@ def test_identical_cases_reuse_the_result(make_client, monkeypatch, tmp_path):
         runs = [wait_state(client, r["id"], DONE) for r in trial["runs"]]
         reused = [r for r in runs if "_reused_from" in r["kpis"]]
         assert len(reused) == 1 and reused[0]["params"]["thickness"] == 1.8
-        assert len(fake.submitted) == 3 and len(list(cache.iterdir())) == 3
+        assert len(fake.submitted) == 3 and len(stored(cache, 3)) == 3
 
 
 def test_earlier_runs_can_be_imported(make_client, monkeypatch, tmp_path):
@@ -78,7 +90,7 @@ def test_rekey_after_a_model_change(make_client, monkeypatch, tmp_path):
     client, fake = make_client(FIXTURES / "crashbox")
     with client:
         wait_state(client, client.post("/api/runs", json={"product": "crashbox", "cluster": "dev"}).json()["id"], DONE)
-        old = {p.name for p in cache_dir.iterdir()}
+        old = {p.name for p in stored(cache_dir)}
         result_cache.code_fingerprint.cache_clear()
         monkeypatch.setattr(result_cache, "code_fingerprint", lambda: "changed-model-code")
         moved = result_cache.ResultCache(cache_dir).rekey()
@@ -120,7 +132,7 @@ def test_rekey_with_mesher_versions(make_client, monkeypatch, tmp_path):
     body = {"product": "crashbox", "cluster": "dev"}
     with client:
         first = wait_state(client, client.post("/api/runs", json=body).json()["id"], DONE)
-        entry = next(cache_dir.iterdir())
+        [entry] = stored(cache_dir)
         meta = json.loads((entry / "meta.json").read_text())
         assert meta["mesher_versions"] == {"gmsh": "5.0.0"}
         # as an older Simkivo stored it: another key, no versions, no mesher option

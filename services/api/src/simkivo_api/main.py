@@ -1329,7 +1329,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         svc = _studies(request)
         plan = _study_call(svc.plan, user, study_id, body.kind,
                            {**body.spec, "include_baseline": body.include_baseline},
-                           body.parent_trial_id)
+                           body.parent_trial_id, body.options)
         if body.cluster in request.app.state.config.clusters:
             plan["estimate"] = svc.check_budget(
                 user, svc.get(user, study_id), body.cluster, body.ntasks,

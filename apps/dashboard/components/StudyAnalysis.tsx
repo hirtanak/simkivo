@@ -19,12 +19,14 @@ const GROUPS: ScatterGroup[] = [
 /** Scatter / Pareto, sensitivity and ranking for a set of runs of one product.
  *  `objectives` (most important first) set the initial axes and ranking; with `constraints`
  *  only the designs that meet them can be best or Pareto-optimal. */
-export default function StudyAnalysis({ product, runs, baselineId, objectives, constraints = [], trialLabel }: {
+export default function StudyAnalysis({ product, runs, baselineId, objectives, constraints = [], conditions = [], trialLabel }: {
   product: Product;
   runs: Run[];
   baselineId: string | null;
   objectives: string[];
   constraints?: Constraint[];
+  /** runs computed under different conditions: only those of one are compared at a time */
+  conditions?: { label: string; run_ids: string[] }[];
   /** short trial name per run (e.g. "T2"), shown in the ranking */
   trialLabel?: (r: Run) => string | undefined;
 }) {
@@ -38,13 +40,22 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
   const [xKey, setXKey] = useState(first);
   const [yKey, setYKey] = useState(second);
   const [rankKey, setRankKey] = useState(first);
+  const [condition, setCondition] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
 
   const isBaseline = (r: Run) => (baselineId ? r.id === baselineId
     : r.params?.stock === true || /\bbaseline\b/i.test(r.label));
   const completed = runs.filter((r) => r.state === "COMPLETED");
-  const done = completed.filter((r) => comparable(r, product));
-  const unranked = completed.length - done.length;
+  const valid = completed.filter((r) => comparable(r, product));
+  const unranked = completed.length - valid.length;
+  // as in the API: the condition most designs in view were computed under, unless one is chosen
+  const inView = conditions.map((c) => {
+    const ids = new Set(c.run_ids);
+    return { label: c.label, ids, n: valid.filter((r) => ids.has(r.id) && !isBaseline(r)).length };
+  }).filter((c) => c.n > 0).sort((a, b) => b.n - a.n);
+  const group = inView.length > 1 ? inView.find((c) => c.label === condition) ?? inView[0] : null;
+  const known = new Set(conditions.flatMap((c) => c.run_ids));
+  const done = valid.filter((r) => !group || group.ids.has(r.id) || (isBaseline(r) && !known.has(r.id)));
   const pending = runs.filter((r) => !TERMINAL.includes(r.state));
   const failed = runs.filter((r) => TERMINAL.includes(r.state) && r.state !== "COMPLETED");
   const numericParams = Object.entries(product.params_schema.properties ?? {})
@@ -104,6 +115,15 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
           Compare selected {selected.length ? `(${selected.length})` : ""}
         </button>
       </div>
+
+      {group && (
+        <label className="row secondary" style={{ gap: 6 }}>Computed with
+          <select value={group.label} onChange={(e) => setCondition(e.target.value)} aria-label="Conditions">
+            {inView.map((c) => <option key={c.label} value={c.label}>{c.label} ({c.n})</option>)}
+          </select>
+          <span className="muted" style={{ fontSize: 12 }}>Runs under other conditions are not compared with these.</span>
+        </label>
+      )}
 
       {best && (
         <div className="tiles">

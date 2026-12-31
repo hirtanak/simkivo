@@ -13,6 +13,7 @@ interface Plan {
   spec: { ranges?: Record<string, [number, number]>; elite_run_ids?: string[];
           predictions?: Predictions; objectives?: string[]; training_runs?: number };
   estimate?: Estimate;
+  options?: Record<string, unknown>;
 }
 
 const bound = (s: JsonSchema, k: "min" | "max"): number | undefined =>
@@ -154,7 +155,8 @@ export default function TrialForm({ study, product, trials, runs, parentId, pres
       )}
       {kind === "suggest" && (
         <p className="secondary" style={{ margin: 0, fontSize: 13 }}>
-          A Gaussian-process model of all completed runs in this study proposes the designs most likely to
+          A Gaussian-process model of the study&apos;s completed runs (those under the most frequent load and mesh, which the
+          new runs get too) proposes the designs most likely to
           improve the objectives (expected improvement; with several objectives, each design aims at a different
           part of the Pareto front). Ranges: those of the study&apos;s trials. The preview shows the model&apos;s
           predictions, not results.

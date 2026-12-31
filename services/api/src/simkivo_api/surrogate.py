@@ -35,9 +35,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from scipy.stats import norm
 from sqlalchemy import select
 
 from .analysis import _num
+from .conditions import describe
 from .db import Database, Run, Study, Surrogate
 from .products import PRODUCTS
 from .suggest import GP, MIN_GAP
@@ -453,6 +455,17 @@ class Surrogates:
             log.warning("surrogate %s failed: %s", sid, e)
             self._update(sid, status="failed", error=str(e)[:2000], finished_at=_now())
 
+    def training_runs(self, sg: Surrogate) -> list[Run]:
+        """The runs it learnt from that still exist, oldest first."""
+        runs = [r for i in sg.training_run_ids if (r := self.db.get(i)) is not None]
+        return sorted(runs, key=lambda r: r.created_at)
+
+    def screen_objectives(self, st: Study, sg: Surrogate) -> list[str]:
+        """What designs are picked by: the study's objectives where the model knows them all, else
+        those it was trained for."""
+        objs = self.studies.objectives(st)
+        return objs if objs and all(o in sg.outputs for o in objs) else list(sg.objectives)
+
     # use ------------------------------------------------------------------------------------
 
     def model(self, sg: Surrogate) -> GPModel | NNModel:
@@ -502,7 +515,9 @@ class Surrogates:
     def screen(self, user: str, study_id: str, sid: str, n: int = 20000, seed: int = 1, top: int = 10,
                valid: Callable[[dict], bool] | None = None) -> dict:
         """Predict n random designs inside the trained ranges and pick the best `top` (spread along
-        the predicted Pareto front for two objectives; not closer than MIN_GAP to each other)."""
+        the predicted Pareto front for two objectives; not closer than MIN_GAP to each other), by
+        the study's objectives and among designs that probably (feasible_p >= 0.5) meet its
+        constraints; while none does, those that come closest to it."""
         sg = self.get(user, study_id, sid)
         if not 1 <= n <= MAX_SCREEN:
             raise ValueError(f"n must be between 1 and {MAX_SCREEN}")
@@ -515,20 +530,34 @@ class Surrogates:
         mean, sd = model.predict(xs)
         ms = (time.perf_counter() - t0) * 1000
         novelty, extra = trust(xs, self._x_train(sg))
-        better = PRODUCTS[self.studies.get(user, study_id).product].better
-        objs = sg.objectives  # none: nothing to pick, but the sample and sensitivities still help
+        st = self.studies.get(user, study_id)
+        better = PRODUCTS[st.product].better
+        cons = self.studies.constraints(st)
+        known = [c for c in cons if c["kpi"] in sg.outputs]
+        prob = np.ones(n)  # that every known constraint holds, taken as independent
+        broken = np.zeros(n)  # how far the prediction is outside them (shares of the limits)
+        for c in known:
+            j = sg.outputs.index(c["kpi"])
+            margin = (c["value"] - mean[:, j]) * (1.0 if c["op"] == "<=" else -1.0)
+            prob *= np.where(sd[:, j] > 0, norm.cdf(margin / np.where(sd[:, j] > 0, sd[:, j], 1.0)), margin >= 0)
+            broken += np.maximum(-margin, 0) / (abs(c["value"]) or 1.0)
+        ok = prob >= 0.5
+        objs = self.screen_objectives(st, sg)  # none: nothing to pick, but the sample and sensitivities still help
         f = mean[:, [sg.outputs.index(o) for o in objs]] * np.array(
             [1.0 if better[o] == "lower" else -1.0 for o in objs])  # minimised
-        if len(objs) == 2:
-            front = pareto_front(f)
+        among = np.flatnonzero(ok)
+        if objs and not len(among):
+            front, order = [], list(np.argsort(broken, kind="stable"))
+        elif len(objs) == 2:
+            front = [int(among[i]) for i in pareto_front(f[among])]
             # evenly along the front first; denser points of it, then the rest, stand in for
             # designs that are invalid or too close to one already chosen
             order = list(dict.fromkeys(front[round(i)] for k in (top, 4 * top)
                                        for i in np.linspace(0, len(front) - 1, min(len(front), k))))
             seen = set(order)
-            order += [i for i in np.argsort(f[:, 0]) if i not in seen]
+            order += [i for i in among[np.argsort(f[among, 0])] if i not in seen]
         else:
-            front, order = [], list(np.argsort(f[:, 0])) if objs else []
+            front, order = [], list(among[np.argsort(f[among, 0])]) if objs else []
         lo = np.array([sg.ranges[k][0] for k in sg.inputs])
         span = np.array([sg.ranges[k][1] - sg.ranges[k][0] for k in sg.inputs])
 
@@ -548,10 +577,17 @@ class Surrogates:
         pick = rng.choice(n, min(n, SAMPLE), replace=False)
         return {
             "surrogate_id": sg.id, "n": n, "predict_ms": round(ms, 1), "objectives": objs,
+            # set when the model lacks one of the study's objectives (train again to use them)
+            "study_objectives": want if (want := self.studies.objectives(st)) != objs else None,
+            "constraints": known, "unchecked_constraints": [c for c in cons if c not in known],
+            "feasible_designs": len(among) if known else None,
+            "training_conditions": [{"label": c["label"], "runs": len(c["run_ids"])}
+                                    for c in describe(self.training_runs(sg))],
             "inputs": sg.inputs, "outputs": sg.outputs,
             "designs": [{"params": params(i),
                          "pred": {k: [float(mean[i, j]), float(sd[i, j])] for j, k in enumerate(sg.outputs)},
-                         "novelty": round(float(novelty[i]), 3), "extrapolated": bool(extra[i])}
+                         "novelty": round(float(novelty[i]), 3), "extrapolated": bool(extra[i]),
+                         **({"feasible_p": round(float(prob[i]), 3)} if known else {})}
                         for i in chosen],
             "front_size": len(front),
             "sample": {"params": np.round(lo + xs[pick] * span, 6).tolist(),

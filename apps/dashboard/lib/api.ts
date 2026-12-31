@@ -449,6 +449,8 @@ export interface Study extends RunCounts {
   /** detail only */
   trials?: Trial[];
   unassigned_runs?: number;
+  /** runs computed under different conditions (load, mesh), most runs first; [] when all share one */
+  conditions?: { label: string; run_ids: string[] }[];
 }
 
 /** Cross-validated accuracy of one KPI: r2 (1 = perfect), mean absolute error in % of the mean. */
@@ -519,6 +521,8 @@ export interface Verification {
 export interface Prediction {
   params: Record<string, number>; pred: Record<string, [number, number]>; novelty: number;
   extrapolated: boolean;
+  /** predicted probability that the design meets the study's constraints */
+  feasible_p?: number;
 }
 
 export interface Screen {
@@ -526,6 +530,14 @@ export interface Screen {
   outputs: string[]; designs: Prediction[]; front_size: number;
   sample: { params: number[][]; outputs: number[][] };
   sensitivity: Record<string, Record<string, number>>;
+  /** the study's objectives, when the model lacks one of them (else null: they were used) */
+  study_objectives: string[] | null;
+  /** the study's constraints the model can predict, and those it cannot */
+  constraints: Constraint[]; unchecked_constraints: Constraint[];
+  /** how many screened designs probably meet them; null without constraints */
+  feasible_designs: number | null;
+  /** more than one: the training runs mix conditions */
+  training_conditions: { label: string; runs: number }[];
 }
 
 /** A chat kept live through the shared event stream. */

@@ -7,6 +7,7 @@ import TrialForm from "@/components/TrialForm";
 import { api, type Prediction, type Product, type Run, type Screen, type Study, type Surrogate, type Trial } from "@/lib/api";
 import { pollWhileVisible } from "@/lib/events";
 import { ago, fmt, kpiLabel } from "@/lib/format";
+import { constraintText } from "@/lib/study";
 
 const KIND_LABEL = { gp: "Gaussian process", nn: "Neural-network ensemble",
   "field-pod": "Surface field: POD + GP", "field-nn": "Surface field: neural (GPU)" } as const;
@@ -283,7 +284,14 @@ function ScreenCard({ sg, base, study, product, runs, trials, canEdit, onTrial }
             {res.n.toLocaleString()} random designs inside the trained ranges predicted in {fmt(res.predict_ms)} ms
             {objs.length === 2 ? ` · ${res.front_size.toLocaleString()} on the predicted Pareto front` : ""}.
             Designs far from the training runs are left out.
+            {res.feasible_designs != null && ` ${res.feasible_designs.toLocaleString()} probably meet ${res.constraints.map(constraintText).join(", ")}${res.feasible_designs === 0 ? ": the closest are shown" : "; the best are picked among them"}.`}
           </span>
+          {res.unchecked_constraints.length > 0 && (
+            <p className="error" style={{ margin: 0 }}>The model does not predict {res.unchecked_constraints.map((c) => c.kpi).join(", ")}: {res.unchecked_constraints.map(constraintText).join(", ")} is not checked. Train a new surrogate.</p>)}
+          {res.study_objectives && (
+            <p className="error" style={{ margin: 0 }}>Picked by the objectives the model was trained for ({objs.map((o) => kpiLabel(o)).join(", ")}), not the study&apos;s ({res.study_objectives.map((o) => kpiLabel(o)).join(", ")}). Train a new surrogate.</p>)}
+          {res.training_conditions.length > 1 && (
+            <p className="error" style={{ margin: 0 }}>Trained on runs under different conditions ({res.training_conditions.map((c) => `${c.runs} with ${c.label}`).join("; ")}). Train a new surrogate.</p>)}
           {axes && <ScatterChart title="Predicted designs" xLabel={axes[0]} yLabel={axes[2]} points={points} groups={groups} height={320} />}
           <div className="stack" style={{ gap: 4 }}>
             <span className="secondary" style={{ fontSize: 13 }}>Sensitivity (share of the predicted variation each parameter explains)</span>
@@ -305,7 +313,8 @@ function ScreenCard({ sg, base, study, product, runs, trials, canEdit, onTrial }
             <div className="table-wrap">
               <table className="data">
                 <thead><tr><th /><th>#</th>{res.inputs.map((k) => <th key={k} className="num">{k}</th>)}
-                  {(objs.length ? objs : res.outputs.slice(0, 2)).map((o) => <th key={o} className="num" title="mean ± standard deviation">{kpiLabel(o)} (predicted)</th>)}</tr></thead>
+                  {(objs.length ? objs : res.outputs.slice(0, 2)).map((o) => <th key={o} className="num" title="mean ± standard deviation">{kpiLabel(o)} (predicted)</th>)}
+                  {res.feasible_designs != null && <th className="num" title="predicted probability that the design meets the study's constraints">P(meets constraints)</th>}</tr></thead>
                 <tbody>
                   {res.designs.map((d, i) => (
                     <tr key={i}>
@@ -314,6 +323,7 @@ function ScreenCard({ sg, base, study, product, runs, trials, canEdit, onTrial }
                       <td>S{i + 1}</td>
                       {res.inputs.map((k) => <td key={k} className="num">{fmt(d.params[k])}</td>)}
                       {(objs.length ? objs : res.outputs.slice(0, 2)).map((o) => <td key={o} className="num">{fmt(d.pred[o][0])} ± {fmt(d.pred[o][1])}</td>)}
+                      {res.feasible_designs != null && <td className="num">{Math.round((d.feasible_p ?? 0) * 100)} %</td>}
                     </tr>
                   ))}
                 </tbody>

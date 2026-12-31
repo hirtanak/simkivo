@@ -39,6 +39,7 @@ from sqlalchemy import or_, select, update
 
 from . import suggest as suggest_mod
 from .analysis import OPS, constraint_margin, feasible, objective_value, pareto, rank, violations
+from .conditions import condition_key, describe, labels, main_group
 from .db import ChatSession, Database, Run, Study, StudyMember, Trial
 from .placement import is_auto
 from .products import PRODUCTS
@@ -529,10 +530,11 @@ class Studies:
         """Designs a refinement centres on: for two objectives the Pareto front (if it has at
         least two designs), else the ranking of the first objective; at most top_k, best first
         objective first (a front spanning the whole parent range would not narrow anything).
-        With constraints: the feasible designs; while none is feasible, the least violating."""
+        Only designs computed under the same conditions (the most
+        frequent ones). With constraints: the feasible designs; while none is feasible, the least violating."""
         better = PRODUCTS[study.product].better
         objs = self.objectives(study)
-        done = [r for r in runs if comparable(r) and r.id != study.baseline_run_id]
+        done = main_group(r for r in runs if comparable(r) and r.id != study.baseline_run_id)
         if cons := self.constraints(study):
             ok = [r for r in done if feasible(r.kpis, cons)]
             if not ok:
@@ -547,13 +549,17 @@ class Studies:
         return [done[i] for i in rank([r.kpis for r in done], objs[0], better[objs[0]])][:top_k]
 
     def plan(self, owner: str, study_id: str, kind: str, spec: dict,
-             parent_trial_id: str | None = None) -> dict:
-        """What a trial would submit: {"designs": [patch, ...], "spec": completed spec}."""
+             parent_trial_id: str | None = None, options: dict | None = None) -> dict:
+        """What a trial would submit: {"designs": [patch, ...], "spec": completed spec, "options":
+        options to run them with}. A trial that learns from earlier runs (refine, suggest,
+        surrogate) and gives neither options nor a base run is run under those runs' conditions."""
         st = self.get(owner, study_id, "edit")
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {KINDS}")
         spec = dict(spec or {})
         base = spec.get("base_run_id") or None
+        options = dict(options or {})
+        inherit = not options and not base and PRODUCTS[st.product].condition is not None
         if kind == "refine":
             if not parent_trial_id:
                 raise ValueError("a refinement needs parent_trial_id")
@@ -569,19 +575,21 @@ class Studies:
                                            float(spec.get("shrink", 0.5)))
             spec["elite_run_ids"] = [r.id for r in elite]
             spec.update(objectives=self.objectives(st), constraints=self.constraints(st))  # chosen by
+            if inherit:
+                options = dict(elite[0].options)
             base = base or parent.spec.get("base_run_id")
             spec["base_run_id"] = base
             spec.setdefault("n", 8)
         if kind == "surrogate":
-            planned = self._surrogate(owner, st, spec, base)
+            planned, options = self._surrogate(owner, st, spec, base, options, inherit)
             if len(planned) + bool(spec.get("include_baseline")) > MAX_TRIAL:
                 raise ValueError(f"at most {MAX_TRIAL} runs per trial")
-            return {"designs": [patch for patch, _ in planned], "spec": spec}
+            return {"designs": [patch for patch, _ in planned], "spec": spec, "options": options}
         if kind == "suggest":
-            planned = self._suggest(owner, st, spec, base)
+            planned, options = self._suggest(owner, st, spec, base, options, inherit)
             if len(planned) + bool(spec.get("include_baseline")) > MAX_TRIAL:
                 raise ValueError(f"at most {MAX_TRIAL} runs per trial")
-            return {"designs": [patch for patch, _ in planned], "spec": spec}
+            return {"designs": [patch for patch, _ in planned], "spec": spec, "options": options}
         if kind in ("doe", "refine"):
             planned = plan_designs(self.db, owner, st.product, base, None,
                                    {"n": spec.get("n", 8), "ranges": spec.get("ranges") or {},
@@ -591,20 +599,25 @@ class Studies:
                                    self._reader(owner))
         if len(planned) + bool(spec.get("include_baseline")) > MAX_TRIAL:
             raise ValueError(f"at most {MAX_TRIAL} runs per trial")
-        return {"designs": [patch for patch, _ in planned], "spec": spec}
+        return {"designs": [patch for patch, _ in planned], "spec": spec, "options": options}
 
-    def _suggest(self, owner: str, st: Study, spec: dict, base: str | None) -> list[tuple[dict, dict]]:
+    def _suggest(self, owner: str, st: Study, spec: dict, base: str | None, options: dict,
+                 inherit: bool) -> tuple[list[tuple[dict, dict]], dict]:
         """Designs from Bayesian optimisation over the study's completed runs (suggest.py).
         spec: q (designs, default 4), ranges (default: those of the study's trials, else the
         observed ones), trial_ids (default: all trials), seed. Fills in what it used and the
-        model's predictions (per design and objective: mean and standard deviation)."""
+        model's predictions (per design and objective: mean and standard deviation). Learns only
+        from runs under the conditions the designs will be computed with; returns them as options."""
         better = PRODUCTS[st.product].better
         objs = self.objectives(st)
         if not objs:
             raise ValueError("the study has no objectives to optimise")
         cons = self.constraints(st)
         keys, ranges, done = self.dataset(st, spec.get("ranges"), spec.get("trial_ids"),
-                                          [*objs, *(c["kpi"] for c in cons)])
+                                          [*objs, *(c["kpi"] for c in cons)],
+                                          None if inherit else self._options(owner, st, options, base))
+        if inherit:
+            options = dict(done[-1].options)
         x = scaled(done, keys, ranges)
         y = np.array([[objective_value(r.kpis, o, better[o]) for o in objs] for r in done])
         g = np.array([[constraint_margin(r.kpis, c) for c in cons] for r in done]) if cons else None
@@ -635,13 +648,19 @@ class Studies:
                     feasible_runs=sum(feasible(r.kpis, cons) for r in done) if cons else None)
         return [(patch_of(s.x), resolve_design(self.db, owner, st.product, patch_of(s.x), None, base,
                                                      self._reader(owner))[0])
-                for s in found]
+                for s in found], options
+
+    def _options(self, owner: str, st: Study, options: dict, base: str | None) -> dict:
+        """The complete options of a trial's runs."""
+        return resolve_design(self.db, owner, st.product, None, options, base, self._reader(owner))[1]
 
     def dataset(self, st: Study, ranges: dict | None = None, trial_ids: list[str] | None = None,
-                outputs: list[str] = ()) -> tuple[list[str], dict[str, list[float]], list[Run]]:
+                outputs: list[str] = (), options: dict | None = None,
+                ) -> tuple[list[str], dict[str, list[float]], list[Run]]:
         """What a model of the study learns from: the parameter keys (sorted), their ranges
         (given; else the union of the study's trial ranges; else what the runs varied) and the
-        completed, comparable runs that have every parameter and every KPI in `outputs`."""
+        completed, comparable runs that have every parameter and every KPI in `outputs`, all under the same
+        conditions: those of `options` (default: the most frequent ones)."""
         runs = self.db.list(None, study_id=st.id, limit=2000)
         if trial_ids:
             runs = [r for r in runs if r.trial_id in set(trial_ids)]
@@ -663,8 +682,18 @@ class Studies:
         done = [r for r in runs if comparable(r)
                 and all(isinstance(r.params.get(k), (int, float)) for k in keys)
                 and all(_number(r.kpis.get(o)) for o in outputs)]
+        every = done
+        done = main_group(every) if options is None else [
+            r for r in every if condition_key(st.product, r.options) == condition_key(st.product, options)]
         if len(done) < (need := suggest_mod.min_runs(len(keys))):
-            raise ValueError(f"{len(done)} completed runs; a model of {len(keys)} parameters needs "
+            other = ""
+            if len(done) < len(every):  # say what the runs that do not count were computed with
+                rest = [c for c in describe(every)] or [{"label": labels(
+                    st.product, [every[0].options, options or {}])[0], "run_ids": [r.id for r in every]}]
+                other = (" under the same conditions (the study's runs: "
+                         + "; ".join(f"{len(c['run_ids'])} with {c['label']}" for c in rest)
+                         + "). Give the trial the options of the runs to learn from, or")
+            raise ValueError(f"{len(done)} completed runs{other or ';'} a model of {len(keys)} parameters needs "
                              f"at least {need}: run a DOE first")
         return keys, ranges, done
 
@@ -680,18 +709,29 @@ class Studies:
                 return False
         return ok
 
-    def _surrogate(self, owner: str, st: Study, spec: dict, base: str | None) -> list[tuple[dict, dict]]:
+    def _surrogate(self, owner: str, st: Study, spec: dict, base: str | None, options: dict,
+                   inherit: bool) -> tuple[list[tuple[dict, dict]], dict]:
         """Designs to check a surrogate with: spec {surrogate_id, designs}. Fills in the model's
-        predictions (per design: {KPI: [mean, sd]}, extrapolated)."""
+        predictions (per design: {KPI: [mean, sd]}, extrapolated). The designs are computed under
+        the conditions the surrogate learnt from: elsewhere its predictions say nothing."""
         sg = self.surrogates.get(owner, st.id, str(spec.get("surrogate_id") or ""))
+        trained = self.surrogates.training_runs(sg)
+        if inherit and trained:
+            options = dict(main_group(trained)[-1].options)
+        elif trained:
+            asked = self._options(owner, st, options, base)
+            if all(condition_key(st.product, r.options) != condition_key(st.product, asked) for r in trained):
+                a, b = labels(st.product, [asked, trained[0].options])
+                raise ValueError(f"the surrogate learnt from runs with {b}, these designs would run with {a}: "
+                                 "give the same options, or train a surrogate on such runs")
         planned = plan_designs(self.db, owner, st.product, base, spec.get("designs"), None,
                                self._reader(owner))
         preds = self.surrogates.predict(owner, st.id, sg.id, [patch for patch, _ in planned])
         spec.update(surrogate_kind=sg.kind, training_runs=len(sg.training_run_ids),
-                    objectives=sg.objectives or sg.outputs[:1],
+                    objectives=self.surrogates.screen_objectives(st, sg) or sg.outputs[:1],
                     predictions=[{k: [round(m, 6), round(sd, 6)] for k, (m, sd) in p["pred"].items()}
                                  | {"extrapolated": p["extrapolated"]} for p in preds])
-        return planned
+        return planned, options
 
     def _observed_ranges(self, product: str, runs: list[Run]) -> dict[str, list[float]]:
         out = {}
@@ -707,7 +747,8 @@ class Studies:
                chat_session_id: str | None = None, array: bool = True) -> tuple[Trial, list[Run]]:
         st = self.get(owner, study_id, "edit")
         planned = self.plan(owner, study_id, kind, {**spec, "include_baseline": include_baseline},
-                            parent_trial_id)
+                            parent_trial_id, options)
+        options = planned["options"]
         placement = None
         if is_auto(cluster):  # one cluster for the whole trial (one job array)
             cluster, placement = self.runner.placer.choose(
@@ -803,8 +844,8 @@ class Studies:
         def best(rs: list[Run]) -> dict | None:
             if not objs:
                 return None
-            designs = [r for r in rs if comparable(r) and r.id != study.baseline_run_id
-                       and (not cons or feasible(r.kpis, cons))]
+            designs = main_group(r for r in rs if comparable(r) and r.id != study.baseline_run_id)
+            designs = [r for r in designs if not cons or feasible(r.kpis, cons)]
             order = rank([r.kpis for r in designs], objs[0], better[objs[0]])
             if not order:
                 return None
@@ -822,5 +863,7 @@ class Studies:
             d["trials"] = [t.to_dict() | counts(rs) | {"best": best(rs)}
                            for t in trials
                            for rs in [[r for r in runs if r.trial_id == t.id]]]
+            # computed under different conditions: compared only within each (most runs first)
+            d["conditions"] = describe(r for r in runs if comparable(r) and r.id != study.baseline_run_id)
             d["unassigned_runs"] = sum(r.trial_id is None for r in runs)
         return d

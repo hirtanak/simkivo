@@ -25,6 +25,8 @@ def _solved(mesher):
 
 
 NAVO, GMSH = _solved("meshnavo"), _solved("gmsh")
+# Gmsh makes another mesh each time: every one of its runs is a reference
+GMSHS = [g for m in ("gmsh", "gmsh-2", "gmsh-3") if (g := _solved(m))]
 
 
 def test_what_decides_a_limit():
@@ -44,11 +46,11 @@ def test_what_decides_a_limit():
 def test_no_limit_is_decided_otherwise_than_by_the_reference_mesh():
     seen = 0
     for kpi in ("max_crush_mm", "peak_force_kN", "mean_force_kN"):
-        for limit in sorted({r[kpi] for r in (*NAVO.values(), *GMSH.values())}):
+        for limit in sorted({r[kpi] for g in (NAVO, *GMSHS) for r in g.values()}):
             for name, r in NAVO.items():
                 c = [{"kpi": kpi, "op": "<=", "value": limit}]
                 if (state := decide(BOX.screening, r, c)) != "undecided":
-                    assert (state == "feasible") == feasible(GMSH[name], c), (name, c)
+                    assert all((state == "feasible") == feasible(g[name], c) for g in GMSHS), (name, c)
                     seen += 1
     assert seen > 1000
 

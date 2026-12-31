@@ -27,7 +27,7 @@ def report(q):
     out = {"refine_all": False, "limits": q.LIMITS, "meshes": [], "solves": []}
     for part, rows in (("meshes", meshed + solved), ("solves", solved)):
         for n, p, s in rows:
-            for m in q.MESHERS:
+            for m in q.RUNS if n in q.DESIGNS else q.MESHERS:
                 out[part].append({"name": n, "size": s, "mesher": m, "problems": []})
                 if part == "meshes":
                     out[part][-1] |= {"params": p, "nodes": 500, "elements": 480, "aspect_max": 2.0, "angle_min": 80.0,
@@ -78,6 +78,9 @@ def test_a_complete_run_passes(q, report):
     (lambda r: _row(r, "bead-x").update(hourglass_energy_ratio=0.2), "hourglass_energy_ratio 0.2 over"),
     (lambda r: _row(r, "bead-x").update(peak_force_kN=140.0), "peak_force_pct -2"),
     (lambda r: [_row(r, n, "gmsh").update(mean_force_kN=60.0) for n in q_designs()], "rank correlation nan"),
+    (lambda r: r["solves"].remove(_row(r, "plain", "gmsh-2")), "no row for ('plain', 5.0, 'gmsh-2')"),
+    # each run of Gmsh is a reference for what is decided
+    (lambda r: _row(r, "bead-x", "gmsh-3").update(peak_force_kN=140.0), "decided otherwise than by Gmsh"),
 ])
 def test_incomplete_or_broken_evidence_fails(q, report, change, message):
     change(report)
@@ -96,7 +99,7 @@ def test_a_peak_the_product_warns_of_has_no_limit(q, report):
     failed, result = _failed(q, report)
     assert failed == ""
     row = next(c for c in result["comparison"] if c["name"] == "bead-xy" and c["size"] == 5)
-    assert row["peak_limited"] and row["peak_force_pct"] < -40
+    assert row["peak_limited"] and row["peak_force_pct"] < -40 and "peak_force_pct" in row["limits_missed"][0]
     flips = result["decisions"]["5"]["constraint_flips"]
     assert flips["n"] > 5 and flips["decided"] == []
 
@@ -108,6 +111,15 @@ def test_a_broken_force_curve_fails(q, report, curve):
     q.judge(report, lambda n, s, m: bad if (n, m) == ("plain", "meshnavo") else good,
             lambda what, p: failed.extend(p))
     assert any("force over the travel" in f for f in failed) and any("no sound pair of solves: plain" in f for f in failed)
+
+
+def test_differences_are_from_the_mean_of_gmshs_runs(q, report):
+    row = _row(report, "bead-x")
+    for m, f in zip(q.GMSH, (0.95, 1.0, 1.05), strict=True):
+        _row(report, "bead-x", m)["max_crush_mm"] = row["max_crush_mm"] * f
+    failed, result = _failed(q, report)
+    c = next(c for c in result["comparison"] if (c["name"], c["size"]) == ("bead-x", 5))
+    assert failed == "" and c["crush_pct"] == 0 and c["gmsh_spread_pct"]["crush_pct"] == 10
 
 
 def test_ties_share_their_rank(q):

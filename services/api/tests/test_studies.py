@@ -24,7 +24,7 @@ def test_study_lifecycle(make_client):
     client, fake = make_client(FIXTURES / "crashbox")
     with client:
         st = _study(client, description="find a lighter box")
-        assert st["objectives"] == ["absorbed_energy_J", "peak_force_kN"]  # product defaults
+        assert st["objectives"] == ["max_crush_mm", "peak_force_kN"]  # product defaults
         assert st["objectives_set"] is False and st["trials"] == [] and st["runs"] == 0
 
         body = {"kind": "doe", "spec": {"n": 3, "ranges": {"thickness": [1.4, 2.2]}, "seed": 2},
@@ -43,7 +43,7 @@ def test_study_lifecycle(make_client):
         st = client.get(f"/api/studies/{st['id']}").json()
         assert st["baseline_run_id"] == runs[0]["id"]  # the first baseline becomes the study's
         assert (st["runs"], st["completed"], st["active"]) == (4, 4, 0)
-        assert st["trials"][0]["completed"] == 4 and st["best"]["kpi"] == "absorbed_energy_J"
+        assert st["trials"][0]["completed"] == 4 and st["best"]["kpi"] == "max_crush_mm"
         assert client.get(f"/api/runs?study_id={st['id']}").json().__len__() == 4
         listed = client.get("/api/studies").json()[0]
         assert listed["trial_seq"] == {t1["id"]: 1}
@@ -51,8 +51,8 @@ def test_study_lifecycle(make_client):
         # make the KPIs differ, then refine around the best designs of T1
         db = client.app.state.db
         for i, run in enumerate(runs[1:]):
-            db.update(run["id"], kpis={"absorbed_energy_J": 1000.0 + i, "peak_force_kN": 100.0})
-        best = runs[3]  # highest energy, same peak: the only Pareto design -> top_k instead
+            db.update(run["id"], kpis={"max_crush_mm": 50.0 - i, "peak_force_kN": 100.0})
+        best = runs[3]  # least crush, same peak: the only Pareto design -> top_k instead
         body = {"kind": "refine", "parent_trial_id": t1["id"], "cluster": "dev",
                 "spec": {"n": 2, "top_k": 1, "shrink": 0.25}}
         prev = client.post(f"/api/studies/{st['id']}/trials/preview", json=body).json()
@@ -116,7 +116,7 @@ def test_attach_detach_and_errors(make_client):
 def test_refine_on_a_wide_pareto_front_keeps_the_top_k(make_client):
     client, _ = make_client(FIXTURES / "crashbox")
     with client:
-        st = _study(client)
+        st = _study(client, objectives=["absorbed_energy_J", "peak_force_kN"])
         body = {"kind": "manual", "cluster": "dev", "spec": {"designs": [
             {"thickness": t} for t in (1.4, 1.6, 1.8, 2.0, 2.2)]}}
         r = client.post(f"/api/studies/{st['id']}/trials", json=body).json()
@@ -142,7 +142,7 @@ def test_rank_runs_keeps_the_baseline_off_the_pareto_front(make_client):
 
     client, _ = make_client(FIXTURES / "crashbox")
     with client:
-        st = _study(client)
+        st = _study(client, objectives=["absorbed_energy_J", "peak_force_kN"])
         body = {"kind": "manual", "cluster": "dev", "include_baseline": True,
                 "spec": {"designs": [{"thickness": 1.8}, {"thickness": 2.0}]}}
         runs = client.post(f"/api/studies/{st['id']}/trials", json=body).json()["runs"]
@@ -227,7 +227,7 @@ def test_a_run_cancelled_before_the_array_is_submitted_stays_out(make_client):
 def test_suggested_trial_from_a_model_of_the_completed_runs(make_client):
     client, _ = make_client(FIXTURES / "crashbox")
     with client:
-        st = _study(client)
+        st = _study(client, objectives=["absorbed_energy_J", "peak_force_kN"])
         sid = st["id"]
         suggest = {"kind": "suggest", "spec": {"q": 3, "seed": 4}, "cluster": "dev"}
         r = client.post(f"/api/studies/{sid}/trials/preview", json=suggest)
@@ -266,7 +266,7 @@ def test_constraints_on_results_decide_best_front_refine_and_suggest(make_client
                                                 "constraints": [{"kpi": "peak_force_kN", "op": "<", "value": 1}]})
         assert bad.status_code == 422
         cons = [{"kpi": "peak_force_kN", "op": "<=", "value": 200}]
-        st = _study(client, constraints=cons)
+        st = _study(client, constraints=cons, objectives=["absorbed_energy_J", "peak_force_kN"])
         sid = st["id"]
         assert st["constraints"] == [{"kpi": "peak_force_kN", "op": "<=", "value": 200.0}]
         ts = (1.4, 1.6, 1.8, 2.0, 2.2, 2.4)

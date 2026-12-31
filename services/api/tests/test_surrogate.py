@@ -124,7 +124,9 @@ def test_ssh_worker_commands(monkeypatch):
 
 
 def _doe_study(client, n=10):
-    st = client.post("/api/studies", json={"name": "Box", "product": "crashbox"}).json()
+    st = client.post("/api/studies", json={
+        "name": "Box", "product": "crashbox",
+        "objectives": ["absorbed_energy_J", "peak_force_kN"]}).json()
     doe = {"kind": "doe", "spec": {"n": n, "ranges": {"thickness": [1.4, 2.2]}, "seed": 3},
            "cluster": "dev"}
     runs = client.post(f"/api/studies/{st['id']}/trials", json=doe).json()["runs"]

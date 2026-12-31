@@ -614,7 +614,7 @@ PRODUCTS: dict[str, Product] = {
         kpi_columns=[("absorbed_energy_J", "J", "higher"), ("max_crush_mm", "mm", "lower"),
                      ("peak_force_kN", "kN", "lower"), ("mean_force_kN", "kN", "higher"),
                      ("crush_force_efficiency", "", "higher")],
-        objectives=["absorbed_energy_J", "peak_force_kN"],
+        objectives=["max_crush_mm", "peak_force_kN"],
     ),
     "ahmed": Product(
         name="ahmed", title="Ahmed body (external aero)", solver="openfoam",

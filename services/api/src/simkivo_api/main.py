@@ -138,6 +138,8 @@ class TrialCreate(BaseModel):
     label: str = Field("", max_length=200)
     note: str = Field("", max_length=4000)
     array: bool = True  # several designs as one job array where the cluster allows it
+    # of the preview (its answer's plan_id): refused when the trial would no longer be the same
+    plan_id: str | None = Field(None, max_length=64)
 
 
 class SurrogateCreate(BaseModel):
@@ -1341,7 +1343,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         trial, runs = _study_call(
             _studies(request).submit, user, study_id, body.kind, body.spec, body.cluster,
             body.ntasks, body.options, body.include_baseline, body.parent_trial_id, body.label,
-            body.note, array=body.array)
+            body.note, array=body.array, plan_id=body.plan_id)
         audit_note(request, study_id=study_id, target_id=trial.id, kind=body.kind,
                    cluster=body.cluster, runs=[r.id for r in runs])
         return {"trial": trial.to_dict(), "runs": [_public(r) for r in runs]}

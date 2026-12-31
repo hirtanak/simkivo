@@ -321,6 +321,11 @@ export interface ChatMessage {
   rejected?: boolean;
 }
 export interface ChatPreview {
+  /** what decides which runs a trial's runs compare with (load, mesh) */
+  conditions?: Record<string, unknown> | null;
+  plan_id?: string;
+  /** parameters in which the earlier runs differ although the trial does not vary them */
+  ignored_params?: string[] | null;
   count?: number;
   study?: string;
   kind?: string;
@@ -425,6 +430,9 @@ export interface Estimate {
   budget: Budget; ok: boolean; problems: string[];
 }
 
+/** Runs computed under the same conditions (load, mesh): only these compare. */
+export interface Condition { id: string; label: string; run_ids: string[] }
+
 export interface Study extends RunCounts {
   id: string;
   name: string;
@@ -449,8 +457,8 @@ export interface Study extends RunCounts {
   /** detail only */
   trials?: Trial[];
   unassigned_runs?: number;
-  /** runs computed under different conditions (load, mesh), most runs first; [] when all share one */
-  conditions?: { label: string; run_ids: string[] }[];
+  /** the completed runs (baseline included) by the conditions they were computed under */
+  conditions?: Condition[];
 }
 
 /** Cross-validated accuracy of one KPI: r2 (1 = perfect), mean absolute error in % of the mean. */
@@ -538,6 +546,10 @@ export interface Screen {
   feasible_designs: number | null;
   /** more than one: the training runs mix conditions */
   training_conditions: { label: string; runs: number }[];
+  /** closest: none meets the constraints; none_valid / check_limit: nothing found */
+  status: "ok" | "closest" | "none_valid" | "check_limit";
+  /** false: the training conditions are mixed or unknown, so no trial can check its designs */
+  can_check: boolean;
 }
 
 /** A chat kept live through the shared event stream. */

@@ -41,7 +41,7 @@ from simkivo_model.products import bench_beam, bench_channel, bench_cylinder
 
 from . import logs
 from .analysis import change_pct, feasible, pareto, rank, verdict, violations
-from .conditions import condition_key, describe, flatten, main_group
+from .conditions import condition_key, describe, main_group
 from .db import ChatSession, ChatStore, LlmUsage, Run, Study
 from .events import Broker
 from .placement import AUTO, is_auto
@@ -223,6 +223,7 @@ class Toolbox:
         # a chat opened from a study works in that study unless told otherwise
         self.chat_id = chat.id if chat else None
         self.study_id = chat.study_id if chat else None
+        self.approved_plan_id: str | None = None  # create_trial: the plan the user agreed to
         products = list(PRODUCTS)
         # "auto": Simkivo chooses the cluster that can finish soonest (placement.Placer)
         usable = runner.clusters_for(owner)
@@ -754,8 +755,8 @@ class Toolbox:
                                            self.studies.design_check(self.owner, st.id))
         return {"surrogate_id": sg.id, "kind": sg.kind, "screened": r["n"], "predict_ms": r["predict_ms"],
                 "objectives": r["objectives"], "accuracy": self._accuracy(sg),
-                **{k: r[k] for k in ("study_objectives", "constraints", "feasible_designs", "unchecked_constraints",
-                                     "training_conditions") if r.get(k) is not None and r[k] != []},
+                **{k: r[k] for k in ("status", "study_objectives", "constraints", "feasible_designs",
+                                     "unchecked_constraints", "training_conditions", "can_check") if r.get(k) is not None and r[k] != []},
                 "best_designs": [{"params": d["params"],
                                   **({"feasible_p": d["feasible_p"]} if "feasible_p" in d else {}),
                                   "predicted": {k: {"mean": round(m, 6), "sd": round(s, 6)}
@@ -797,7 +798,7 @@ class Toolbox:
         st = self._study(study_id)
         trial, runs = self.studies.submit(
             self.owner, st.id, kind, spec, cluster, ntasks, options, include_baseline,
-            parent_trial_id, note=note, chat_session_id=self.chat_id)
+            parent_trial_id, note=note, chat_session_id=self.chat_id, plan_id=self.approved_plan_id)
         return {"study_id": st.id, "trial_id": trial.id, "trial": trial.label,
                 "submitted": len(runs), "runs": [{"run_id": r.id, "label": r.label} for r in runs],
                 "ranges": trial.spec.get("ranges"),
@@ -844,25 +845,26 @@ class Toolbox:
         cons = self.studies.check_constraints(product, constraints) or []
         # only completed runs whose KPIs can be compared; a stopped run's KPIs are those so far
         cands = [r for r in runs if comparable(r)]
-        # a study compares only runs under the same conditions; runs named by the user are all
-        # ranked, with the differences said
-        conditions = describe(r for r in cands if r.id != baseline_run_id)
-        other: set[str] = set()
-        if study and conditions:
-            main = {r.id for r in main_group(r for r in cands if r.id != baseline_run_id)}
-            other = {r.id for r in cands if r.id not in main and r.id != baseline_run_id}
-            cands = [r for r in cands if r.id not in other]
-        done = [cands[i] for i in rank([r.kpis for r in cands], sort_by, better[sort_by])]
-        if cons:  # feasible designs first, each part in KPI order
-            done = ([r for r in done if feasible(r.kpis, cons)]
-                    + [r for r in done if not feasible(r.kpis, cons)])
         base = (self._run(baseline_run_id) if baseline_run_id
                 else next((r for r in runs if r.state == "COMPLETED" and "baseline" in r.label.lower()), None))
 
         def same_as_base(r: Run) -> bool:
             return base is not None and (condition_key(product, r.options)
                                          == condition_key(product, base.options))
-
+        # a study compares only runs under the same conditions; runs named by the user are all
+        # ranked, with the differences said
+        designs = [r for r in cands if not base or r.id != base.id]
+        conditions = describe(cands)
+        other: set[str] = set()
+        if study and conditions and designs:
+            main = main_group(designs)
+            keep = {r.id for r in main} | ({base.id} if base and same_as_base(main[0]) else set())
+            other = {r.id for r in cands if r.id not in keep}
+            cands = [r for r in cands if r.id not in other]
+        done = [cands[i] for i in rank([r.kpis for r in cands], sort_by, better[sort_by])]
+        if cons:  # feasible designs first, each part in KPI order
+            done = ([r for r in done if feasible(r.kpis, cons)]
+                    + [r for r in done if not feasible(r.kpis, cons)])
         def pct(r: Run, k: str):
             p = change_pct(r.kpis.get(k), base.kpis.get(k) if base else None)
             return round(p, 2) if p is not None else None
@@ -890,7 +892,7 @@ class Toolbox:
                                     if other else "these runs were computed under different conditions: "
                                     "differences are not only due to the designs")} if conditions else {}),
             **({"baseline_note": "the baseline was computed under other conditions than ranked runs: "
-                                 "no change against it is given for those"}
+                                 "do not compare those with it, and no change is given for them"}
                if base and any(not same_as_base(r) for r in done) else {}),
             "ranking": [{"rank": i + 1, "label": r.label, "id": r.id, sort_by: r.kpis[sort_by],
                          **({second_objective: r.kpis.get(second_objective)} if second_objective else {}),
@@ -989,7 +991,8 @@ class Toolbox:
                         study = self._study(a["study_id"])
                 else:
                     study = self._study(a.get("study_id"))
-                    planned = self.studies.plan(self.owner, study.id, a["kind"], a["spec"],
+                    planned = self.studies.plan(self.owner, study.id, a["kind"],
+                                                {**a["spec"], "include_baseline": bool(a.get("include_baseline"))},
                                                 a.get("parent_trial_id"), a.get("options"))
                     patches, spec = planned["designs"], planned["spec"]
                 n = len(patches) + bool(a.get("include_baseline"))
@@ -1016,8 +1019,8 @@ class Toolbox:
                     "kind": a.get("kind") or ("manual" if a.get("designs") else "doe"),
                     "cluster": cluster, "ntasks": a.get("ntasks", 4), **_placement_note(placement),
                     "base_run": base.label if base else None,
-                    "conditions": _conditions_note(study.product, planned["options"])
-                    if call.name == "create_trial" else None,
+                    **({k: planned[k] for k in ("conditions", "plan_id")} if call.name == "create_trial" else {}),
+                    "ignored_params": spec.get("ignored_params"),
                     "count": len(patches) + bool(a.get("include_baseline")),
                     "include_baseline": bool(a.get("include_baseline")),
                     "ranges": spec.get("ranges"), "designs": patches,
@@ -1045,12 +1048,6 @@ class Toolbox:
             run = self.runner.db.get(a["run_id"])
             return {"action": "Cancel run", "run": run.label if run else a["run_id"]}
         return {"action": call.name, "arguments": a}
-
-
-def _conditions_note(product: str, options: dict) -> dict | None:
-    """The conditions a trial's runs get, for the approval card (products that tell them apart)."""
-    cond = PRODUCTS[product].condition
-    return flatten(cond(options)) if cond else None
 
 
 def study_context(toolbox: Toolbox) -> str:
@@ -1279,11 +1276,14 @@ class ChatService:
     async def _resume(self, chat_id: str, approved: bool, note: str) -> None:
         chat = self.store.get(chat_id)
         calls = [ToolCall(c["id"], c["name"], c["arguments"]) for c in chat.pending["calls"]]
+        plan_id = (chat.pending.get("preview") or {}).get("plan_id")
         chat = self.store.update(chat_id, pending=None)
         toolbox, _ = self._toolbox(chat)
         first, rest = calls[0], calls[1:]
         if approved:
+            toolbox.approved_plan_id = plan_id  # what was approved, not what it would be by now
             chat = await self._execute(chat, toolbox, first)
+            toolbox.approved_plan_id = None
         else:
             reason = f" Reason: {note}" if note else ""
             chat = self._append(chat, {"role": "tool", "tool_call_id": first.id, "name": first.name,

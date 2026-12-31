@@ -11,9 +11,12 @@ type Predictions = Record<string, [number, number] | number>[];
 interface Plan {
   designs: Record<string, unknown>[];
   spec: { ranges?: Record<string, [number, number]>; elite_run_ids?: string[];
-          predictions?: Predictions; objectives?: string[]; training_runs?: number };
+          predictions?: Predictions; objectives?: string[]; training_runs?: number; ignored_params?: string[] };
   estimate?: Estimate;
   options?: Record<string, unknown>;
+  /** what decides which runs these compare with (load, mesh) */
+  conditions?: Record<string, unknown> | null;
+  plan_id?: string;
 }
 
 const bound = (s: JsonSchema, k: "min" | "max"): number | undefined =>
@@ -77,7 +80,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, pres
     setError(null);
     try {
       const r = await api<Plan | { trial: Trial }>(`/studies/${study.id}/${path}`,
-        { method: "POST", body: JSON.stringify(body()) });
+        { method: "POST", body: JSON.stringify(path === "trials" ? { ...body(), plan_id: plan?.plan_id } : body()) });
       if ("trial" in r) onDone(r.trial);
       else setPlan(r);
     } catch (e) {
@@ -229,6 +232,16 @@ export default function TrialForm({ study, product, trials, runs, parentId, pres
           {plan.spec.training_runs != null && (
             <span className="secondary" style={{ fontSize: 13 }}>Model of {plan.spec.training_runs} completed runs.</span>
           )}
+          {plan.conditions && (
+            <span className="secondary" style={{ fontSize: 13 }}>
+              Computed with: {Object.entries(plan.conditions).map(([k, v]) => `${k} ${typeof v === "number" ? fmt(v) : String(v)}`).join(", ")}
+            </span>
+          )}
+          {!!plan.spec.ignored_params?.length && (
+            <span className="error" style={{ fontSize: 13 }}>
+              The earlier runs also differ in {plan.spec.ignored_params.join(", ")}: their most frequent value is used.
+            </span>
+          )}
           {plan.spec.ranges && (
             <span className="secondary" style={{ fontSize: 13 }}>
               Ranges: {Object.entries(plan.spec.ranges).map(([k, [a, b]]) => `${k} ${fmt(a)}–${fmt(b)}`).join(", ")}
@@ -244,7 +257,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, pres
               <tbody>
                 {plan.designs.map((d, i) => (
                   <tr key={i}><td className="num">D{String(i + 1).padStart(2, "0")}</td>
-                    {designCols.map((k) => <td key={k} className="num">{fmt(d[k])}</td>)}
+                    {designCols.map((k) => <td key={k} className="num">{typeof d[k] === "object" ? JSON.stringify(d[k]) : fmt(d[k])}</td>)}
                     {(plan.spec.objectives ?? []).filter(() => plan.spec.predictions).map((o) => {
                       const p = plan.spec.predictions?.[i]?.[o] as [number, number] | undefined;
                       return <td key={o} className="num">{p ? `${fmt(p[0])} ± ${fmt(p[1])}` : "–"}</td>;

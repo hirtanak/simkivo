@@ -2,10 +2,13 @@
 
 import asyncio
 
+import numpy as np
 import pytest
 from conftest import FIXTURES, USER, wait_state
 from simkivo_api.chat import Toolbox
-from simkivo_api.conditions import condition_key, labels
+from simkivo_api.conditions import background, condition_key, describe, labels
+from simkivo_api.db import Run, Surrogate
+from simkivo_api.surrogate import constraint_probability
 
 DONE = {"COMPLETED", "FAILED", "ERROR"}
 FINE = {"element_size_mm": 2.0}
@@ -17,8 +20,8 @@ def _trial(client, sid, kind, spec, options=None, path="", **kw):
     return r
 
 
-def _computed(client, sid, ts, options, scale=1.0):
-    r = _trial(client, sid, "manual", {"designs": [{"thickness": t} for t in ts]}, options).json()
+def _computed(client, sid, ts, options, scale=1.0, **params):
+    r = _trial(client, sid, "manual", {"designs": [{"thickness": t, **params} for t in ts]}, options).json()
     for run, t in zip(r["runs"], ts, strict=True):
         wait_state(client, run["id"], DONE)
         client.app.state.db.update(run["id"], kpis={
@@ -135,3 +138,162 @@ def test_the_approval_card_says_the_conditions(make_client, options):
             "study_id": sid, "kind": "manual", "cluster": "dev", "options": options, "spec": {"designs": [{}]}})
         card = tb.preview(call)
         assert card["conditions"]["element_size_mm"] == (options or {"element_size_mm": 5})["element_size_mm"]
+        assert card["plan_id"]
+
+
+def test_labels_and_ids_tell_close_values_apart():
+    a, b = {"load": {"mass_kg": 50.0000001}}, {"load": {"mass_kg": 50.0000002}}
+    runs = [Run(id=str(i), product="crashbox", params={}, options=o) for i, o in enumerate((a, b, {}))]
+    groups = describe(runs)
+    assert len({g["label"] for g in groups}) == len({g["id"] for g in groups}) == 3
+    # the id stays when other conditions join or leave; the label does not
+    assert describe(runs[:1], single=True)[0]["id"] in {g["id"] for g in groups}
+    assert describe(runs[:1]) == []
+
+
+def test_background_of_a_model():
+    runs = [Run(params=p) for p in ({"t": 1, "w": 60, "beads": [1]}, {"t": 2, "w": 60, "beads": []},
+                                    {"t": 3, "w": 60, "beads": []}, {"t": 4, "w": 60})]
+    assert background(runs, ["t"]) == ({"beads": [], "w": 60}, ["beads"])
+
+
+def test_two_limits_of_one_kpi_are_an_interval():
+    cons = [{"kpi": "f", "op": ">=", "value": 9.0}, {"kpi": "f", "op": "<=", "value": 11.0}]
+    mean, sd = np.array([[10.0, 10.0], [12.0, 12.0], [10.0, 10.0]]), np.array([[1.0, 1.0], [1.0, 1.0], [0.0, 0.0]])
+    prob, broken = constraint_probability(mean, sd, cons)
+    assert prob == pytest.approx([0.6827, 0.1573, 1.0], abs=1e-3)  # not 0.841 ** 2
+    assert broken == pytest.approx([0, 1 / 11, 0])
+
+
+def test_a_baseline_under_other_conditions_is_no_reference(make_client):
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        sid = client.post("/api/studies", json={"name": "Base", "product": "crashbox"}).json()["id"]
+        _, (base,) = _computed(client, sid, (2.4,), {})
+        t2, fine = _computed(client, sid, (1.5, 1.9), FINE)
+        assert client.patch(f"/api/studies/{sid}", json={"baseline_run_id": base}).status_code == 200
+        groups = client.get(f"/api/studies/{sid}").json()["conditions"]
+        assert [set(g["run_ids"]) for g in groups] == [set(fine), {base}]  # the baseline's is told as well
+        tb = Toolbox(client.app.state.runner, USER)
+        for kw in ({}, {"trial_id": t2}):  # it has the least crush, but is neither ranked nor compared with
+            out = asyncio.run(tb.rank_runs(study_id=sid, **kw))
+            assert {r["id"] for r in out["ranking"]} == set(fine)
+            assert all(r["vs_baseline"] is None for r in out["ranking"]) and "baseline_note" in out
+        # one under the same conditions is
+        client.patch(f"/api/studies/{sid}", json={"baseline_run_id": fine[0]})
+        out = asyncio.run(tb.rank_runs(study_id=sid))
+        assert next(r for r in out["ranking"] if r["id"] == fine[1])["vs_baseline"] and "baseline_note" not in out
+
+
+def test_what_was_previewed_is_what_runs(make_client):
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        sid = client.post("/api/studies", json={"name": "Plan", "product": "crashbox"}).json()["id"]
+        _, runs = _computed(client, sid, (1.4, 1.7, 2.0, 2.3), FINE)
+        # options given in part, on a base run or taken from the training runs: the preview has them all
+        for kind, spec, options in (("manual", {"designs": [{"thickness": 1.8}]}, {"load": {"mass_kg": 60}}),
+                                    ("manual", {"designs": [{"thickness": 1.8}], "base_run_id": runs[0]}, {}),
+                                    ("suggest", {"q": 1}, {})):
+            p = _trial(client, sid, kind, spec, options, "/preview", include_baseline=True).json()
+            r = _trial(client, sid, kind, spec, options, plan_id=p["plan_id"], include_baseline=True)
+            assert r.status_code == 201, r.text
+            for run in r.json()["runs"]:
+                assert run["options"] == p["options"]
+                wait_state(client, run["id"], DONE)
+        assert p["conditions"]["element_size_mm"] == 2
+
+        p = _trial(client, sid, "suggest", {"q": 1}, path="/preview").json()
+        _computed(client, sid, (1.55,), FINE)  # one more run to learn from
+        r = _trial(client, sid, "suggest", {"q": 1}, plan_id=p["plan_id"])
+        assert r.status_code == 422 and "preview it again" in r.json()["detail"]
+        # and through the chat's approval
+        args = {"study_id": sid, "kind": "suggest", "spec": {"q": 1}, "cluster": "dev"}
+        tb = Toolbox(client.app.state.runner, USER)
+        tb.approved_plan_id = p["plan_id"]
+        with pytest.raises(ValueError, match="preview it again"):
+            asyncio.run(tb.create_trial(**args))
+
+
+def test_parameters_that_are_no_inputs_stay_as_in_the_training_runs(make_client):
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        svc = client.app.state.studies
+        svc.surrogates.background = False
+        sid = client.post("/api/studies", json={"name": "Wide", "product": "crashbox"}).json()["id"]
+        t1, _ = _computed(client, sid, (1.4, 1.55, 1.7, 1.85, 2.0, 2.2), FINE, width=80.0)
+        for kind, spec, kw in (("suggest", {"q": 1, "ranges": {"thickness": [1.4, 2.2]}}, {}),
+                               ("refine", {"n": 2, "ranges": {"thickness": [1.4, 2.2]}}, {"parent_trial_id": t1})):
+            r = _trial(client, sid, kind, spec, path="/preview", **kw)
+            assert r.status_code == 200, r.text
+            assert all(d["width"] == 80 for d in r.json()["designs"])
+        sg = client.post(f"/api/studies/{sid}/surrogates",
+                         json={"kind": "gp", "ranges": {"thickness": [1.4, 2.2]}}).json()
+        spec = {"surrogate_id": sg["id"], "designs": [{"thickness": 1.6}]}
+        assert _trial(client, sid, "surrogate", spec, path="/preview").json()["designs"] == [{"thickness": 1.6, "width": 80}]
+        r = _trial(client, sid, "surrogate", {**spec, "designs": [{"thickness": 1.6, "width": 70}]}, path="/preview")
+        assert r.status_code == 422 and "design 1 changes width" in r.json()["detail"]
+        other = client.post("/api/runs", json={"product": "crashbox", "cluster": "dev", "label": "narrow",
+                                               "params": {"width": 60}, "options": FINE}).json()
+        wait_state(client, other["id"], DONE)
+        r = _trial(client, sid, "surrogate", {**spec, "base_run_id": other["id"]}, path="/preview")
+        assert r.status_code == 422 and "differs from the runs the model learnt from in width" in r.json()["detail"]
+
+
+def test_an_earlier_surrogate_with_mixed_or_lost_training_runs_is_not_checked(make_client):
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        svc = client.app.state.studies
+        svc.surrogates.background = False
+        sid = client.post("/api/studies", json={"name": "Old", "product": "crashbox"}).json()["id"]
+        _, fine = _computed(client, sid, (1.4, 1.55, 1.7, 1.85, 2.0, 2.2), FINE)
+        _, coarse = _computed(client, sid, (1.5,), {})
+        sg = client.post(f"/api/studies/{sid}/surrogates", json={"kind": "gp"}).json()
+        spec = {"surrogate_id": sg["id"], "designs": [{"thickness": 1.6}]}
+
+        def stored(**kw):
+            with svc.db.session() as s:
+                row = s.get(Surrogate, sg["id"])
+                for k, v in kw.items():
+                    setattr(row, k, v)
+                s.commit()
+            status = _trial(client, sid, "surrogate", spec, path="/preview").status_code
+            shown = client.post(f"/api/studies/{sid}/surrogates/{sg['id']}/screen", json={"n": 500}).json()
+            return status, shown["can_check"]
+
+        kept = svc.surrogates.get(USER, sid, sg["id"]).trained_on
+        assert kept["options"]["element_size_mm"] == 2 and kept["fixed"]["width"] == 60
+        assert stored(training_run_ids=[*fine, "gone"]) == (200, True)  # it knows what it learnt from
+        assert stored(trained_on=None) == (422, False)  # an earlier one, and a run was deleted
+        assert stored(training_run_ids=[*fine, *coarse]) == (422, False)  # mixed
+        assert stored(training_run_ids=fine) == (200, True)
+
+
+def test_screening_picks_only_trusted_valid_designs(make_client, monkeypatch):
+    client, _ = make_client(FIXTURES / "crashbox")
+    with client:
+        svc = client.app.state.studies.surrogates
+        svc.background = False
+        sid = client.post("/api/studies", json={"name": "Pick", "product": "crashbox"}).json()["id"]
+        _computed(client, sid, (1.4, 1.55, 1.7, 1.85, 2.0, 2.2), {})
+        sg = client.post(f"/api/studies/{sid}/surrogates", json={"kind": "gp"}).json()
+        client.patch(f"/api/studies/{sid}", json={"constraints": [{"kpi": "peak_force_kN", "op": "<=", "value": 180}]})
+
+        def screen(valid=None):
+            s = svc.screen(USER, sid, sg["id"], n=2000, top=3, valid=valid)
+            return s, [d["params"]["thickness"] for d in s["designs"]]
+
+        s, ts = screen()
+        assert s["status"] == "ok" and max(ts) <= 1.82
+        # every feasible shape is invalid: the closest valid ones
+        s, ts = screen(lambda p: p["thickness"] > 1.9)
+        assert s["feasible_designs"] > 0 and s["status"] in ("closest", "check_limit")
+        # every feasible design is an extrapolation: it is not counted, and the closest are shown
+        monkeypatch.setattr("simkivo_api.surrogate.trust", lambda xs, train: (xs[:, 0], xs[:, 0] < 0.6))
+        s, ts = screen()
+        assert (s["status"], s["feasible_designs"], s["front_size"]) == ("closest", 0, 0)
+        assert min(ts) == pytest.approx(1.88, abs=0.02) and not any(d["extrapolated"] for d in s["designs"])
+        s, ts = screen(lambda p: False)
+        assert ts == [] and s["status"] == "check_limit"
+        monkeypatch.setattr("simkivo_api.surrogate.trust", lambda xs, train: (xs[:, 0], np.ones(len(xs), bool)))
+        s, ts = screen()
+        assert ts == [] and s["status"] == "none_valid"

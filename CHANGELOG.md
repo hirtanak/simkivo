@@ -4,6 +4,7 @@
 
 **English**
 
+- **LLM bench suite `large` 1.6.0 (S7 dialogue)**: once the model has forecast the extra work, a model that stops without asking (it only recommends raising the budget) is told the user's decision (`decision_after_forecast`) instead of being nudged. The two English S7 replies were YAML lists split at their comma (English trials got half a sentence); fixed, and a test checks that every scripted reply is one item. S7 is run again; other cases are unchanged.
 - **LLM bench suite `large` 1.5.0 (judging only)**: S7 needs the model to ask about the budget before it answers (`must_ask: [budget]`), so a model that answers without asking fails `asked_first:budget`. `simkivo-bench rejudge` takes `--data` (it failed without it).
 - **LLM bench: a judge that times out is an environment error**: a trial that ended with `ReadTimeout` / `ConnectTimeout` (the local judge model did not answer in time) is run again instead of failing as the model's fault.
 - **LLM bench: `--parallel-cloud N`** runs up to N trials of one cloud model at once (its trials dealt to N sub-lanes), so long trials (hours of solver time each) use more of the cluster; the local lane stays at one trial at a time.
@@ -37,6 +38,7 @@
 
 **日本語**
 
+- **LLM ベンチのスイート `large` 1.6.0（S7 の会話）**：モデルが追加の計算量を予測したあと、質問せずに止まったとき（予算を上げるよう勧めるだけのとき）、催促の代わりに利用者の判断を伝えるようにした（`decision_after_forecast`）。S7 の英語の返答 2 つが、YAML のリストとしてコンマで分かれていた（英語の試行には文の半分が渡っていた）のを直し、台本の返答が 1 つずつであることをテストで確かめる。S7 は流し直し、ほかのケースは変わらない。
 - **LLM ベンチのスイート `large` 1.5.0（判定だけの変更）**：S7 は、答える前に予算について聞くことを求める（`must_ask: [budget]`）。聞かずに答えたモデルは `asked_first:budget` で不合格になる。`simkivo-bench rejudge` が `--data` を受け付けるようになった（なかったため失敗していた）。
 - **LLM ベンチ：判定用モデルの時間切れを環境のエラーとして扱う**：`ReadTimeout`・`ConnectTimeout`（ローカルの判定用モデルが時間内に答えなかった）で終わった試行は、モデルの失敗にせず、流し直される。
 - **LLM ベンチ：`--parallel-cloud N`**：クラウドのモデル 1 つにつき、最大 N 試行を同時に流す（試行を N 本の系統に振り分ける）。1 試行にソルバーの計算が数時間かかるとき、クラスターをより多く使える。ローカルの系統は 1 試行ずつのまま。

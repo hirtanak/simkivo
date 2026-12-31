@@ -340,3 +340,17 @@ def test_cloud_lanes_split_for_parallel_trials():
     assert out["local"] == lanes["local"]
     assert [[t["key"] for t in out[f"openai:sol#{k}"]] for k in (1, 2, 3)] == [["s0", "s3"], ["s1", "s4"], ["s2"]]
     assert split_lanes(lanes, 1) is lanes
+
+
+def test_s7_states_the_decision_after_the_forecast():
+    case = SUITE.cases["S7-TRUSS-BUDGET"]
+    sc = case.scenario
+    assert sc.decision_after_forecast == "budget"
+    replies = case.dialogue.patterns["F"].replies[f"{sc.decision_after_forecast}@forecast"]
+    assert set(replies) == {"ja", "en"} and "2 in" in replies["en"][0]
+    # every scripted reply is one sentence each, not a YAML flow list split at a comma
+    for p in case.dialogue.patterns.values():
+        for topic, langs in p.replies.items():
+            assert all(len(texts) == 1 for texts in langs.values()), topic
+    # cases without it keep their hash (the field counts only when set)
+    assert SUITE.cases["S1-BEAM-DISC"].content_hash == "fc76a8b5511c0422"

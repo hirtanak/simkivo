@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       refine_all:
-        description: "MeshNavo comparison: every design at 3 mm too, some at 2 mm (two to three hours)"
+        description: "MeshNavo comparison: the first ten designs at 3 mm, not only three (about two hours)"
         type: boolean
         default: false
   workflow_call:  # release.yml

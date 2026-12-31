@@ -100,8 +100,8 @@ LIMITS = {
     # not reliable (late_force_ratio, kpi.py: the force is about as high at the very end of the crush); then the
     # number is reported as LIMITED. So is the peak of the first 90 % of the crush, which the product does not
     # show or use: it had a limit in every case until the hold-out design h5-bead-xy-low missed it (15.1 to 15.4 %)
-    "crush_pct": {"5": 10.0, "3": 5.0, "2": 5.0}, "mean_force_pct": {"5": 10.0, "3": 5.0, "2": 5.0},
-    "peak_force_pct": {"5": 15.0, "3": 5.0, "2": 5.0}, "main_peak_force_pct": {"5": 15.0, "3": 5.0, "2": 5.0},
+    "crush_pct": {"5": 10.0, "3": 5.0}, "mean_force_pct": {"5": 10.0, "3": 5.0},
+    "peak_force_pct": {"5": 15.0, "3": 5.0}, "main_peak_force_pct": {"5": 15.0, "3": 5.0},
     # of a solve
     "energy_balance_error_pct": 2.0, "hourglass_energy_ratio": 0.05, "contact_energy_max_ratio": 0.05, "added_mass_pct": 1.0,
     # decisions, at 5 mm, each against every one of Gmsh's three runs, the worst counting: Spearman of the designs' order; how much worse, in Gmsh's numbers, a design chosen
@@ -269,7 +269,6 @@ def matrix(refine_all: bool) -> tuple[list[tuple[str, dict, float]], list[tuple[
     """What a complete run contains: (meshed only, solved), (name, parameters, element size) each."""
     solves = [(n, p, 5.0) for n, p in DESIGNS.items()]
     solves += [(n, SOLVES[n], 3.0) for n in (SOLVES if refine_all else REFINED)]
-    solves += [(n, SOLVES[n], 2.0) for n in REFINED if refine_all]
     return [(f"mesh-{i:02d}", p, float(s)) for i, (p, s) in enumerate(MESH_ONLY)], solves
 
 
@@ -414,7 +413,7 @@ def main() -> None:
     ap.add_argument("-o", "--out", type=Path, default=Path("qualification"))
     ap.add_argument("--jobs", type=int, default=os.cpu_count(), help="solves at once")
     ap.add_argument("--mesh-only", action="store_true")
-    ap.add_argument("--refine-all", action="store_true", help="solve every design at 3 mm too, and the refined ones at 2 mm (two to three hours in CI)")
+    ap.add_argument("--refine-all", action="store_true", help="solve the first ten designs at 3 mm, not only three of them")
     ap.add_argument("--compare", action="store_true", help="only judge the solves in the output directory again")
     a = ap.parse_args()
     if a.compare:

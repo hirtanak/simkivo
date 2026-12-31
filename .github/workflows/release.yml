@@ -9,6 +9,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      refine_all:
+        description: "MeshNavo comparison: every design at 3 mm too, some at 2 mm (over an hour)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -96,6 +101,8 @@ jobs:
 
   integration:  # solves on real schedulers, and MeshNavo against Gmsh
     uses: ./.github/workflows/integration.yml
+    with:
+      refine_all: ${{ inputs.refine_all || false }}
 
   release:
     needs: [build, ci, gmsh, integration]

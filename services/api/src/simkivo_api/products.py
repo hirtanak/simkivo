@@ -169,9 +169,15 @@ class Product:
             "checks": [{"key": k, "unit": u} for k, u in self.checks],
             "objectives": self.objectives, "valid_when": self.valid_when, "walltime": self.walltime, "resumable": self.resumable,
             "screening": self.screening and self.screening.text,
+            # KPI -> share of a limit within which the KPI does not decide it (analysis.decide)
+            "spread": self.screening.spread if self.screening else {},
             "surface_field": self.field is not None and self.field_parts is not None,
             "trajectory": self.trajectory is not None and self.trajectory.initial is not None,
         }
+
+    def uncertain(self, kpis: dict) -> dict[str, str]:
+        """The KPIs of a run that order no designs and decide no limit, and why (analysis.reliable)."""
+        return self.screening.unsure(kpis) if self.screening else {}
 
     @property
     def better(self) -> dict[str, str]:
@@ -222,7 +228,7 @@ def _crash_unsure(kpis: dict) -> dict[str, str]:
 
 _CRASH_SCREENING = Screening(
     "For comparing designs, not for absolute values: crush, mean and peak force of one design differ by up to "
-    "10 to 15 % between two meshes, and the model is not validated against tests. Check a chosen design, and one "
+    "10 to 15 % between two meshes (a peak force marked as not reliable by far more: 28 % was seen), and the model is not validated against tests. Check a chosen design, and one "
     "near a limit, independently.",
     spread={"max_crush_mm": 0.10, "crush_stroke_mm": 0.10, "mean_force_kN": 0.10, "peak_force_kN": 0.15,
             "crush_force_efficiency": 0.15},

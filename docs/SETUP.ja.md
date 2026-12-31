@@ -294,6 +294,8 @@ uv pip uninstall --python bin/python gmsh             # 0.8.0 が導入したも
 bin/simkivo-api db upgrade && bin/simkivo-api kpis backfill
 ```
 
+`kpis backfill` は、以前のクラッシュボックスのピーク荷重が信頼できるかどうかの確認項目を追加します。実行するまで、それらのランはピーク荷重では順位が付きません。
+
 元に戻すには、以前の wheel を導入し、`simkivo.db` をバックアップに置き換えます。以前の版は、新しいデータベースを読めません。
 
 確認済みの環境は、Linux x86_64（全テスト）と macOS arm64（日常の利用）です。ほかの環境と、ネットワークのない環境への導入は試していません。

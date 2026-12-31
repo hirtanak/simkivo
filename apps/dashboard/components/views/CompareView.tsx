@@ -7,7 +7,7 @@ import LineChart from "@/components/LineChart";
 import { api, useJson, type Better, type Product, type Run } from "@/lib/api";
 import { chartsFor, type SeriesData } from "@/lib/charts";
 import { fmt, kpiLabel, SERIES } from "@/lib/format";
-import { comparable, constraintText, isImprovement } from "@/lib/study";
+import { comparable, constraintText, isImprovement, reliable } from "@/lib/study";
 
 export default function CompareView() {
   const ids = (useSearchParams().get("ids") ?? "").split(",").filter(Boolean).slice(0, 8);
@@ -103,7 +103,7 @@ export default function CompareView() {
                       <td key={r.id} className="num">
                         {fmt(v)}
                         {i > 0 && typeof v === "number" && typeof b === "number" && b !== 0 && (
-                          <Delta pct={((v - b) / Math.abs(b)) * 100} better={c.better} />
+                          <Delta pct={((v - b) / Math.abs(b)) * 100} better={reliable(r, [c.key]) && reliable(base, [c.key]) ? c.better : null} />
                         )}
                       </td>
                     );
@@ -134,14 +134,15 @@ export default function CompareView() {
   );
 }
 
-function Delta({ pct, better }: { pct: number; better: Better }) {
+function Delta({ pct, better }: { pct: number; better: Better | null }) {
   if (Math.abs(pct) < 0.05) return <span className="muted" style={{ marginLeft: 6 }}>±0%</span>;
-  const good = isImprovement(pct, better);  // null for a diagnostic KPI: no colour, no verdict
+  const good = better && isImprovement(pct, better);  // null for a diagnostic KPI: no colour, no verdict
   return (
     <span className={good === null ? "muted" : undefined}
           style={{ marginLeft: 6, color: good === null ? undefined : good ? "var(--delta-good)" : "var(--delta-bad)", fontSize: 12 }}>
       {pct > 0 ? "▲" : "▼"} {Math.abs(pct).toFixed(1)}%
       {good !== null && <span className="sr-only">{good ? " better" : " worse"}</span>}
+      {better === null ? " not decided" : ""}
     </span>
   );
 }

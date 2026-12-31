@@ -152,4 +152,4 @@ def test_cautions_reach_whoever_chooses_a_design(study):
     assert "scope" in out and len(out["cautions"]) == 1
     assert "scope" in asyncio.run(tb.get_product("crashbox"))
     p = _preview(client, sid, "suggest", {"q": 1}).json()
-    assert "in 2 of the 8 runs" in p["cautions"][0]
+    assert "2 completed runs are left out" in p["cautions"][0] and not {late, old} & set(p["spec"]["training_run_ids"])

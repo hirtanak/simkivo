@@ -30,11 +30,12 @@ def report(q):
             for m in q.MESHERS:
                 out[part].append({"name": n, "size": s, "mesher": m, "problems": []})
                 if part == "meshes":
-                    out[part][-1]["params"] = p
+                    out[part][-1] |= {"params": p, "nodes": 500, "elements": 480, "aspect_max": 2.0, "angle_min": 80.0,
+                                      "angle_max": 100.0, "area_mm2": 5e4}
                     continue
                 k = (list(q.DESIGNS).index(n) + 1) * (1.02 if m == "meshnavo" else 1)
                 out[part][-1] |= {
-                    "max_crush_mm": 20 + k, "peak_force_kN": 200 - 5 * k, "mean_force_kN": 50 + k, "late_force_ratio": 0.5,
+                    "exit_code": 0, "crush_complete": 1, "max_crush_mm": 20 + k, "peak_force_kN": 200 - 5 * k, "mean_force_kN": 50 + k, "late_force_ratio": 0.5,
                     "energy_balance_error_pct": 0.1, "hourglass_energy_ratio": 0.001, "contact_energy_max_ratio": 0.001,
                     "added_mass_pct": 0.0}
     return out
@@ -67,6 +68,12 @@ def test_a_complete_run_passes(q, report):
     (lambda r: _row(r, "bead-x", part="meshes").update(params={}), "other parameters for"),
     (lambda r: _row(r, "bead-x", "gmsh").update(problems=["the solve failed"]), "the solve failed"),
     (lambda r: _row(r, "bead-x").update(peak_force_kN=float("nan")), "peak_force_kN is nan"),
+    (lambda r: _row(r, "mesh-03", part="meshes", size=3.0).update(aspect_max=float("nan")), "aspect_max is nan"),
+    (lambda r: _row(r, "mesh-03", part="meshes", size=3.0).pop("elements"), "elements is None"),
+    (lambda r: _row(r, "mesh-03", part="meshes", size=3.0).update(area_mm2=0), "area_mm2 is 0"),
+    (lambda r: _row(r, "bead-x", part="meshes").update(angle_min=12.0), "element shapes outside"),
+    (lambda r: _row(r, "bead-x").update(exit_code=1), "the solve failed"),
+    (lambda r: _row(r, "bead-x").pop("crush_complete"), "the solve failed"),
     (lambda r: _row(r, "bead-x").pop("late_force_ratio"), "late_force_ratio is None"),
     (lambda r: _row(r, "bead-x").update(hourglass_energy_ratio=0.2), "hourglass_energy_ratio 0.2 over"),
     (lambda r: _row(r, "bead-x").update(peak_force_kN=140.0), "peak_force_pct -2"),
@@ -91,7 +98,16 @@ def test_a_peak_the_product_warns_of_has_no_limit(q, report):
     row = next(c for c in result["comparison"] if c["name"] == "bead-xy" and c["size"] == 5)
     assert row["peak_limited"] and row["peak_force_pct"] < -40
     flips = result["decisions"]["5"]["constraint_flips"]
-    assert flips["n"] > 5 and flips["without_caution"] == []
+    assert flips["n"] > 5 and flips["decided"] == []
+
+
+@pytest.mark.parametrize("curve", [([], []), ([0, 10, 30], [0, float("nan"), 5]), ([0, 0, 0], [0, 1, 1]), ([0, 30], [0, 1, 2])])
+def test_a_broken_force_curve_fails(q, report, curve):
+    failed = []
+    bad, good = tuple(map(np.array, curve)), (np.linspace(0, 30, 50), np.linspace(1, 100, 50))
+    q.judge(report, lambda n, s, m: bad if (n, m) == ("plain", "meshnavo") else good,
+            lambda what, p: failed.extend(p))
+    assert any("force over the travel" in f for f in failed) and any("no sound pair of solves: plain" in f for f in failed)
 
 
 def test_ties_share_their_rank(q):

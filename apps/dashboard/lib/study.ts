@@ -1,6 +1,6 @@
 // Ranking and Pareto fronts over run KPIs, honouring each KPI's direction.
 // Same definitions as the API's simkivo_api/analysis.py.
-import type { Better, Constraint, LeftOut, Product } from "@/lib/api";
+import type { Better, Constraint, LeftOut, Product, Run } from "@/lib/api";
 
 type Kpis = Record<string, unknown>;
 
@@ -55,6 +55,34 @@ export const comparable = (r: { state: string; kpis: Kpis }, product: Product) =
 
 /** Every constraint holds (a missing constrained KPI counts as not feasible). */
 export const feasible = (k: Kpis, constraints: Constraint[]) => violations(k, constraints)?.length === 0;
+
+type Judged = Pick<Run, "kpis" | "uncertain">;
+
+/** Whether designs may be ordered by these KPIs of a run. */
+export const reliable = (r: Judged, keys: string[]) => !keys.some((k) => r.uncertain?.[k]);
+
+/** The constraints moved by what another mesh can change (side 1: met for certain; -1: not broken for certain). */
+const withMargin = (cons: Constraint[], spread: Record<string, number>, side: 1 | -1): Constraint[] =>
+  cons.map((c) => ({ ...c, value: c.value - side * (c.op === "<=" ? 1 : -1) * (spread[c.kpi] ?? 0) * Math.abs(c.value) }));
+
+/** "undecided": no limit is broken for certain, but a value is uncertain or too near its limit. */
+export function decide(r: Judged, cons: Constraint[], product: Product): "feasible" | "infeasible" | "undecided" {
+  const spread = product.spread ?? {};
+  if (violations(r.kpis, cons) === null
+      || !feasible(r.kpis, withMargin(cons.filter((c) => reliable(r, [c.kpi])), spread, -1))) return "infeasible";
+  return reliable(r, cons.map((c) => c.kpi)) && feasible(r.kpis, withMargin(cons, spread, 1)) ? "feasible" : "undecided";
+}
+
+/** Why a run is not ranked by `keys` under the constraints, or where it must not be relied on. */
+export function undecidedBy(r: Judged, keys: string[], cons: Constraint[], product: Product): string[] {
+  const out = [...new Set([...keys, ...cons.map((c) => c.kpi)])].flatMap((k) => r.uncertain?.[k] ?? []);
+  for (const c of cons) {
+    if (reliable(r, [c.kpi]) && decide(r, [c], product) === "undecided") {
+      out.push(`${c.kpi} ${Number(r.kpis[c.kpi]).toPrecision(4)} is within ${Math.round((product.spread?.[c.kpi] ?? 0) * 100)}% of the limit ${c.value}, which is what the mesh can change: not decided`);
+    }
+  }
+  return out;
+}
 
 export const constraintText = (c: Constraint) => `${c.kpi} ${c.op === "<=" ? "≤" : "≥"} ${c.value}`;
 

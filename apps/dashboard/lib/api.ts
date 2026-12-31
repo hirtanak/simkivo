@@ -20,6 +20,8 @@ export interface Run {
   job_id: string | null;
   workdir: string | null;
   kpis: Record<string, number | boolean | null>;
+  /** KPIs of this run that must not order designs or decide a limit, and why */
+  uncertain?: Record<string, string>;
   build_info: Record<string, unknown>;
   error: string | null;
   created_at: string;
@@ -55,6 +57,8 @@ export interface Product {
   meshers?: Record<string, string | null>;
   /** set when its results only compare designs: what they are not good for */
   screening?: string | null;
+  /** KPI -> share of a limit within which its value does not decide the limit (screening products) */
+  spread?: Record<string, number>;
   params_schema: JsonSchema;
   options_schema: JsonSchema;
   defaults: { params: Record<string, unknown>; options: Record<string, unknown> };
@@ -398,6 +402,8 @@ interface RunCounts {
   runs: number; completed: number; failed: number; active: number; best: Best | null;
   /** completed runs that meet the study's constraints; null when it has none */
   feasible?: number | null;
+  /** those that neither meet nor break them for certain */
+  undecided?: number | null;
 }
 
 /** A limit on a result KPI, e.g. max_stress_mpa <= 200 (in the KPI's unit). */
@@ -469,8 +475,6 @@ export interface Study extends RunCounts {
   /** detail only */
   trials?: Trial[];
   unassigned_runs?: number;
-  /** run id -> what not to conclude from its objectives and constrained KPIs */
-  cautions?: Record<string, string[]>;
   /** the completed runs (baseline included) by the conditions they were computed under */
   conditions?: Condition[];
 }
@@ -560,6 +564,8 @@ export interface Screen {
   constraints: Constraint[]; unchecked_constraints: Constraint[];
   /** how many screened designs probably meet them; null without constraints */
   feasible_designs: number | null;
+  /** the limits were predicted with what another mesh can change to spare (screening products) */
+  with_margin?: boolean;
   /** more than one: the training runs mix conditions */
   training_conditions: { label: string; runs: number }[];
   /** closest: none meets the constraints; none_valid / check_limit: nothing found */

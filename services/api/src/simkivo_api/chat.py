@@ -41,7 +41,17 @@ from simkivo_model import meshers
 from simkivo_model.products import bench_beam, bench_channel, bench_cylinder
 
 from . import logs
-from .analysis import cautions, change_pct, feasible, pareto, rank, verdict, violations
+from .analysis import (
+    cautions,
+    change_pct,
+    decide,
+    pareto,
+    qualified,
+    rank,
+    reliable,
+    verdict,
+    violations,
+)
 from .conditions import describe, main_group, run_key
 from .db import ChatSession, ChatStore, LlmUsage, Run, Study
 from .events import Broker
@@ -193,6 +203,8 @@ def _run_brief(run: Run, full: bool = False) -> dict:
          "cluster": run.cluster, "kpis": {k: v for k, v in (run.kpis or {}).items()
                                           if not isinstance(v, bool)},
          "url": f"/runs/{run.id}"}
+    if run.state == "COMPLETED" and (unsure := PRODUCTS[run.product].uncertain(run.kpis or {})):
+        d["not_reliable"] = list(unsure)
     if full:
         d |= {"params": run.params, "options": run.options, "ntasks": run.ntasks,
               "error": (run.error or "")[-600:] or None, "created_at": _public(run)["created_at"],
@@ -349,7 +361,8 @@ class Toolbox:
                 "baseline and the Pareto-optimal set for two objectives. Select runs by study (and "
                 "trial), ids or label prefix. Without sort_by, a study's objectives are used. With "
                 "constraints (the study's, or given here) only runs that satisfy them are ranked "
-                "first and form the Pareto set; the others follow with their violations. Failed runs, and "
+                "first and form the Pareto set; the others follow with their violations. rank null, feasible null "
+                "and not_reliable mean not decided: such a run is never the best design. Failed runs, and "
                 "runs whose KPIs cannot be compared (e.g. the crash was not over), are in not_ranked.",
                 _obj({"product": {"type": "string", "enum": products},
                       "study_id": {"type": "string"},
@@ -609,7 +622,7 @@ class Toolbox:
             raise ValueError("runs belong to different products")
         base_out = _no_reference(base)
         out = [r.label for r in others if not comparable(r)]
-        kpis = []
+        kpis, screening = [], PRODUCTS[base.product].screening
         for key, unit, better in PRODUCTS[base.product].kpi_columns:
             b = base.kpis.get(key)
             row = {"kpi": key, "unit": unit, "better": better, "baseline": b, "designs": []}
@@ -617,8 +630,9 @@ class Toolbox:
                 v = r.kpis.get(key)
                 pct = change_pct(v, b) if not base_out and comparable(r) else None
                 pct = round(pct, 1) if pct is not None else None
+                sure = all(reliable(screening, x.kpis, [key]) for x in (base, r))
                 row["designs"].append({"run": r.label, "value": v, "change_vs_baseline_pct": pct,
-                                       "verdict": verdict(pct, better)})
+                                       "verdict": verdict(pct, better) if sure or pct is None else "not decided"})
             kpis.append(row)
         ids = [base.id, *(r.id for r in others)]
         return {"baseline": {"id": base.id, "label": base.label, "params": base.params},
@@ -632,7 +646,7 @@ class Toolbox:
                                    for c in groups],
                     "conditions_note": "computed under different conditions: differences are not only due to the designs"}
                    if (groups := describe([base, *others])) else {}),
-                **({"scope": screening.text} if (screening := PRODUCTS[base.product].screening) else {}),
+                **({"scope": screening.text} if screening else {}),
                 **({"cautions": say} if (say := {r.label: c for r in (base, *others) if comparable(r) and (
                     c := cautions(screening, r.kpis, list(PRODUCTS[base.product].better)))}) else {}),
                 "kpis": kpis, "compare_url": "/compare?ids=" + ",".join(ids)}
@@ -684,7 +698,7 @@ class Toolbox:
                 continue
             d = self.studies.summary(self.owner, st)
             out.append({k: d[k] for k in ("id", "name", "product", "status", "objectives",
-                                          "constraints", "runs", "completed", "feasible", "active",
+                                          "constraints", "runs", "completed", "feasible", "undecided", "active",
                                           "trials_count", "best")}
                        | {"url": f"/studies?id={st.id}"})
         return out
@@ -700,7 +714,7 @@ class Toolbox:
                     {"run_id": i, "cautions": c} for i, c in d["cautions"].items()]) else {}),
                 "baseline": {"id": base.id, "label": base.label} if base else None,
                 "trials_count": d["trials_count"], "runs_total": d["runs"],
-                "runs_completed": d["completed"], "runs_feasible": d["feasible"], "best": d["best"],
+                "runs_completed": d["completed"], "runs_feasible": d["feasible"], "runs_undecided": d["undecided"], "best": d["best"],
                 "budget": d["budget"],
                 "trials": [{k: t.get(k) for k in ("id", "seq", "label", "kind", "parent_trial_id",
                                                    "note", "runs", "completed", "active", "best")}
@@ -895,23 +909,31 @@ class Toolbox:
             other = {r.id for r in cands if r.id not in keep}
             cands = [r for r in cands if r.id not in other]
         done = [cands[i] for i in rank([r.kpis for r in cands], sort_by, better[sort_by])]
-        if cons:  # feasible designs first, each part in KPI order
-            done = ([r for r in done if feasible(r.kpis, cons)]
-                    + [r for r in done if not feasible(r.kpis, cons)])
+        # what may be ranked first, then what is not decided, then what breaks a constraint, each in KPI order
+        screening, used = PRODUCTS[product].screening, list(filter(None, (sort_by, second_objective)))
+        state = {r.id: decide(screening, r.kpis, cons) for r in done}
+        first = {done[i].id for i in qualified(screening, [r.kpis for r in done], [sort_by], cons)}
+        done.sort(key=lambda r: 0 if r.id in first else 2 if state[r.id] == "infeasible" else 1)
         base_out = _no_reference(base) if base else None
 
         def pct(r: Run, k: str):
             p = change_pct(r.kpis.get(k), base.kpis.get(k) if base else None)
             return round(p, 2) if p is not None else None
 
-        screening, used = PRODUCTS[product].screening, list(filter(None, (sort_by, second_objective)))
+        def change(r: Run, k: str) -> dict:
+            sure = all(reliable(screening, x.kpis, [k]) for x in (base, r))
+            return {"pct": (p := pct(r, k)), "verdict": verdict(p, better[k]) if sure or p is None else "not decided"}
+
         front: list[str] = []
+        raw: list[str] = []
         if second_objective:
             objs = {sort_by: better[sort_by], second_objective: better[second_objective]}
             # designs only, as on the study page: the baseline is the reference, not a candidate
-            cands = [r for r in done if (not base or r.id != base.id)
-                     and (not cons or feasible(r.kpis, cons))]
-            front = [cands[i].label for i in pareto([r.kpis for r in cands], objs)]
+            cands = [r for r in done if not base or r.id != base.id]
+            sure = [cands[i] for i in qualified(screening, [r.kpis for r in cands], used, cons)]
+            front = [sure[i].label for i in pareto([r.kpis for r in sure], objs)]
+            every = [r for r in cands if not violations(r.kpis, cons)]
+            raw = [every[i].label for i in pareto([r.kpis for r in every], objs)]
         return {
             "sort_by": sort_by, "better": better[sort_by], "baseline": base.label if base else None,
             "baseline_kpis": ({k: base.kpis.get(k) for k in filter(None, (sort_by, second_objective))}
@@ -932,16 +954,19 @@ class Toolbox:
                                  "do not compare those with it, and no change is given for them"}
                if base and done and any(not same_as_base(r) for r in done) else {}),
             **({"scope": screening.text} if screening else {}),
-            "ranking": [{"rank": i + 1, "label": r.label, "id": r.id, sort_by: r.kpis[sort_by],
+            "ranking": [{"rank": i + 1 if r.id in first else None, "label": r.label, "id": r.id, sort_by: r.kpis[sort_by],
                          **({second_objective: r.kpis.get(second_objective)} if second_objective else {}),
                          # per objective: % change and whether that is better or worse, so the
                          # answer never has to work out the sign itself
-                         "vs_baseline": {k: {"pct": pct(r, k), "verdict": verdict(pct(r, k), better[k])}
+                         "vs_baseline": {k: change(r, k)
                                          for k in filter(None, (sort_by, second_objective))}
                          if same_as_base(r) and r.id != base.id else None,
                          "params": r.params,
                          **({"cautions": say} if (say := cautions(screening, r.kpis, used, cons)) else {}),
-                         **({"feasible": feasible(r.kpis, cons),
+                         **({"not_reliable": bad} if (bad := [k for k in dict.fromkeys([*used, *(c["kpi"] for c in cons)])
+                                                             if not reliable(screening, r.kpis, [k])]) else {}),
+                         # None: not decided (a value near its limit, or one that depends on the mesh)
+                         **({"feasible": {"feasible": True, "infeasible": False}.get(state[r.id]),
                              "violations": [{k: v[k] for k in ("kpi", "op", "value", "actual")}
                                             for v in violations(r.kpis, cons) or []]}
                             if cons else {}),
@@ -949,7 +974,10 @@ class Toolbox:
                             if (est := _derived(product, r.params)).get("tube_mass_kg") else {})}
                         for i, r in enumerate(done[:30])],
             "pareto_optimal": front,
-            **({"constraints": cons, "feasible_runs": sum(feasible(r.kpis, cons) for r in done)}
+            **({"pareto_exploratory": raw, "pareto_exploratory_note": "also counts values and limits that are not "
+                "decided: for exploring only, never the answer"} if raw != front else {}),
+            **({"constraints": cons, "feasible_runs": list(state.values()).count("feasible"),
+                "undecided_runs": list(state.values()).count("undecided")}
                if cons else {}),
             "study_url": (f"/studies?id={study.id}" + (f"&trial={trial_id}" if trial_id else "")
                           if study else f"/study?product={product}"
@@ -1168,7 +1196,8 @@ How to work:
 - Limits on results the user states (e.g. "stress at most 200 MPa", "deflection within 2 mm")
   are study constraints: pass them to create_study or set_study_constraints in the KPI's unit, so
   the best design, rank_runs, the Pareto set, refine and suggest only count designs that meet
-  them. A design that breaks a constraint is never the answer, however good its objectives.
+  them. A design that breaks a constraint is never the answer, however good its objectives, and
+  neither is one that is "undecided" or "not_reliable": say that it needs an independent check.
 {DIAGNOSIS_HINT if hint else ""}- A run that failed at its wall-clock limit (failure "walltime" in get_run) can continue with
   restart_run mode resume if its product supports it, usually with a longer walltime; any other
   failed run is retried with mode retry. Explain the failure (error, failure) first.

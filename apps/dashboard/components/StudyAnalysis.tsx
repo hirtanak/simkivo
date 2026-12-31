@@ -6,20 +6,22 @@ import { useState } from "react";
 import ScatterChart, { type ScatterGroup, type ScatterPoint } from "@/components/ScatterChart";
 import { TERMINAL, type Condition, type Constraint, type Product, type Run } from "@/lib/api";
 import { fmt, kpiLabel } from "@/lib/format";
-import { betterOf, changePct, comparable, constraintText, feasible, isImprovement, isObjective, num, objectiveKeys, pareto, rank, violations } from "@/lib/study";
+import { betterOf, changePct, comparable, constraintText, decide, isImprovement, isObjective, num, objectiveKeys, pareto, rank, reliable, undecidedBy, violations } from "@/lib/study";
 
 // Reference palette: the first three categorical slots validate for scatter (all pairs).
 const GROUPS: ScatterGroup[] = [
   { name: "Design", color: "var(--series-1)" },
   { name: "Pareto-optimal", color: "var(--series-2)" },
   { name: "Baseline", color: "var(--series-3)" },
+  { name: "Not decided", color: "var(--series-4)", r: 4 },
   { name: "Breaks a constraint", color: "var(--text-muted)", r: 4 },
 ];
 
 /** Scatter / Pareto, sensitivity and ranking for a set of runs of one product.
  *  `objectives` (most important first) set the initial axes and ranking; with `constraints`
- *  only the designs that meet them can be best or Pareto-optimal. */
-export default function StudyAnalysis({ product, runs, baselineId, objectives, constraints = [], conditions = [], cautions, trialLabel }: {
+ *  only the designs that meet them can be best or Pareto-optimal. Where a value depends on the mesh, or
+ *  is too near a limit, the design is shown but not decided on: for the KPIs chosen here, not the study's. */
+export default function StudyAnalysis({ product, runs, baselineId, objectives, constraints = [], conditions = [], trialLabel }: {
   product: Product;
   runs: Run[];
   baselineId: string | null;
@@ -27,8 +29,6 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
   constraints?: Constraint[];
   /** runs computed under different conditions: only those of one are compared at a time */
   conditions?: Condition[];
-  /** run id -> what not to conclude from its values; without it, the runs' own warnings */
-  cautions?: Record<string, string[]>;
   /** short trial name per run (e.g. "T2"), shown in the ranking */
   trialLabel?: (r: Run) => string | undefined;
 }) {
@@ -67,11 +67,15 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
   const base = anyBase && baseValid && (!group || group.ids.has(anyBase.id)) ? anyBase : undefined;
   const labelOf = (r: Run) => { const l = conditions.find((c) => c.run_ids.includes(r.id))?.label; return l ? ` (${l})` : ""; };
   const designs = done.filter((r) => !isBaseline(r));
-  const ok = (r: Run) => feasible(r.kpis, constraints);
-  const candidates = designs.filter(ok);
+  const state = new Map(done.map((r) => [r.id, decide(r, constraints, product)]));
+  const candidates = designs.filter((r) => state.get(r.id) === "feasible");
+  const undecided = designs.filter((r) => state.get(r.id) === "undecided");
   // a front needs two objectives; a parameter on X gives a plain scatter
   const front = isObjective(better[xKey]) && isObjective(better[yKey]) && xKey !== yKey
-    ? pareto(candidates, [[xKey, better[xKey]], [yKey, better[yKey]]]) : [];
+    ? pareto(candidates.filter((r) => reliable(r, [xKey, yKey])), [[xKey, better[xKey]], [yKey, better[yKey]]]) : [];
+  // what a design's place in a chart of these KPIs says
+  const groupOf = (r: Run, keys: string[]) => isBaseline(r) ? "Baseline" : state.get(r.id) === "infeasible" ? "Breaks a constraint"
+    : state.get(r.id) === "undecided" || !reliable(r, keys) ? "Not decided" : "Design";
   const frontIds = new Set(front.map((r) => r.id));
   // with several trials on one chart, "D04" alone is ambiguous: prefix the trial ("T2 D04")
   const short = (r: Run) => {
@@ -84,27 +88,30 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
   const points: ScatterPoint[] = done.flatMap((r) => {
     const x = num(r.kpis[xKey] ?? r.params[xKey]), y = num(r.kpis[yKey]);
     if (x === null || y === null) return [];
-    const group = isBaseline(r) ? "Baseline" : frontIds.has(r.id) ? "Pareto-optimal"
-      : constraints.length && !ok(r) ? "Breaks a constraint" : "Design";
+    const group = frontIds.has(r.id) ? "Pareto-optimal" : groupOf(r, [xKey, yKey]);
     return [{ id: r.id, label: r.label, x, y, group, href: `/runs/${r.id}`,
               short: group === "Design" ? undefined : short(r) }];
   });
 
   const rankBetter = better[rankKey] ?? "lower";
   const sortedRuns = isObjective(rankBetter) ? rank(done, rankKey, rankBetter) : [];
-  // designs that meet the constraints first, as in the API's rank_runs
-  const ranked = constraints.length
-    ? [...sortedRuns.filter(ok), ...sortedRuns.filter((r) => !ok(r))] : sortedRuns;
-  const best = ranked.find((r) => !isBaseline(r) && ok(r));
+  // as in the API's rank_runs: what may be ranked, then what is not decided, then what breaks a constraint
+  const place = (r: Run) => state.get(r.id) === "infeasible" ? 2 : state.get(r.id) === "undecided" || !reliable(r, [rankKey]) ? 1 : 0;
+  const ranked = [0, 1, 2].flatMap((p) => sortedRuns.filter((r) => place(r) === p));
+  const best = ranked.find((r) => !isBaseline(r) && place(r) === 0);
+  const notRanked = designs.filter((r) => place(r) === 1).length;
+  const inFront = candidates.filter((r) => reliable(r, [xKey, yKey])).length;
   const delta = (r: Run, k: string) => changePct(r.kpis[k], base?.kpis[k]);
   // parameters that actually vary between designs (constant ones only widen the table)
   const varied = numericParams.filter((k) => new Set(designs.map((r) => r.params[k])).size > 1);
   const toggle = (id: string) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : s.length < 8 ? [...s, id] : s));
   const label = (k: string) => (numericParams.includes(k) ? (product.params_schema.properties?.[k]?.title ?? k) : kpiLabel(k));
   const dir = (k: string) => (better[k] === "lower" ? " ↓" : better[k] === "higher" ? " ↑" : "");
-  const cautionsOf = (r: Run) => cautions ? cautions[r.id] ?? [] : (r.kpis?._warnings ?? []) as unknown as string[];
+  const cautionsOf = (r: Run, keys = [rankKey, xKey, yKey]) => undecidedBy(r, keys, constraints, product);
+  const unsureKpis = (r: Run) => [...new Set([rankKey, xKey, yKey, ...constraints.map((c) => c.kpi)])]
+    .filter((k) => undecidedBy(r, [k], constraints.filter((c) => c.kpi === k), product).length > 0);
   const bestDelta = best ? delta(best, rankKey) : null;
-  const bestGood = bestDelta === null ? null : isImprovement(bestDelta, rankBetter);
+  const bestGood = bestDelta === null || (base && !reliable(base, [rankKey])) ? null : isImprovement(bestDelta, rankBetter);
 
   return (
     <div className="stack">
@@ -114,6 +121,7 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
           {failed.length ? `, ${failed.length} failed` : ""}
           {unranked > 0 && ` · ${unranked} not ranked (needs ${product.valid_when.map(constraintText).join(", ")})`}
           {constraints.length > 0 && ` · ${candidates.length} of ${designs.length} designs meet ${constraints.map(constraintText).join(", ")}`}
+          {undecided.length > 0 && `, ${undecided.length} not decided`}
           {base ? ` · baseline: ${base.label}` : anyBase && !baseValid ? ` · the baseline ${anyBase.label} cannot be compared with (needs ${product.valid_when.map(constraintText).join(", ")})`
             : anyBase ? ` · the baseline ${anyBase.label} was computed under other conditions${labelOf(anyBase)}: not compared` : " · no completed baseline"}
         </span>
@@ -138,6 +146,7 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
         <div className="tiles">
           <div className="tile"><div className="label">Best design by {kpiLabel(rankKey)} (excluding baseline)</div>
             <div className="value" style={{ fontSize: 18 }}><Link href={`/runs/${best.id}`}>{best.label}</Link></div>
+            {notRanked > 0 && <div className="secondary" style={{ fontSize: 12 }}>{notRanked} not decided: not ranked</div>}
             {cautionsOf(best).map((c) => <div key={c} className="error" style={{ fontSize: 12 }}>⚠ {c}</div>)}</div>
           <div className="tile"><div className="label">Its {kpiLabel(rankKey)}{base ? " vs baseline" : ""}</div>
             <div className="value num">{fmt(best.kpis[rankKey])}
@@ -147,9 +156,12 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
                   {bestGood === null ? "" : bestGood ? " better" : " worse"}
                 </span>)}</div></div>
           <div className="tile"><div className="label">Pareto-optimal designs</div>
-            <div className="value num">{front.length}<span className="unit">of {candidates.length}</span></div></div>
+            <div className="value num">{front.length}<span className="unit">of {inFront}</span></div></div>
         </div>
       )}
+
+      {!best && ranked.length > 0 && notRanked > 0 && (
+        <p className="error" style={{ margin: 0 }}>No design is ranked by {kpiLabel(rankKey)}: {notRanked} not decided. The reasons are in the table below.</p>)}
 
       <div className="card">
         <div className="row" style={{ gap: 16, marginBottom: 8 }}>
@@ -165,7 +177,7 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
           </label>
           <span className="muted" style={{ fontSize: 12 }}>
             {front.length > 0
-              ? "Pareto front: designs no other design beats on both axes (↓ lower / ↑ higher is better)."
+              ? `Pareto front: designs no other design beats on both axes (↓ lower / ↑ higher is better)${candidates.length + undecided.length > inFront ? "; those not decided are left out" : ""}.`
               : "Pick two objectives (↓ or ↑) for X and Y to see the Pareto front."}
           </span>
         </div>
@@ -183,8 +195,7 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
                               const x = num(r.params[k]), y = num(r.kpis[rankKey]);
                               return x === null || y === null ? [] : [{
                                 id: r.id, label: r.label, x, y, href: `/runs/${r.id}`,
-                                group: frontIds.has(r.id) ? "Pareto-optimal"
-                                  : constraints.length && !ok(r) ? "Breaks a constraint" : "Design" }];
+                                group: frontIds.has(r.id) && reliable(r, [rankKey]) ? "Pareto-optimal" : groupOf(r, [rankKey]) }];
                             })} />
             </div>
           ))}
@@ -214,24 +225,25 @@ export default function StudyAnalysis({ product, runs, baselineId, objectives, c
               const d = delta(r, rankKey);
               const good = d === null ? null : isImprovement(d, rankBetter);
               const broken = constraints.length ? violations(r.kpis, constraints) : [];
+              const why = cautionsOf(r);
               return (
-                <tr key={r.id} style={broken?.length === 0 ? undefined : { opacity: 0.55 }}>
+                <tr key={r.id} style={place(r) < 2 ? undefined : { opacity: 0.55 }}>
                   <td><input type="checkbox" checked={selected.includes(r.id)} onChange={() => toggle(r.id)}
                              aria-label={`Select ${r.label}`} /></td>
-                  <td className="num">{i + 1}</td>
+                  <td className="num">{place(r) === 0 ? i + 1 : "–"}</td>
                   <td><Link href={`/runs/${r.id}`}>{r.label}</Link>
                     {isBaseline(r) && <span className="muted"> · baseline</span>}
                     {frontIds.has(r.id) && <span className="muted"> · Pareto</span>}
-                    {cautionsOf(r).length > 0 && <span className="error" style={{ fontSize: 12 }} title={cautionsOf(r).join("\n")}
-                      aria-label={cautionsOf(r).join(" ")}> · ⚠ not decided</span>}
+                    {why.length > 0 && <span className="error" style={{ fontSize: 12 }} title={why.join("\n")}
+                      aria-label={why.join(" ")}> · ⚠ not decided: {unsureKpis(r).map(kpiLabel).join(", ")}</span>}
                     {broken === null && <span className="muted"> · constraint KPI missing</span>}
                     {broken && broken.length > 0 && <span className="error" style={{ fontSize: 12 }}>
-                      {" · breaks "}{broken.map((v) => `${constraintText(v)} (${fmt(v.actual)})`).join(", ")}</span>}</td>
+                      {place(r) === 2 ? " · breaks " : " · beyond "}{broken.map((v) => `${constraintText(v)} (${fmt(v.actual)})`).join(", ")}</span>}</td>
                   {trialLabel && <td className="secondary">{trialLabel(r) ?? "–"}</td>}
                   {varied.map((k) => (
                     <td key={k} className="num">{isBaseline(r) ? "–" : fmt(r.params[k])}</td>))}
                   {kpiKeys.map((k) => <td key={k} className="num">{fmt(r.kpis[k])}</td>)}
-                  <td className="num" style={{ color: good === null || isBaseline(r) ? undefined
+                  <td className="num" style={{ color: good === null || isBaseline(r) || !reliable(r, [rankKey]) || (base && !reliable(base, [rankKey])) ? undefined
                     : good ? "var(--delta-good)" : "var(--delta-bad)" }}>
                     {d === null || isBaseline(r) ? "–" : `${d > 0 ? "▲" : "▼"} ${Math.abs(d).toFixed(1)}%`}
                   </td>

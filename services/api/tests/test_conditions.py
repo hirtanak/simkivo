@@ -26,7 +26,7 @@ def _computed(client, sid, ts, options, scale=1.0, **params):
     for run, t in zip(r["runs"], ts, strict=True):
         wait_state(client, run["id"], DONE)
         client.app.state.db.update(run["id"], kpis={
-            "max_crush_mm": scale * (80 - 20 * t), "peak_force_kN": scale * 100 * t, "absorbed_energy_J": 2460.0,
+            "max_crush_mm": scale * (80 - 20 * t), "peak_force_kN": scale * 100 * t, "late_force_ratio": 0.5, "absorbed_energy_J": 2460.0,
             "crush_complete": 1})
     return r["trial"]["id"], [x["id"] for x in r["runs"]]
 
@@ -108,11 +108,11 @@ def test_a_surrogate_is_used_under_its_conditions_and_the_studys_constraints(mak
         free = screen()
         assert free["feasible_designs"] is None and "feasible_p" not in free["designs"][0]
         assert max(d["params"]["thickness"] for d in free["designs"]) > 2.0
-        # peak force <= 180 kN: thickness up to 1.8; the KPI the model lacks is said
+        # peak force <= 180 kN, with 15 % to spare: thickness up to 1.53; the KPI the model lacks is said
         study(constraints=[{"kpi": "peak_force_kN", "op": "<=", "value": 180},
                            {"kpi": "energy_absorption_ratio", "op": ">=", "value": 0.9}])
         s = screen()
-        assert all(d["params"]["thickness"] <= 1.82 and d["feasible_p"] >= 0.5 for d in s["designs"])
+        assert all(d["params"]["thickness"] <= 1.55 and d["feasible_p"] >= 0.5 for d in s["designs"])
         assert 0 < s["feasible_designs"] < 2000
         assert [c["kpi"] for c in s["unchecked_constraints"]] == ["energy_absorption_ratio"]
         # nothing meets it: the closest, the thinnest walls
@@ -298,7 +298,8 @@ def test_screening_picks_only_trusted_valid_designs(make_client, monkeypatch):
         sid = client.post("/api/studies", json={"name": "Pick", "product": "crashbox"}).json()["id"]
         _computed(client, sid, (1.4, 1.55, 1.7, 1.85, 2.0, 2.2), {})
         sg = client.post(f"/api/studies/{sid}/surrogates", json={"kind": "gp"}).json()
-        client.patch(f"/api/studies/{sid}", json={"constraints": [{"kpi": "peak_force_kN", "op": "<=", "value": 180}]})
+        # met for certain up to 180 kN
+        client.patch(f"/api/studies/{sid}", json={"constraints": [{"kpi": "peak_force_kN", "op": "<=", "value": 180 / 0.85}]})
 
         def screen(valid=None):
             s = svc.screen(USER, sid, sg["id"], n=2000, top=3, valid=valid)

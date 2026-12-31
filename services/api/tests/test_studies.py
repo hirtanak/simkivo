@@ -5,7 +5,7 @@ from simkivo_api.studies import refine_ranges
 DONE = {"COMPLETED", "FAILED", "ERROR"}
 
 
-STOPPED = {"final_impactor_velocity_ms": -1.0, "crush_complete": 1}  # the crash is over: the run can be ranked
+STOPPED = {"final_impactor_velocity_ms": -1.0, "crush_complete": 1, "late_force_ratio": 0.5}  # the crash is over: the run can be ranked
 
 
 def _study(client, **kw):
@@ -281,45 +281,49 @@ def test_constraints_on_results_decide_best_front_refine_and_suggest(make_client
         for run in r["runs"]:
             wait_state(client, run["id"], DONE)
         db = client.app.state.db
-        # more energy always costs more peak force; above 200 kN the designs break the limit
+        # more energy always costs more peak force. 15 % either side of the limit nothing is decided:
+        # up to 170 kN designs meet it, above 230 kN they break it
         for run, t in zip(r["runs"], ts, strict=True):
             db.update(run["id"], kpis={**STOPPED, "absorbed_energy_J": 1000 * t, "peak_force_kN": 100 * t})
         d = client.get(f"/api/studies/{sid}").json()
-        assert d["feasible"] == 4 and d["completed"] == 6
-        assert d["best"]["run_id"] == r["runs"][3]["id"]  # 2.0 mm: most energy within 200 kN
+        assert (d["feasible"], d["undecided"], d["completed"]) == (2, 3, 6)
+        assert d["best"]["run_id"] == r["runs"][1]["id"]  # 1.6 mm: most energy for certain within 200 kN
         prev = client.post(f"/api/studies/{sid}/trials/preview", json={
             "kind": "refine", "parent_trial_id": r["trial"]["id"], "cluster": "dev",
             "spec": {"n": 2, "top_k": 2, "shrink": 0.1}}).json()
-        assert prev["spec"]["elite_run_ids"] == [r["runs"][3]["id"], r["runs"][2]["id"]]
+        assert prev["spec"]["elite_run_ids"] == [r["runs"][1]["id"], r["runs"][0]["id"]]
 
         tb = Toolbox(client.app.state.runner, USER)
         out = asyncio.run(tb.rank_runs(study_id=sid))
-        assert out["feasible_runs"] == 4 and out["constraints"] == d["constraints"]
+        assert (out["feasible_runs"], out["undecided_runs"]) == (2, 3) and out["constraints"] == d["constraints"]
         labels = [row["label"] for row in out["ranking"]]
-        assert labels[:4] == [r["runs"][i]["label"] for i in (3, 2, 1, 0)]  # feasible first
-        assert set(out["pareto_optimal"]) == {r["runs"][i]["label"] for i in range(4)}
+        assert labels == [r["runs"][i]["label"] for i in (1, 0, 4, 3, 2, 5)]  # feasible, undecided, broken
+        assert [x["rank"] for x in out["ranking"]] == [1, 2, None, None, None, None]
+        assert [x["feasible"] for x in out["ranking"]] == [True, True, None, None, None, False]
+        assert set(out["pareto_optimal"]) == {r["runs"][i]["label"] for i in range(2)}
+        assert set(out["pareto_exploratory"]) == {r["runs"][i]["label"] for i in range(4)}
         last = out["ranking"][-1]
         assert last["feasible"] is False
         (v,) = last["violations"]
         assert v["kpi"] == "peak_force_kN" and v["op"] == "<=" and v["value"] == 200.0
-        assert abs(v["actual"] - 220.0) < 1e-9
+        assert abs(v["actual"] - 240.0) < 1e-9
         # given constraints override the study's for one ranking
         out = asyncio.run(tb.rank_runs(study_id=sid, constraints=[]))
-        assert "feasible_runs" not in out and len(out["pareto_optimal"]) == 6
+        assert "feasible_runs" not in out and len(out["pareto_optimal"]) == 6 and "pareto_exploratory" not in out
 
         # a tighter limit through the chat tool: the same runs, a new best
-        out = asyncio.run(tb.set_study_constraints([{"kpi": "peak_force_kN", "op": "<=", "value": 170}],
+        out = asyncio.run(tb.set_study_constraints([{"kpi": "peak_force_kN", "op": "<=", "value": 185}],
                                                    study_id=sid))
-        assert out["runs_feasible"] == 2 and out["best"]["run_id"] == r["runs"][1]["id"]
+        assert out["runs_feasible"] == 1 and out["best"]["run_id"] == r["runs"][0]["id"]
         got = asyncio.run(tb.get_study(sid))
-        assert got["constraints"][0]["value"] == 170.0 and got["runs_feasible"] == 2
+        assert got["constraints"][0]["value"] == 185.0 and (got["runs_feasible"], got["runs_undecided"]) == (1, 3)
 
         # suggest models the constraint and says how likely each design meets it
         p = client.post(f"/api/studies/{sid}/trials/preview",
                         json={"kind": "suggest", "spec": {"q": 2, "seed": 1}, "cluster": "dev"}).json()
         assert all(0 <= x["feasible_p"] <= 1 for x in p["spec"]["predictions"])
-        assert p["spec"]["feasible_runs"] == 2
-        assert all(x["thickness"] < 2.0 for x in p["designs"])  # not into the region that breaks it
+        assert p["spec"]["feasible_runs"] == 1
+        assert all(x["thickness"] < 1.6 for x in p["designs"])  # not into the region that breaks it
 
         # PATCH replaces and removes them
         d = client.patch(f"/api/studies/{sid}", json={"constraints": []}).json()
@@ -405,7 +409,7 @@ def test_a_strong_rebound_breaks_a_constraint_on_the_energies(make_client, kpi, 
             assert got > limit if op == ">=" else got < limit
         db = client.app.state.db
         absorbs = {"max_crush_mm": 54.2, "peak_force_kN": 150.0, kpi: good, **STOPPED}
-        rebounds = {"max_crush_mm": 40.0, "peak_force_kN": 125.0, "final_impactor_velocity_ms": -10.0, "crush_complete": 1}
+        rebounds = {"max_crush_mm": 40.0, "peak_force_kN": 125.0, "final_impactor_velocity_ms": -10.0, "crush_complete": 1, "late_force_ratio": 0.5}
         db.update(ids[0], kpis=absorbs)
         db.update(ids[1], kpis={**rebounds, kpi: bad})
         db.update(ids[2], kpis=rebounds)  # not known: not feasible either

@@ -38,7 +38,7 @@ import numpy as np
 from scipy.stats import norm
 from sqlalchemy import select
 
-from .analysis import _num
+from .analysis import _num, reliable, with_margin
 from .conditions import background, describe, installed_version, mesher_version, split, split_params
 from .db import Database, Run, Study, Surrogate
 from .products import PRODUCTS
@@ -406,7 +406,7 @@ class Surrogates:
         keys, ranges, done = self.studies.dataset(st, outputs=objs)
         others = [k for k, _u, _b in PRODUCTS[st.product].kpi_columns if k not in objs]
         outputs = objs + [k for k in others
-                          if all(_num(r.kpis.get(k)) for r in done)]
+                          if all(_num(r.kpis.get(k)) and reliable(PRODUCTS[st.product].screening, r.kpis, [k]) for r in done)]
         return keys, ranges, outputs[:MAX_OUTPUTS], objs, done
 
     def train(self, user: str, study_id: str, kind: str = "gp") -> Surrogate:
@@ -516,6 +516,7 @@ class Surrogates:
         if screening is None:
             return []
         unsure = [set(screening.unsure(r.kpis)) & set(sg.outputs) for r in self.training_runs(sg)]
+        # a new model learns from none; one of an earlier version may have
         n, keys = sum(map(bool, unsure)), sorted(set().union(*unsure))
         return ([f"in {n} of its {len(unsure)} training runs, {', '.join(keys)} is not reliable (it depends on the mesh)"]
                 if n else []) + [screening.text]
@@ -582,7 +583,8 @@ class Surrogates:
         """Predict n random designs inside the trained ranges and pick the best `top` (spread along
         the predicted Pareto front for two objectives; not closer than MIN_GAP to each other), by
         the study's objectives and among designs that probably (feasible_p >= 0.5) meet its
-        constraints; while none does, those that come closest to it."""
+        constraints, for a screening product with what another mesh can change to spare; while none does,
+        those that come closest to it."""
         sg = self.get(user, study_id, sid)
         if not 1 <= n <= MAX_SCREEN:
             raise ValueError(f"n must be between 1 and {MAX_SCREEN}")
@@ -600,7 +602,7 @@ class Surrogates:
         cons = self.studies.constraints(st)
         known = [c for c in cons if c["kpi"] in sg.outputs]
         cols = [sg.outputs.index(c["kpi"]) for c in known]
-        prob, broken = constraint_probability(mean[:, cols], sd[:, cols], known)
+        prob, broken = constraint_probability(mean[:, cols], sd[:, cols], with_margin(PRODUCTS[st.product].screening, known))
         trusted = ~np.asarray(extra, bool)  # designs beyond the training runs are never picked
         among = np.flatnonzero(trusted & (prob >= 0.5))
         objs = self.screen_objectives(st, sg)  # none: nothing to pick, but the sample and sensitivities still help
@@ -663,6 +665,7 @@ class Surrogates:
             "cautions": self.cautions(st, sg),
             # set when the model lacks one of the study's objectives (train again to use them)
             "study_objectives": want if (want := self.studies.objectives(st)) != objs else None,
+            "with_margin": any(m != c for m, c in zip(with_margin(PRODUCTS[st.product].screening, known), known, strict=True)),
             "constraints": known, "unchecked_constraints": [c for c in cons if c not in known],
             "feasible_designs": len(among) if known else None,
             "training_conditions": [{"label": c["label"], "runs": len(c["run_ids"])}

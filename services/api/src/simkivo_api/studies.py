@@ -31,7 +31,7 @@ import math
 import os
 import random
 import statistics
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -44,11 +44,15 @@ from .analysis import (
     OPS,
     cautions,
     constraint_margin,
+    decide,
     feasible,
     objective_value,
     pareto,
+    qualified,
     rank,
+    reliable,
     violations,
+    with_margin,
 )
 from .conditions import (
     background,
@@ -552,19 +556,40 @@ class Studies:
             s.refresh(t)
             return t
 
+    def decided_by(self, study: Study) -> list[str]:
+        """The KPIs designs of the study are chosen by: its objectives and constrained KPIs."""
+        return list(dict.fromkeys([*self.objectives(study), *(c["kpi"] for c in self.constraints(study))]))
+
+    def unreliable(self, study: Study, runs: Iterable[Run]) -> list[Run]:
+        """The comparable runs that choose no designs and teach no model of the study."""
+        screening, keys = PRODUCTS[study.product].screening, self.decided_by(study)
+        return [r for r in runs if comparable(r) and not reliable(screening, r.kpis, keys)]
+
+    def _why_unreliable(self, study: Study, runs: Iterable[Run]) -> str:
+        """Said to whoever plans designs; empty when none is left out."""
+        if not (bad := self.unreliable(study, runs)):
+            return ""
+        whys = [w for r in bad for k, w in PRODUCTS[study.product].uncertain(r.kpis).items() if k in self.decided_by(study)]
+        return f"{len(bad)} completed {'run is' if len(bad) == 1 else 'runs are'} left out, e.g. {bad[0].label}: {whys[0]}"
+
     def _elite(self, study: Study, runs: list[Run], top_k: int) -> list[Run]:
         """Designs a refinement centres on: for two objectives the Pareto front (if it has at
         least two designs), else the ranking of the first objective; at most top_k, best first
         objective first (a front spanning the whole parent range would not narrow anything).
         Only designs computed under the same conditions (the most
-        frequent ones). With constraints: the feasible designs; while none is feasible, the least violating."""
+        frequent ones) and whose KPIs may order designs. With constraints: the designs that meet them
+        for certain; while none does, those that come closest to it."""
         better = PRODUCTS[study.product].better
         objs = self.objectives(study)
-        done = main_group(r for r in runs if comparable(r) and r.id != study.baseline_run_id)
-        if cons := self.constraints(study):
-            ok = [r for r in done if feasible(r.kpis, cons)]
+        screening, cons = PRODUCTS[study.product].screening, self.constraints(study)
+        every = main_group(r for r in runs if comparable(r) and r.id != study.baseline_run_id)
+        done = [r for r in every if reliable(screening, r.kpis, self.decided_by(study))]
+        if every and not done:
+            raise ValueError(f"no design to refine on: {self._why_unreliable(study, every)}")
+        if cons:
+            ok = [r for r in done if decide(screening, r.kpis, cons) == "feasible"]
             if not ok:
-                return sorted(done, key=lambda r: violation_total(r.kpis, cons))[:top_k]
+                return sorted(done, key=lambda r: violation_total(r.kpis, with_margin(screening, cons)))[:top_k]
             done = ok
         if not objs:
             raise ValueError("the study has no objectives to refine on")
@@ -588,13 +613,13 @@ class Studies:
         version = installed_version(product, out["options"])
         out["conditions"] = (flatten(cond(out["options"])) if cond else {}) | (
             {"mesher_version": version} if version else {}) or None
-        out["cautions"] = self._plan_cautions(self.get(owner, study_id), out["spec"], version)
+        out["cautions"] = self._plan_cautions(self.get(owner, study_id), out["spec"], version, parent_trial_id)
         fixed = {k: v for k, v in out["spec"].items() if k != "predictions"}
         text = json.dumps([kind, parent_trial_id, out["designs"], out["options"], fixed, version], sort_keys=True, default=str)
         out["plan_id"] = hashlib.sha256(text.encode()).hexdigest()[:16]
         return out
 
-    def _plan_cautions(self, st: Study, spec: dict, version: str | None) -> list[str]:
+    def _plan_cautions(self, st: Study, spec: dict, version: str | None, parent: str | None) -> list[str]:
         """What to know before a trial that builds on earlier runs is submitted."""
         ids = spec.get("elite_run_ids") or spec.get("training_run_ids") or []
         runs = [r for i in ids if (r := self.db.get(i))]
@@ -603,10 +628,14 @@ class Studies:
             out.append(f"the runs it is based on were meshed with version {', '.join(other)} of the mesher, the new ones "
                        f"with {version}: they are compared among themselves, not with the earlier ones")
         screening = PRODUCTS[st.product].screening
-        used = {*self.objectives(st), *(c["kpi"] for c in self.constraints(st))}
-        if screening and (n := sum(bool(used & set(screening.unsure(r.kpis))) for r in runs)):
-            out.append(f"in {n} of the {len(runs)} runs it is based on, {', '.join(sorted(used & {k for r in runs for k in screening.unsure(r.kpis)}))} "
-                       "is not reliable (it depends on the mesh)")
+        if screening and runs:
+            trials = [parent] if spec.get("elite_run_ids") else spec.get("trial_ids")
+            if why := self._why_unreliable(st, [r for r in self.db.list(None, study_id=st.id, limit=2000)
+                                                if not trials or r.trial_id in trials]):
+                out.append(why)
+            cons = self.constraints(st)
+            if cons and not any(decide(screening, r.kpis, cons) == "feasible" for r in runs):
+                out.append("no run it is based on meets the constraints for certain: the designs aim at doing so")
         return out + ([screening.text] if screening else [])
 
     def _carry(self, owner: str, product: str, runs: list[Run], inputs: list[str], base: str | None,
@@ -698,7 +727,9 @@ class Studies:
             spec["left_out"] = left
         x = scaled(done, keys, ranges)
         y = np.array([[objective_value(r.kpis, o, better[o]) for o in objs] for r in done])
-        g = np.array([[constraint_margin(r.kpis, c) for c in cons] for r in done]) if cons else None
+        # designs are to meet the limits for certain: with what another mesh can change to spare
+        clear = with_margin(PRODUCTS[st.product].screening, cons)
+        g = np.array([[constraint_margin(r.kpis, c) for c in clear] for r in done]) if cons else None
         q = int(spec.get("q", 4))
         if not 1 <= q <= MAX_TRIAL:
             raise ValueError(f"q must be between 1 and {MAX_TRIAL}")
@@ -725,7 +756,7 @@ class Studies:
                                   for j, o in enumerate(objs)} | {"ei": round(s.ei, 6)}
                                  | ({"feasible_p": round(s.feasible_p, 3)} if cons else {})
                                  for s in found],
-                    feasible_runs=sum(feasible(r.kpis, cons) for r in done) if cons else None)
+                    feasible_runs=sum(feasible(r.kpis, clear) for r in done) if cons else None)
         return [(patch_of(s.x), resolve_design(self.db, owner, st.product, patch_of(s.x), None, base,
                                                      self._reader(owner))[0])
                 for s in found], options
@@ -745,11 +776,11 @@ class Studies:
         return resolve_design(self.db, owner, product, None, options, base, self._reader(owner))[1]
 
     def dataset(self, st: Study, ranges: dict | None = None, trial_ids: list[str] | None = None,
-                outputs: list[str] = (), options: dict | None = None, for_new_runs: bool = False,
-                ) -> tuple[list[str], dict[str, list[float]], list[Run]]:
+                outputs: list[str] = (), options: dict | None = None, for_new_runs: bool = False) -> tuple[list[str], dict[str, list[float]], list[Run]]:
         """What a model of the study learns from: the parameter keys (sorted), their ranges
         (given; else the union of the study's trial ranges; else what the runs varied) and the
-        completed, comparable runs that have every parameter and every KPI in `outputs`, all under the same
+        completed, comparable runs that have every parameter and every KPI in `outputs`, and reliable
+        values of what the study decides by, all under the same
         conditions: those of `options` (default: the most frequent ones), and one version of the
         mesher: the installed one `for_new_runs` (their results must compare with the model's) and
         otherwise wherever enough runs have it. They also agree in every
@@ -758,6 +789,9 @@ class Studies:
         runs = self.db.list(None, study_id=st.id, limit=2000)
         if trial_ids:
             runs = [r for r in runs if r.trial_id in set(trial_ids)]
+        why = self._why_unreliable(st, runs)
+        out = {r.id for r in self.unreliable(st, runs)}
+        runs = [r for r in runs if r.id not in out]
         every = [r for r in runs if comparable(r)]
         now = [r for r in every if mesher_version(r) == installed_version(st.product, r.options)]
         if len(now) < len(every) and not for_new_runs and options is None:
@@ -768,7 +802,12 @@ class Studies:
             now = every
         group = main_group(now) if options is None else [
             r for r in every if run_key(r) == key_of(st.product, options, installed_version(st.product, options))]
-        return self._dataset(st, runs, every, group, ranges, outputs, options)
+        try:
+            return self._dataset(st, runs, every, group, ranges, outputs, options)
+        except ValueError as e:
+            if not why:
+                raise
+            raise ValueError(f"{e} ({why})") from e
 
     def _dataset(self, st: Study, runs: list[Run], every: list[Run], group: list[Run], ranges: dict | None,
                  outputs: list[str], options: dict | None) -> tuple[list[str], dict[str, list[float]], list[Run]]:
@@ -833,7 +872,7 @@ class Studies:
         used = {r.id for r in done}
         cond = run_key(done[0])
         rest = [r for r in self.db.list(None, study_id=st.id, limit=2000)
-                if r.id not in used and comparable(r) and run_key(r) == cond
+                if r.id not in used and comparable(r) and run_key(r) == cond and not self.unreliable(st, [r])
                 and (not trial_ids or r.trial_id in trial_ids) and background([done[0], r], keys)[1]]
         return {"runs": len(rest), "differ_in": background([*done, *rest], keys)[1]} if rest else None
 
@@ -994,8 +1033,11 @@ class Studies:
 
         def counts(rs: list[Run]) -> dict:
             done = [r for r in rs if r.state == "COMPLETED"]
+            judged = [decide(screening, r.kpis, cons) for r in done if comparable(r)] if cons else None
             return {"runs": len(rs), "completed": len(done),
-                    "feasible": sum(feasible(r.kpis, cons) for r in done if comparable(r)) if cons else None,
+                    "feasible": None if judged is None else judged.count("feasible"),
+                    # near a limit, or by a value that depends on the mesh: neither met nor broken
+                    "undecided": None if judged is None else judged.count("undecided"),
                     "not_comparable": sum(not comparable(r) for r in done),
                     "failed": sum(r.state in ("FAILED", "ERROR", "CANCELLED")
                                   and r.id not in superseded for r in rs),
@@ -1005,7 +1047,7 @@ class Studies:
             if not objs:
                 return None
             designs = main_group(r for r in rs if comparable(r) and r.id != study.baseline_run_id)
-            designs = [r for r in designs if not cons or feasible(r.kpis, cons)]
+            designs = [designs[i] for i in qualified(screening, [r.kpis for r in designs], objs[:1], cons)]
             order = rank([r.kpis for r in designs], objs[0], better[objs[0]])
             if not order:
                 return None

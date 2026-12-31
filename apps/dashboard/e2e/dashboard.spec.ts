@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import qualification from "../../../docs/validation/0.9.0-qualification.json" with { type: "json" };
 import { MockApi, run } from "./mock-api";
 
 const NOW_ISO = "2026-12-01T10:00:00+00:00";
@@ -402,20 +403,20 @@ test("studies: constraints on results grey out the designs that break them and c
   api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null, trials: [],
                      constraints: [{ kpi: "peak_force_kN", op: "<=", value: 200 }] });
   const kpis = (crush: number, f: number) => ({ ...run("x", "x").kpis, max_crush_mm: crush, peak_force_kN: f });
-  api.runs.push(run("r1", "Box D01", { study_id: "s1", kpis: kpis(40, 180) }),
-                run("r2", "Box D02", { study_id: "s1", kpis: kpis(30, 230) }));
+  api.runs.push(run("r1", "Box D01", { study_id: "s1", kpis: kpis(40, 160) }),
+                run("r2", "Box D02", { study_id: "s1", kpis: kpis(30, 240) }));
   const errors = await open(page, api, "/studies?id=s1");
   await expect(page.getByText("peak_force_kN ≤ 200 kN")).toBeVisible();
   await expect(page.getByText("1 of 2 designs meet peak_force_kN ≤ 200")).toBeVisible();
   // the design with less crush breaks the limit: not the best, marked in the ranking
   await expect(page.locator(".tile").first()).toContainText("Box D01");
-  await expect(page.getByText("breaks peak_force_kN ≤ 200 (230)")).toBeVisible();
+  await expect(page.getByText("breaks peak_force_kN ≤ 200 (240)")).toBeVisible();
   await page.getByRole("button", { name: "Edit" }).first().click();
-  await page.getByLabel("Limit").fill("250");
+  await page.getByLabel("Limit").fill("300");
   await page.getByRole("button", { name: "Save" }).click();
   const patch = api.calls.find((c) => c.method === "PATCH" && c.path.endsWith("/studies/s1"))!;
-  expect(patch.body).toEqual({ constraints: [{ kpi: "peak_force_kN", op: "<=", value: 250 }] });
-  await expect(page.getByText("2 of 2 designs meet peak_force_kN ≤ 250")).toBeVisible();
+  expect(patch.body).toEqual({ constraints: [{ kpi: "peak_force_kN", op: "<=", value: 300 }] });
+  await expect(page.getByText("2 of 2 designs meet peak_force_kN ≤ 300")).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -449,9 +450,9 @@ test("studies: runs under different conditions are ranked apart", async ({ page 
 test("the crash box says what its results are good for, and which peak force is not decided", async ({ page }) => {
   const api = new MockApi();
   const why = "peak_force_kN is not reliable for this design: it depends on the mesh";
-  api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null, trials: [], cautions: { r1: [why] } });
-  api.runs.push(run("r1", "Box D01", { study_id: "s1", kpis: { ...run("x", "x").kpis, max_crush_mm: 32, _warnings: [why] } }),
-                run("r2", "Box D02", { study_id: "s1", kpis: { ...run("x", "x").kpis, max_crush_mm: 38 } }));
+  api.studies.push({ id: "s1", name: "Box", product: "crashbox", budget: null, trials: [] });
+  api.runs.push(run("r1", "Box D01", { study_id: "s1", uncertain: { peak_force_kN: why }, kpis: { ...run("x", "x").kpis, max_crush_mm: 32, _warnings: [why] } }),
+                run("r2", "Box D02", { study_id: "s1", kpis: { ...run("x", "x").kpis, max_crush_mm: 38, peak_force_kN: 180 } }));
   const errors = await open(page, api, "/studies?id=s1");
   await expect(page.getByText("For comparing designs, not for absolute values")).toBeVisible();
   await expect(page.locator(".tile").first()).toContainText(why);
@@ -459,8 +460,47 @@ test("the crash box says what its results are good for, and which peak force is 
   await expect(page.locator("tr", { hasText: "Box D02" }).last()).not.toContainText("not decided");
   await page.goto("/compare?ids=r1,r2");
   await expect(page.getByText(`Box D01: ${why}`)).toBeVisible();
+  await expect(page.locator("tr", { hasText: "Peak force" }).first()).toContainText("not decided");
   await page.goto("/runs/new");
   await expect(page.getByText("For comparing designs, not for absolute values")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("studies: a peak force that depends on the mesh is in no ranking, front or limit, whatever is looked at", async ({ page }) => {
+  // the solves of the release with the default mesher; the study asks for the crush alone
+  const api = new MockApi();
+  const solves = qualification.solves.filter((s) => s.mesher === "meshnavo" && s.size === 5);
+  const marked = solves.filter((s) => s.late_force_ratio >= 0.8).map((s) => s.name);
+  const front = qualification.decisions["5"].pareto.meshnavo;
+  expect(marked.length).toBe(5);
+  const study = { id: "s1", name: "Box", product: "crashbox", budget: null, trials: [], objectives: ["max_crush_mm"], constraints: [] as object[] };
+  api.studies.push(study as never);
+  for (const s of solves) {
+    const { problems: _p, ...kpis } = s;
+    api.runs.push(run(s.name, s.name, { study_id: "s1", kpis: kpis as never,
+      uncertain: marked.includes(s.name) ? { peak_force_kN: "it depends on the mesh" } : {} }));
+  }
+  const errors = await open(page, api, "/studies?id=s1");
+  const table = page.locator("table").last();
+  const row = (name: string) => table.locator("tbody tr").filter({ has: page.getByRole("link", { name, exact: true }) });
+  // by the crush every design has a rank
+  await expect(table.locator("tbody tr")).toHaveCount(18);
+  await expect(row("bead-xy").locator("td").nth(1)).not.toHaveText("–");
+  await page.locator("label", { hasText: /^Y/ }).locator("select").first().selectOption("peak_force_kN");
+  await expect(row("bead-xy")).toContainText("not decided: Peak force");
+  // the front of crush and peak force is the one that was qualified
+  for (const s of solves) await expect(row(s.name).getByText("· Pareto")).toHaveCount(front.includes(s.name) ? 1 : 0);
+  // by the peak force, which is no objective of the study, the marked designs have none
+  await page.getByLabel("Rank by").selectOption("peak_force_kN");
+  for (const name of marked) await expect(row(name).locator("td").nth(1)).toHaveText("–");
+  await expect(page.locator(".tile").first()).toContainText(qualification.decisions["5"].peak_force_kN.best.meshnavo);
+  await expect(page.locator(".tile").first()).toContainText("5 not decided: not ranked");
+  // 119 kN with one mesher, 166 kN with the other: a limit of 140 kN is not met
+  study.constraints = [{ kpi: "peak_force_kN", op: "<=", value: 140 }];
+  await page.reload();
+  await expect(row("bead-xy").locator("td").nth(1)).toHaveText("–");
+  await expect(page.locator(".tile").first()).toContainText("Best design by");
+  for (const name of marked) await expect(page.locator(".tile").first()).not.toContainText(name);
   expect(errors).toEqual([]);
 });
 

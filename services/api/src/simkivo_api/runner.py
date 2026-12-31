@@ -863,6 +863,8 @@ def _public(run: Run) -> dict:
         if v is not None and v.tzinfo is None:  # SQLite drops tzinfo; values are stored in UTC
             v = v.replace(tzinfo=UTC)
         d[k] = v.isoformat() if v else None
+    # {KPI: why it must not order designs or decide a limit}
+    d["uncertain"] = PRODUCTS[run.product].uncertain(run.kpis or {}) if run.state == "COMPLETED" and run.product in PRODUCTS else {}
     return d
 
 

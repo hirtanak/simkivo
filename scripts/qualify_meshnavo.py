@@ -32,7 +32,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
-from simkivo_api.analysis import cautions, feasible, pareto
+from simkivo_api.analysis import decide, feasible, pareto, qualified
 from simkivo_api.products import PRODUCTS
 from simkivo_model.kpi import crash_arrays, crash_kpis, engine_status
 from simkivo_model.meshers import load_mesher, mesh_step_shell
@@ -100,6 +100,7 @@ LIMITS = {
     "energy_balance_error_pct": 2.0, "hourglass_energy_ratio": 0.05, "contact_energy_max_ratio": 0.05, "added_mass_pct": 1.0,
     # decisions, at 5 mm: Spearman of the designs' order; how much worse, in Gmsh's numbers, a design chosen
     # with MeshNavo may be than the one chosen with Gmsh (best by one KPI; each point of the Pareto front)
+    # Reported without a limit: how many of the best 3 are the same, and the difference of the force curves
     "rank_correlation": 0.9, "regret_pct": 10.0,
 }
 
@@ -200,19 +201,32 @@ def solve(case: Path) -> tuple[dict, list[str]]:
     for f in case.iterdir():  # animations and restart files are large
         if f.name.startswith("CRASHBOXA") or f.suffix in (".rst", ".vtk"):
             f.unlink()
-    problems = []
-    if code or out.get("crush_complete") != 1:
-        problems.append("the solve failed, or its history or crush is not complete")
-    else:
-        problems += unhealthy(out)
-    return out, problems
+    return out, unhealthy(out)
 
 
 def unhealthy(row: dict) -> list[str]:
     """Which KPIs of a solve are missing, no numbers, or show a solution not to be used."""
+    if row.get("exit_code") != 0 or row.get("crush_complete") != 1:
+        return ["the solve failed, or its history or crush is not complete"]
     checks = ("energy_balance_error_pct", "hourglass_energy_ratio", "contact_energy_max_ratio", "added_mass_pct")
     bad = [f"{k} is {row.get(k)}" for k in (*KEYS.values(), "late_force_ratio", *checks) if not finite(row.get(k))]
     return bad + [f"{k} {row[k]} over {LIMITS[k]}" for k in checks if finite(row.get(k)) and abs(row[k]) > LIMITS[k]]
+
+
+def bad_mesh(row: dict) -> list[str]:
+    """Which numbers of a mesh are missing, no positive numbers, or (MeshNavo) outside the limits."""
+    keys = ("nodes", "elements", "aspect_max", "angle_min", "angle_max", "area_mm2")
+    bad = [f"{k} is {row.get(k)}" for k in keys if not finite(row.get(k)) or row[k] <= 0]
+    q = LIMITS["mesh"]
+    if not bad and row["mesher"] == "meshnavo" and not (
+            row["aspect_max"] <= q["aspect_max"] and row["angle_min"] >= q["angle_min"] and row["angle_max"] <= q["angle_max"]):
+        bad.append(f"element shapes outside {q}")
+    return bad
+
+
+def bad_curve(x: np.ndarray, f: np.ndarray) -> list[str]:
+    ok = len(x) == len(f) > 1 and np.isfinite(x).all() and np.isfinite(f).all() and x[-1] > LOAD.gap_mm and f.max() > 0
+    return [] if ok else ["its force over the travel is empty or has values that are no numbers"]
 
 
 def loading(case: Path) -> tuple[np.ndarray, np.ndarray]:
@@ -271,7 +285,8 @@ def judge(report: dict, curve: Callable[[str, float, str], tuple], note: Callabl
              + [f"other parameters for {k}" for k, r in rows if part == "meshes" and k in want and r["params"] != params[k[0]]]
              + [f"{k}: {p}" for k, r in rows for p in r["problems"]
                 if k[2] == "meshnavo" or part == "solves" or k[0] in DESIGNS]
-             + [f"{k}: {p}" for k, r in rows if part == "solves" and not r["problems"] for p in unhealthy(r)])
+             + [f"{k}: {p}" for k, r in rows if not r["problems"] and (k[2] == "meshnavo" or k[0] in DESIGNS)
+                for p in (unhealthy if part == "solves" else bad_mesh)(r)])
     results = found["solves"]
     sound = {k for k, r in results.items() if not r["problems"] and not unhealthy(r)}
     out: dict = {"comparison": [], "rank_correlation": {}, "decisions": {}}
@@ -280,6 +295,9 @@ def judge(report: dict, curve: Callable[[str, float, str], tuple], note: Callabl
     for name, size in both:
         pair = [results[name, size, m] for m in MESHERS]
         curves = [curve(name, size, m) for m in MESHERS]
+        if broken := [f"{m}: {p}" for m, c in zip(MESHERS, curves, strict=True) for p in bad_curve(*c)]:
+            note(f"{name} at {size:g} mm: force curves", broken)
+            continue
         main = [float(f[x <= 0.9 * x[-1]].max()) for x, f in curves]
         diff = {k: 100 * (pair[1][v] / pair[0][v] - 1) for k, v in KEYS.items()}
         diff["main_peak_force_pct"] = 100 * (main[1] / main[0] - 1)
@@ -293,18 +311,20 @@ def judge(report: dict, curve: Callable[[str, float, str], tuple], note: Callabl
              [f"{k} {d:.2f} over {LIMITS[k][f'{size:g}']}" for k, d in diff.items()
               if not abs(d) <= LIMITS[k][f"{size:g}"] and not (k == "peak_force_pct" and late[name, size])])
     for size, group in ((5.0, DESIGNS), (3.0, SOLVES)) if report.get("refine_all") else ((5.0, DESIGNS),):
-        names = [n for n in group if (n, size) in both]
+        names = [n for n in group if (n, size) in late]
         if len(names) < len(group):
             note(f"decisions at {size:g} mm", [f"no sound pair of solves: {', '.join(n for n in group if n not in names)}"])
             continue
         kpis = {m: {n: results[n, size, m] for n in names} for m in MESHERS}
         ranks, decided = {}, {}
-        sure = [n for n in names if not late[n, size]]
+        # the designs the product ranks by the peak force, by its own rule in MeshNavo's runs (analysis.qualified)
+        screening = PRODUCTS["crashbox"].screening
+        sure = [names[i] for i in qualified(screening, [kpis["meshnavo"][n] for n in names], ["peak_force_kN"])]
         for v in KEYS.values():
             use = sure if v == "peak_force_kN" else names
             rho = spearman(*([kpis[m][n][v] for n in use] for m in MESHERS))
             ranks[v] = round(rho, 3)
-            what = f" ({len(names) - len(use)} left out: the product warns)" if len(use) < len(names) else ""
+            what = f" ({len(names) - len(use)} left out: the product does not rank them by it)" if len(use) < len(names) else ""
             note(f"order of {len(use)} designs by {v} at {size:g} mm{what}: rank correlation {rho:.3f}",
                  [] if rho >= LIMITS["rank_correlation"] else [f"not {LIMITS['rank_correlation']} or more"])
             best = {m: (max if v == "mean_force_kN" else min)(use, key=lambda n, m=m: kpis[m][n][v]) for m in MESHERS}
@@ -324,9 +344,9 @@ def judge(report: dict, curve: Callable[[str, float, str], tuple], note: Callabl
         note(f"Pareto front (crush, peak force) at {size:g} mm: {front}; each design of Gmsh's front has one on MeshNavo's at most {max(worse.values()):.2f} % worse",
              [f"{g}: {w:.2f} % over {LIMITS['regret_pct']}" for g, w in worse.items() if not w <= LIMITS["regret_pct"]])
         flips = [f for v in KEYS.values() for f in constraint_flips(v, kpis)]
-        decided["constraint_flips"] = {"n": len(flips), "without_caution": [f for f in flips if not f["caution"]]}
-        note(f"limits at {size:g} mm that one mesher's run meets and the other's does not: {len(flips)}, all with a caution of the product",
-             [f"no caution: {f}" for f in decided["constraint_flips"]["without_caution"]])
+        decided["constraint_flips"] = {"n": len(flips), "decided": [f for f in flips if f["product"] != "undecided"]}
+        note(f"limits at {size:g} mm that one mesher's run meets and the other's does not: {len(flips)}, MeshNavo's run is undecided in the product in all",
+             [f"decided otherwise than by Gmsh: {f}" for f in decided["constraint_flips"]["decided"]])
         out["rank_correlation"][f"{size:g}"] = ranks
         out["decisions"][f"{size:g}"] = decided
     return out
@@ -338,7 +358,7 @@ def _unsure(row: dict) -> bool:
 
 def constraint_flips(kpi: str, kpis: dict[str, dict[str, dict]]) -> list[dict]:
     """Every design and limit (each value halfway between two designs' values, and each value itself) that the
-    two meshers judge differently, and whether the product warns in MeshNavo's run: what a user would see."""
+    two meshers judge differently, and what the product decides from MeshNavo's run (analysis.decide)."""
     values = sorted({kpis[m][n][kpi] for m in kpis for n in kpis[m]})
     out = []
     for limit in sorted({*values, *((a + b) / 2 for a, b in itertools.pairwise(values))}):
@@ -347,7 +367,7 @@ def constraint_flips(kpi: str, kpis: dict[str, dict[str, dict]]) -> list[dict]:
             rows = [kpis[m][n] for m in MESHERS]
             if feasible(rows[0], c) != feasible(rows[1], c):
                 out.append({"design": n, "kpi": kpi, "limit": round(limit, 2), "values": [r[kpi] for r in rows],
-                            "caution": bool(cautions(PRODUCTS["crashbox"].screening, rows[1], [], c))})
+                            "product": decide(PRODUCTS["crashbox"].screening, rows[1], c)})
     return out
 
 
@@ -418,10 +438,8 @@ def main() -> None:
                 numbers, problems = build(case, params, size, m)
             except Exception as e:  # noqa: BLE001 - a design that cannot be meshed is a result
                 numbers, problems = {}, [f"{type(e).__name__}: {e}"]
-            q = LIMITS["mesh"]
-            if numbers and m == "meshnavo" and (numbers["aspect_max"] > q["aspect_max"] or numbers["angle_min"] < q[
-                    "angle_min"] or numbers["angle_max"] > q["angle_max"]):
-                problems.append(f"element shapes outside {q}")
+            if numbers:
+                problems += bad_mesh(row | numbers)
             report["meshes"].append(row | numbers | {"problems": problems})
             # Gmsh is only the comparison: what it does with a design nobody solves is recorded
             note(f"{case.name}: {numbers.get('elements')} elements, edges {numbers.get('edge_over_size')}, "

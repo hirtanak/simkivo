@@ -288,6 +288,8 @@ uv pip uninstall --python bin/python gmsh             # came with 0.8.0; an inst
 bin/simkivo-api db upgrade && bin/simkivo-api kpis backfill
 ```
 
+`kpis backfill` adds what says whether a peak force of an earlier crash box run can be relied on. Until it has run, those runs are not ranked by their peak force.
+
 To go back, install the old wheels and put the backup in place of `simkivo.db`: an older version cannot read a newer database.
 
 Checked platforms: Linux x86_64 (all tests) and macOS arm64 (in daily use). Others, and an installation without network, are not tested.

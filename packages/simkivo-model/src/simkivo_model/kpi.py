@@ -20,16 +20,38 @@ def _moving_average(y: np.ndarray, n: int) -> np.ndarray:
     return np.convolve(y, k, mode="same")
 
 
+def _th_table(th_csv: str) -> tuple[list[str], np.ndarray]:
+    """Header and samples of a T01 CSV. Left out: incomplete or non-finite rows (a killed run can end
+    in the middle of one) and rows whose time does not increase (written again after a restart)."""
+    rows = list(csv.reader(io.StringIO(th_csv)))
+    head = [h.strip() for h in rows[0]] if rows else []
+    data = []
+    for r in rows[1:]:
+        try:
+            x = [float(v) for v in r]
+        except ValueError:
+            continue
+        if len(x) == len(head) and np.all(np.isfinite(x)) and (not data or x[0] > data[-1][0]):
+            data.append(x)
+    if len(data) < 2:
+        raise ValueError("the time history has fewer than two samples")
+    return head, np.array(data)
+
+
 def crash_arrays(th_csv: str, mass_kg: float, velocity_ms: float,
                   filter_ms: float = 0.3) -> dict[str, np.ndarray]:
     """Time histories from an OpenCourant T01 CSV (units g-mm-ms).
 
     Wall columns hold cumulative normal impulse [N*ms]; force = d(impulse)/dt.
-    Impactor displacement follows from its momentum: v = v0 - I/M.
+    Impactor displacement follows from its momentum: v = v0 - I/M. It is the impactor's travel from
+    its start position, so it includes the initial gap. The moving average takes the samples beyond
+    either end as 0: the force within filter_ms / 2 of the ends reads low.
     """
-    rows = list(csv.reader(io.StringIO(th_csv)))
-    head = [h.strip() for h in rows[0]]
-    data = np.array([[float(x) for x in r] for r in rows[1:] if r], dtype=float)
+    return _crash_arrays(*_th_table(th_csv), mass_kg, velocity_ms, filter_ms)
+
+
+def _crash_arrays(head: list[str], data: np.ndarray, mass_kg: float, velocity_ms: float,
+                  filter_ms: float) -> dict[str, np.ndarray]:
     t = data[:, 0]
 
     def col(pred) -> int:
@@ -51,7 +73,8 @@ def crash_arrays(th_csv: str, mass_kg: float, velocity_ms: float,
     return {
         "time_ms": t,
         "force_kN": _moving_average(np.gradient(imp_base, t), n) / 1000.0,
-        "displacement_mm": np.concatenate(
+        # before the first sample the impactor flew freely if it has no impulse yet (_history says so)
+        "displacement_mm": velocity_ms * t[0] + np.concatenate(
             [[0.0], np.cumsum(0.5 * (v[1:] + v[:-1]) * np.diff(t))]),
         "velocity_ms": v,
         "internal_energy_J": data[:, col(lambda h: h.endswith(" IE"))] / 1000.0,  # mJ -> J
@@ -59,26 +82,147 @@ def crash_arrays(th_csv: str, mass_kg: float, velocity_ms: float,
     }
 
 
-def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float = 0.3) -> dict:
-    a = crash_arrays(th_csv, mass_kg, velocity_ms, filter_ms)
+# output intervals that may be missing in one place (start, end or between two samples) of a time history
+# that still counts as complete: a stray broken row does no harm, as the impulses are cumulative
+MISSING_INTERVALS = 2
+
+
+def _history(head: list[str], data: np.ndarray, v: np.ndarray, velocity_ms: float, rows: int,
+             th_dt_ms: float | None, end_time_ms: float | None) -> dict:
+    """Whether the samples cover the run, from before the contact to its end, without a large hole.
+    The solver writes the first step after each th_dt_ms, so samples are up to one step further apart."""
+    t = data[:, 0]
+    gaps = np.diff(t)
+    dt = th_dt_ms or float(np.median(gaps))
+    step = float(data[:, head.index("TIME STEP")].max()) if "TIME STEP" in head else 0.1 * dt
+    allowed = (MISSING_INTERVALS + 1) * dt + step
+    k = int(gaps.argmax())
+    why = []
+    if t[0] > allowed or v[0] < velocity_ms * (1 - 1e-9):
+        why.append(f"it starts at {t[0]:.4g} ms" + (", after the contact" if v[0] < velocity_ms * (1 - 1e-9) else ""))
+    if gaps[k] > allowed:
+        why.append(f"no samples between {t[k]:.4g} and {t[k + 1]:.4g} ms")
+    if end_time_ms and t[-1] < end_time_ms - allowed:
+        why.append(f"it ends at {t[-1]:.4g} of {end_time_ms:.4g} ms")
+    out = {"history_complete": 0 if why else 1, "history_dropped_rows": rows - len(t),
+           "history_max_gap_ms": round(float(gaps[k]), 4)}
+    if why:
+        out["_warnings"] = ["the time history is incomplete (" + "; ".join(why) + "): the run is not compared with others"]
+    return out
+
+
+def _crash_checks(head: list[str], data: np.ndarray) -> dict:
+    """What the solver's energies and masses say about the run, for a reader to judge (no limits here).
+    A check whose columns are missing is left out."""
+    def column(name: str) -> np.ndarray | None:
+        i = [k for k, h in enumerate(head) if h == name]
+        return data[:, i[0]] if i else None
+
+    def part(var: str) -> np.ndarray | None:
+        i = [k for k, h in enumerate(head) if h.endswith(f" {var}")]
+        return data[:, i].sum(axis=1) if i else None
+
+    out = {}
+    names = ("INTERNAL ENERGY", "KINETIC ENERGY", "ROTATION ENERGY", "EXTERNAL WORK", "CONTACT ENERGY",
+             "HOURGLASS ENERGY")
+    ie, ke, rot, work, contact, hourglass = (column(n) for n in names)
+    if all(x is not None for x in (ie, ke, rot, work, contact, hourglass)):
+        total = ie + ke + rot + contact + hourglass - work
+        if total[0] > 0:
+            err = 100 * (total / total[0] - 1)
+            out["energy_balance_error_pct"] = round(float(err[np.argmax(np.abs(err))]), 3)
+    if ie is not None and ie[-1] > 0:
+        if contact is not None:
+            out["contact_energy_ratio"] = round(float(contact[-1] / ie[-1]), 5)
+            out["contact_energy_max_ratio"] = round(float(np.abs(contact).max() / ie[-1]), 5)
+        # shells with physical stabilization (QEPH) report theirs per part only
+        shares = [np.abs(x).max() for x in (hourglass, part("HE")) if x is not None]
+        if shares:
+            out["hourglass_energy_ratio"] = round(float(max(shares) / ie[-1]), 5)
+    # relative to the tube: the total mass is nearly all impactor
+    added, mass = column("ADDED MASS"), part("MASS")
+    if added is not None and mass is not None and mass[0] > 0:
+        out["added_mass_pct"] = round(float(100 * added.max() / mass[0]), 3) + 0.0  # no "-0"
+    return out
+
+
+def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float = 0.3,
+               gap_mm: float | None = None, th_dt_ms: float | None = None,
+               end_time_ms: float | None = None) -> dict:
+    """KPIs of a crash box run; {} when the history has fewer than two samples.
+
+    max_crush_mm is the impactor's largest travel from its start, initial gap included.
+    crush_stroke_mm counts from the first contact: the tube's largest shortening, before any spring-back
+    (None when the impactor has not touched the tube). The contact lies between the last sample without
+    and the first with an impulse on the impactor; gap_mm places it there, otherwise the stroke is too
+    long by up to crush_stroke_tol_mm. The end is where the speed, linear between two samples,
+    reaches 0; max_crush_mm is the largest value at a sample, as in earlier versions. In a run that ends
+    before the impactor stops, both are the values so far.
+
+    th_dt_ms and end_time_ms (what the run was asked to write) tell whether the history is complete.
+    crush_complete: 1 when it is and the impactor has stopped, judged on unrounded values, else 0.
+    Without the start of the history the travel is not known: what follows from it is None.
+    """
+    try:
+        head, data = _th_table(th_csv)
+    except ValueError:
+        return {}
+    a = _crash_arrays(head, data, mass_kg, velocity_ms, filter_ms)
+    raw = _crash_arrays(head, data, mass_kg, velocity_ms, 0.0)["force_kN"]
+    travel, v = a["displacement_mm"], a["velocity_ms"]
     crush = float(a["displacement_mm"].max())
     absorbed_j = float(a["internal_energy_J"][-1])
     peak_kn = float(a["force_kN"].max())
     initial_j = 0.5 * mass_kg * velocity_ms**2
     mean_kn = absorbed_j / crush if crush > 0 else 0.0  # J/mm = kN
-    return {
+    touched = np.flatnonzero(v < velocity_ms * (1 - 1e-9))
+    contact_ms = stroke = tol = stop_ms = None
+    deepest = crush
+    stopped = np.flatnonzero(v <= 0)
+    if len(stopped):
+        k = int(stopped[0])
+        stop_ms = float(a["time_ms"][k])
+        if k:
+            back = (stop_ms - float(a["time_ms"][k - 1])) * float(v[k - 1] / (v[k - 1] - v[k]))
+            stop_ms = float(a["time_ms"][k - 1]) + back
+            deepest = float(travel[k - 1]) + 0.5 * float(v[k - 1]) * back
+    if len(touched):
+        k = int(touched[0])
+        before, after = (float(travel[k - 1]) if k else 0.0), float(travel[k])
+        known = gap_mm is not None and before - 1e-6 <= gap_mm <= after + 1e-6
+        contact_ms, tol = round(float(a["time_ms"][k]), 3), 0.0 if known else round(after - before, 3)
+        stroke = round(deepest - (gap_mm if known else before), 2)
+    lost_j = initial_j - float(a["impactor_energy_J"][-1])
+    # work of the charted curve (force at the fixed base over the impactor's travel) against the energy
+    # the impactor lost. The two are not at the same point: a delay between them moves it away from 1
+    f = a["force_kN"]
+    work_j = float(np.sum(0.5 * (f[1:] + f[:-1]) * np.diff(travel)))
+    rows = sum(1 for line in th_csv.splitlines() if line.strip()) - 1
+    history = _history(head, data, v, velocity_ms, rows, th_dt_ms, end_time_ms)
+    out = {
         "absorbed_energy_J": round(absorbed_j, 1),
         "initial_kinetic_energy_J": round(initial_j, 1),
         "energy_absorption_ratio": round(absorbed_j / initial_j, 4) if initial_j > 0 else None,
         # the impactor's kinetic energy at the end, in either direction
         "residual_energy_ratio": round(float(a["velocity_ms"][-1] / velocity_ms) ** 2, 4) if velocity_ms else None,
         "max_crush_mm": round(crush, 2),
+        "crush_stroke_mm": stroke,
+        "contact_time_ms": contact_ms,
+        "crush_stroke_tol_mm": tol,
+        "stop_time_ms": round(stop_ms, 3) if stop_ms is not None else None,
+        "crush_complete": int(len(stopped) > 0 and history["history_complete"] == 1),
         "peak_force_kN": round(peak_kn, 2),
+        "peak_force_raw_kN": round(float(raw.max()), 2),
         "mean_force_kN": round(mean_kn, 2),
         "crush_force_efficiency": round(mean_kn / peak_kn, 3) if peak_kn else None,
-        "final_impactor_velocity_ms": round(float(a["velocity_ms"][-1]), 3),
+        "final_impactor_velocity_ms": round(float(v[-1]), 6),
         "end_time_ms": round(float(a["time_ms"][-1]), 3),
-    }
+        "base_force_work_ratio": round(work_j / lost_j, 4) if lost_j > 1e-6 * initial_j else None,
+    } | _crash_checks(head, data) | history
+    if v[0] < velocity_ms * (1 - 1e-9):  # it had already hit the tube at the first sample
+        out |= dict.fromkeys(("max_crush_mm", "crush_stroke_mm", "crush_stroke_tol_mm", "contact_time_ms",
+                              "mean_force_kN", "crush_force_efficiency", "base_force_work_ratio"))
+    return out
 
 
 def _downsample(arrays: dict[str, np.ndarray], max_points: int) -> dict[str, list[float]]:
@@ -93,11 +237,15 @@ def crash_series(th_csv: str, mass_kg: float, velocity_ms: float, max_points: in
 
 
 def engine_status(engine_out: str) -> dict:
+    """How the engine ended. energy_error_pct is the ERROR column of its listing (one decimal) where it is
+    furthest from 0: (internal + kinetic - external work) against the start. Contact energy and
+    hourglass energy are not in it, so what they take shows as a negative error."""
     cycles = re.search(r"TOTAL NUMBER OF CYCLES\s*:\s*(\d+)", engine_out)
+    errors = [float(x) for x in re.findall(r"^\s*\d+\s+[\d.E+-]+\s+[\d.E+-]+\s.*?(-?\d*\.\d+)%", engine_out, re.MULTILINE)]
     return {
         "normal_termination": "NORMAL TERMINATION" in engine_out,
         "cycles": int(cycles.group(1)) if cycles else None,
-    }
+    } | ({"energy_error_pct": max(errors, key=abs) + 0.0} if errors else {})
 
 
 def _coeff_table(coefficient_dat: str) -> tuple[dict[str, int], np.ndarray]:

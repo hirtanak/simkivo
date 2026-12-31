@@ -71,6 +71,9 @@ export default function RunDetailView() {
   const canResume = !!product?.resumable && run.state !== "COMPLETED" && !!run.job_id && terminal
     && !followUps.some((r) => r.restart_mode === "resume");
 
+  const warnings = (run.kpis?._warnings ?? []) as unknown as string[];
+  const checks = (product?.checks ?? []).filter((c) => run.kpis?.[c.key] != null);
+
   return (
     <div className="stack">
       <div className="page-head">
@@ -150,6 +153,19 @@ export default function RunDetailView() {
               <div className="value num">{fmt(run.kpis[c.key])}{c.unit && <span className="unit">{c.unit}</span>}</div>
             </div>
           ))}
+        </div>
+      )}
+
+      {done && warnings.length > 0 && (
+        <p className="card" role="status" style={{ margin: 0, borderColor: "var(--status-warning)" }}>{warnings.join("; ")}</p>)}
+      {checks.length > 0 && (
+        <div className="card">
+          <h2>Checks</h2>
+          <table className="data">
+            <tbody>{checks.map((c) => (
+              <tr key={c.key}><td className="secondary">{kpiLabel(c.key)}</td><td className="num">{fmt(run.kpis[c.key])}{c.unit && ` ${c.unit}`}</td></tr>
+            ))}</tbody>
+          </table>
         </div>
       )}
 

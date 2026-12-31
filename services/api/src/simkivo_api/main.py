@@ -1813,7 +1813,7 @@ def run() -> None:
         from .cli import db_command
 
         sys.exit(db_command(sys.argv[2:]))
-    if len(sys.argv) > 1 and sys.argv[1] in ("token", "backup", "doctor", "logs", "fields", "autosim"):
+    if len(sys.argv) > 1 and sys.argv[1] in ("token", "backup", "doctor", "logs", "fields", "kpis", "autosim"):
         from . import cli
 
         sys.exit(getattr(cli, f"{sys.argv[1]}_command")(sys.argv[2:]))

@@ -3,7 +3,7 @@ import re
 
 import numpy as np
 import pytest
-from simkivo_model.kpi import crash_kpis, force_coeffs
+from simkivo_model.kpi import crash_arrays, crash_kpis, engine_status, force_coeffs
 from simkivo_model.mesh import ShellMesh, mesh_shell
 from simkivo_model.opencourant_deck import RWALL_TH_TITLE, write_deck
 from simkivo_model.products.crashbox import Bead, CrashBoxParams, export, midsurface
@@ -82,6 +82,162 @@ def test_crash_kpis_from_impulses():
     assert k["mean_force_kN"] == pytest.approx(10, rel=0.02)
     assert k["energy_absorption_ratio"] == pytest.approx(1, rel=0.01)
     assert k["residual_energy_ratio"] == pytest.approx(0, abs=1e-3)
+
+
+def _th(t, force_n=10_000.0, gap=0.0, v0=10.0, mass_g=10_000.0, drop=(), bump=None) -> str:
+    """T01 CSV of a tube that pushes back with a constant force once the gap is closed."""
+    t = np.asarray(t, float)
+    impulse = force_n * np.maximum(t - gap / v0, 0)
+    v = v0 - impulse / mass_g
+    lost = 0.5 * mass_g * (v0**2 - v**2)  # mJ
+    cols = {"INTERNAL ENERGY": 0.9 * lost, "KINETIC ENERGY": 0.5 * mass_g * v**2, "ROTATION ENERGY": 0 * t,
+            "EXTERNAL WORK": 0 * t, "CONTACT ENERGY": 0.1 * lost, "HOURGLASS ENERGY": 0 * t, "ADDED MASS": 0 * t,
+            "tube IE": 0.9 * lost, "tube MASS": 0 * t + 500.0, "tube HE": 0.01 * lost}
+    if bump:
+        cols[bump[0]] = cols[bump[0]] + np.linspace(0, bump[1], len(t))
+    cols = {k: x for k, x in cols.items() if k not in drop}
+    walls = {f"{RWALL_TH_TITLE}  1 base  var {i}": 0 * t for i in range(6)}
+    walls |= {f"{RWALL_TH_TITLE}  2 impactor  var {i}": 0 * t for i in range(6)}
+    # both walls carry the same impulse with opposite signs, as in the solver's files
+    walls[f"{RWALL_TH_TITLE}  1 base  var 2"], walls[f"{RWALL_TH_TITLE}  2 impactor  var 2"] = -impulse, impulse
+    cols |= walls
+    rows = [",".join(f'"{h}"' for h in ["time", *cols])]
+    rows += [",".join(repr(float(x)) for x in r) for r in zip(t, *cols.values())]
+    return "\n".join(rows)
+
+
+def test_crush_stroke_counts_from_the_first_contact():
+    t = np.linspace(0, 14, 1401)
+    k = crash_kpis(_th(t, gap=5.0), 10, 10, gap_mm=5.0)
+    assert k["max_crush_mm"] == pytest.approx(55, abs=0.02)  # the impactor's travel: gap + 50 mm
+    assert k["crush_stroke_mm"] == pytest.approx(50, abs=0.02)
+    assert k["contact_time_ms"] == pytest.approx(0.5, abs=0.011)
+    # it stops at 10.5 ms and goes back after that: the largest crush is there, not at the end
+    assert k["stop_time_ms"] == pytest.approx(10.5, abs=0.011) and k["end_time_ms"] == 14
+    assert k["final_impactor_velocity_ms"] == pytest.approx(-3.5)
+    # without the gap the contact is known to one sample (0.1 mm)
+    assert crash_kpis(_th(t, gap=5.0), 10, 10)["crush_stroke_mm"] == pytest.approx(50, abs=0.12)
+    assert crash_kpis(_th(t, gap=5.0), 10, 10)["crush_stroke_tol_mm"] == pytest.approx(0.1, abs=0.01)
+    assert k["crush_stroke_tol_mm"] == 0
+    # a gap that the impulses contradict does not count
+    off = crash_kpis(_th(t, gap=5.0), 10, 10, gap_mm=1.0)
+    assert off["crush_stroke_mm"] == pytest.approx(50, abs=0.12) and off["crush_stroke_tol_mm"] > 0
+    # no gap: both are the same
+    k = crash_kpis(_th(t), 10, 10, gap_mm=0.0)
+    assert k["crush_stroke_mm"] == k["max_crush_mm"]
+
+
+def test_runs_that_end_early():
+    before = crash_kpis(_th(np.linspace(0, 0.4, 41), gap=5.0), 10, 10, gap_mm=5.0)
+    assert before["crush_stroke_mm"] is None and before["contact_time_ms"] is None
+    assert before["stop_time_ms"] is None and before["base_force_work_ratio"] is None
+    moving = crash_kpis(_th(np.linspace(0, 5, 501), gap=5.0), 10, 10, gap_mm=5.0)
+    assert moving["stop_time_ms"] is None and moving["final_impactor_velocity_ms"] > 0
+    # still moving, slowly: not rounded to a stop
+    slow = crash_kpis(_th(np.linspace(0, 9.9998, 1001)), 10, 10)
+    assert 0 < slow["final_impactor_velocity_ms"] < 5e-4 and slow["crush_complete"] == 0
+    # not even when the stored speed is rounded to 0
+    slower = crash_kpis(_th(np.linspace(0, 10 - 4e-7, 1001)), 10, 10)
+    assert slower["final_impactor_velocity_ms"] == 0 and slower["crush_complete"] == 0
+    assert slower["stop_time_ms"] is None
+    assert crash_kpis(_th(np.linspace(0, 12, 1201)), 10, 10)["crush_complete"] == 1
+
+
+def test_stroke_does_not_depend_on_the_output_interval():
+    # 10 kN on 10 kg at 10 m/s: 50 mm after 10 ms, between two samples
+    coarse = crash_kpis(_th([0, 4, 8, 12]), 10, 10, gap_mm=0.0, th_dt_ms=4.0, end_time_ms=12.0)
+    assert coarse["crush_stroke_mm"] == pytest.approx(50) and coarse["stop_time_ms"] == pytest.approx(10)
+    assert coarse["max_crush_mm"] == 48 and coarse["crush_complete"] == 1  # the largest sample, as before
+
+
+def _without(text: str, lo: float, hi: float) -> str:
+    head, *rows = text.splitlines()
+    return "\n".join([head, *(r for r in rows if not lo <= float(r.split(",")[0]) < hi)])
+
+
+def test_incomplete_histories_are_not_complete():
+    full = _th(np.linspace(0, 14, 1401), gap=5.0)
+    args = {"gap_mm": 5.0, "th_dt_ms": 0.01, "end_time_ms": 14.0}
+    k = crash_kpis(full, 10, 10, **args)
+    assert (k["history_complete"], k["crush_complete"], k["history_dropped_rows"]) == (1, 1, 0) and "_warnings" not in k
+    # the start is lost: the travel is not known, and no number stands in for it
+    start = crash_kpis(_without(full, 0, 4), 10, 10, **args)
+    assert start["history_complete"] == start["crush_complete"] == 0 and "after the contact" in start["_warnings"][0]
+    assert start["max_crush_mm"] is start["crush_stroke_mm"] is start["mean_force_kN"] is start["contact_time_ms"] is None
+    hole = crash_kpis(_without(full, 3, 5), 10, 10, **args)
+    assert hole["crush_complete"] == 0 and hole["history_max_gap_ms"] == pytest.approx(2, abs=0.02)
+    assert "no samples between" in hole["_warnings"][0]
+    # the end is lost, after the impactor stopped
+    tail = crash_kpis(_without(full, 12, 99), 10, 10, **args)
+    assert tail["stop_time_ms"] and tail["crush_complete"] == 0 and "it ends at" in tail["_warnings"][0]
+    # one or two rows lost, or the first ones while the impactor flies freely: nothing changes
+    for lo, hi in ((5, 5.015), (0, 0.025)):
+        few = crash_kpis(_without(full, lo, hi), 10, 10, **args)
+        assert few["crush_complete"] == 1 and few["crush_stroke_mm"] == pytest.approx(k["crush_stroke_mm"], abs=0.01)
+        assert few["max_crush_mm"] == pytest.approx(k["max_crush_mm"], abs=0.01)
+    # a restart that writes rows again leaves a complete history; one that starts later does not
+    rows = full.splitlines()
+    again = crash_kpis("\n".join([*rows[:800], *rows[600:]]), 10, 10, **args)
+    assert (again["crush_complete"], again["history_dropped_rows"]) == (1, 200)
+    late = crash_kpis("\n".join([*rows[:800], *rows[900:]]), 10, 10, **args)
+    assert late["crush_complete"] == 0
+
+
+def test_history_with_uneven_repeated_and_broken_rows():
+    rng = np.random.default_rng(1)
+    t = np.concatenate([[0.0], np.sort(rng.uniform(0, 12, 1500)), [12.0]])
+    good = _th(t, gap=1.0)
+    k = crash_kpis(good, 10, 10, gap_mm=1.0)
+    assert k["crush_stroke_mm"] == pytest.approx(50, abs=0.02)
+    assert k["peak_force_raw_kN"] == pytest.approx(10, rel=1e-3)
+    assert k["base_force_work_ratio"] == pytest.approx(1, abs=0.03)
+    # a restart writes earlier rows again; a killed run leaves half a row; a value overflows
+    rows = good.splitlines()
+    broken = [*rows[:900], *rows[700:900], rows[900].replace(rows[900].split(",")[1], "nan"), *rows[901:], rows[-1][:20]]
+    a = crash_arrays("\n".join(broken), 10, 10)
+    assert len(a["time_ms"]) == len(t) - 1 and np.all(np.diff(a["time_ms"]) > 0)
+    assert crash_kpis("\n".join(broken), 10, 10, gap_mm=1.0)["crush_stroke_mm"] == pytest.approx(50, abs=0.02)
+    # too short for any KPI
+    assert crash_kpis("\n".join(rows[:2]), 10, 10) == {} == crash_kpis("", 10, 10)
+
+
+def test_filtered_and_raw_force():
+    k = crash_kpis(_th(np.linspace(0, 12, 1201)), 10, 10)
+    assert k["peak_force_kN"] == pytest.approx(10) and k["peak_force_raw_kN"] == pytest.approx(10)
+    # the moving average has samples on one side only at the ends: it reads low there
+    f = crash_arrays(_th(np.linspace(0, 12, 1201)), 10, 10)["force_kN"]
+    assert f[0] == pytest.approx(5, abs=0.5) and f[-1] == pytest.approx(5, abs=0.5)
+    assert f[20:-20] == pytest.approx(10)
+
+
+def test_energy_checks():
+    t = np.linspace(0, 12, 1201)
+    k = crash_kpis(_th(t), 10, 10)
+    assert k["energy_balance_error_pct"] == pytest.approx(0, abs=1e-6)
+    assert k["contact_energy_ratio"] == pytest.approx(1 / 9, abs=1e-4)
+    assert k["hourglass_energy_ratio"] == pytest.approx(5 / 432, abs=1e-4)  # largest over the internal energy at the end
+    assert k["added_mass_pct"] == 0
+    tiny = crash_kpis(_th(t, bump=("ADDED MASS", -1e-10)), 10, 10)
+    assert str(tiny["added_mass_pct"]) == "0.0"
+    # 500 J at the start: 25 J too much is +5 %, the sign stays
+    assert crash_kpis(_th(t, bump=("INTERNAL ENERGY", 25_000)), 10, 10)["energy_balance_error_pct"] == pytest.approx(5)
+    assert crash_kpis(_th(t, bump=("CONTACT ENERGY", -25_000)), 10, 10)["energy_balance_error_pct"] == pytest.approx(-5)
+    assert crash_kpis(_th(t, bump=("ADDED MASS", 5)), 10, 10)["added_mass_pct"] == pytest.approx(1)  # of the tube
+    # columns that are not there: those checks are missing, not 0
+    k = crash_kpis(_th(t, drop=("CONTACT ENERGY", "ADDED MASS", "HOURGLASS ENERGY", "tube HE")), 10, 10)
+    assert not {"energy_balance_error_pct", "contact_energy_ratio", "added_mass_pct", "hourglass_energy_ratio"} & set(k)
+    assert k["max_crush_mm"] > 0
+
+
+def test_engine_energy_error():
+    out = """   CYCLE    TIME      TIME-STEP  ELEMENT          ERROR  I-ENERGY    K-ENERGY T
+       0   0.000      0.4227E-03 SH_3N       2119   0.0%   0.000      0.2500E+07
+     500  0.2103      0.4152E-03 SH_3N       2149  -1.4%  0.1403E+06  0.2359E+07
+    1000  0.4146      0.4015E-03 NODE        2140   0.3%  0.3199E+06  0.2180E+07
+     NORMAL TERMINATION
+"""
+    assert engine_status(out)["energy_error_pct"] == -1.4
+    assert "energy_error_pct" not in engine_status("nothing here 50.0%")
 
 
 def test_force_coeffs_average():

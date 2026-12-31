@@ -93,12 +93,16 @@ class Product:
     # KPI keys shown in tables: (key, unit, better) with better "lower" | "higher" | "none"
     # ("none" = diagnostic, e.g. the cell count: shown, never ranked or optimised)
     kpi_columns: list[tuple[str, str, str]] = field(default_factory=list)
+    # KPIs that tell how far a run can be trusted, (key, unit): shown with the run, without a limit
+    checks: list[tuple[str, str]] = field(default_factory=list)
     # default objectives for studies and ranking, most important first (keys of kpi_columns)
     objectives: list[str] = field(default_factory=list)
     # what the KPIs of a completed run must satisfy to be compared at all ({kpi, op, value}, as a
     # study's constraints; a missing KPI does not): other runs are never ranked, in a front or
     # training data
     valid_when: list[dict] = field(default_factory=list)
+    # KPIs that judge the run rather than measure it: a backfill replaces them in earlier runs
+    judged: tuple[str, ...] = ()
     # options -> what runs must share for their KPIs to be compared or learnt from together (load,
     # mesh, solver run); None: options are not told apart (e.g. a study varies them)
     condition: Callable[[dict], dict] | None = None
@@ -128,6 +132,7 @@ class Product:
             "options_schema": self.options.model_json_schema(),
             "defaults": {"params": self.params().model_dump(), "options": self.options().model_dump()},
             "kpi_columns": [{"key": k, "unit": u, "better": b} for k, u, b in self.kpi_columns],
+            "checks": [{"key": k, "unit": u} for k, u in self.checks],
             "objectives": self.objectives, "valid_when": self.valid_when, "walltime": self.walltime, "resumable": self.resumable,
             "surface_field": self.field is not None and self.field_parts is not None,
             "trajectory": self.trajectory is not None and self.trajectory.initial is not None,
@@ -156,7 +161,8 @@ def _crash_kpis(res: Path, options: dict, params: dict | None = None) -> dict:
     out = kpi.engine_status(_read(res / "CRASHBOX_0001.out"))
     th = _read(res / "CRASHBOXT01.csv")
     if th:
-        out |= kpi.crash_kpis(th, o.load.mass_kg, o.load.velocity_ms)
+        out |= kpi.crash_kpis(th, o.load.mass_kg, o.load.velocity_ms, gap_mm=o.load.gap_mm,
+                               th_dt_ms=o.run.th_dt_ms, end_time_ms=o.run.end_time_ms)
     return out
 
 
@@ -241,7 +247,7 @@ def _crash_problem(options: dict) -> str:
         "the side walls): per face pair (x, y) the count bead_<face>_n and, from the struck end down, "
         "each bead's centre height above the base (bead_<face><k>_z_mm), depth and axial width; 0 = "
         "no bead; a bead on both face pairs counts on each. Fields: displacement_mm = impactor travel "
-        "(crush), velocity_ms = impactor speed (m/s = mm/ms, positive towards the tube), force_kN = "
+        "(crush plus the initial gap), velocity_ms = impactor speed (m/s = mm/ms, positive towards the tube), force_kN = "
         "reaction force at the fixed base (0.3 ms moving average), internal_energy_J = energy taken "
         "by the tube. The simulator gets the first frame and the design numbers and predicts the "
         "rest of the history.")
@@ -624,16 +630,26 @@ PRODUCTS: dict[str, Product] = {
             kpi_checks={"peak_force_kN": "force_kN", "max_crush_mm": "displacement_mm"},
             initial=_crash_initial, initial_unknown=("force_kN",), sample=_crash_sample),
         kpi_columns=[("absorbed_energy_J", "J", "higher"), ("max_crush_mm", "mm", "lower"),
+                     # from the first contact, without the initial gap: for an allowable stroke
+                     ("crush_stroke_mm", "mm", "lower"),
                      ("peak_force_kN", "kN", "lower"), ("mean_force_kN", "kN", "higher"),
                      ("crush_force_efficiency", "", "higher"),
                      # absorbed / impact energy, and the impactor's kinetic energy at the end / at
                      # the start: to ask for absorption with a constraint
                      ("energy_absorption_ratio", "", "none"), ("residual_energy_ratio", "", "none")],
+        checks=[("energy_error_pct", "%"), ("energy_balance_error_pct", "%"), ("hourglass_energy_ratio", ""),
+                ("contact_energy_ratio", ""), ("contact_energy_max_ratio", ""), ("added_mass_pct", "%"),
+                ("base_force_work_ratio", ""),
+                ("peak_force_raw_kN", "kN"), ("contact_time_ms", "ms"), ("stop_time_ms", "ms"),
+                ("crush_stroke_tol_mm", "mm"), ("history_complete", ""), ("history_max_gap_ms", "ms"),
+                ("history_dropped_rows", "")],
         objectives=["max_crush_mm", "peak_force_kN"],
         # the impactor has stopped (or rebounds): in a run that ends before, crush and peak force
         # are those so far, and look better the earlier it ends. How much energy the tube must absorb is a requirement
         # of the design: a constraint of the study (energy_absorption_ratio, residual_energy_ratio)
-        valid_when=[{"kpi": "final_impactor_velocity_ms", "op": "<=", "value": 0.0}],
+        # Nor can a run be compared whose time history has holes. Both are in crush_complete (kpi.py)
+        valid_when=[{"kpi": "crush_complete", "op": ">=", "value": 1}],
+        judged=("crush_complete", "history_complete"),
         condition=_crash_condition,
     ),
     "ahmed": Product(

@@ -55,6 +55,8 @@ export interface Product {
   options_schema: JsonSchema;
   defaults: { params: Record<string, unknown>; options: Record<string, unknown> };
   kpi_columns: KpiColumn[];
+  /** KPIs that tell how far a run can be trusted; shown with it, without a limit */
+  checks?: { key: string; unit: string }[];
   /** what a completed run must satisfy to be ranked at all */
   valid_when: Constraint[];
   /** default objectives for studies and ranking, most important first */

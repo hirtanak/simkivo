@@ -45,7 +45,8 @@ async def run_case(cluster: Cluster, name: str, case: Path, ntasks: int) -> dict
     th = await cluster.transport.run(f"cat {job.workdir}/CRASHBOXT01.csv", check=False)
     res = {"job": job.job_id, "state": st.state, **engine_status(out.stdout)}
     if th.returncode == 0 and th.stdout:
-        res |= crash_kpis(th.stdout, LOAD.mass_kg, LOAD.velocity_ms)
+        res |= crash_kpis(th.stdout, LOAD.mass_kg, LOAD.velocity_ms, gap_mm=LOAD.gap_mm,
+                           th_dt_ms=RUN.th_dt_ms, end_time_ms=RUN.end_time_ms)
     return res
 
 

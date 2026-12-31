@@ -1165,6 +1165,8 @@ How to work:
   energy (initial_kinetic_energy_J), so peak force, crush length and mass usually decide. A design that throws the impactor back
   absorbs little: when the task needs absorption, constrain energy_absorption_ratio (>=)
   or residual_energy_ratio (<=, the impactor's remaining kinetic energy).
+  For an allowable stroke constrain crush_stroke_mm (<=, from the first contact); max_crush_mm
+  also counts the initial gap.
 - Units: crash box geometry in mm, impact speed in m/s, mass in kg; Ahmed body geometry in mm.
 - Say when a number is an estimate (check_design) rather than a simulation result.
 - Mention dashboard links as plain paths like /runs/<id> or /compare?ids=a,b.

@@ -195,6 +195,11 @@
     "better": "lower"
    },
    {
+    "key": "crush_stroke_mm",
+    "unit": "mm",
+    "better": "lower"
+   },
+   {
     "key": "peak_force_kN",
     "unit": "kN",
     "better": "lower"
@@ -226,13 +231,27 @@
   ],
   "valid_when": [
    {
-    "kpi": "final_impactor_velocity_ms",
-    "op": "<=",
-    "value": 0.0
+    "kpi": "crush_complete",
+    "op": ">=",
+    "value": 1
    }
   ],
   "walltime": "02:00:00",
-  "resumable": false
+  "resumable": false,
+  "checks": [
+   {
+    "key": "energy_error_pct",
+    "unit": "%"
+   },
+   {
+    "key": "contact_energy_ratio",
+    "unit": ""
+   },
+   {
+    "key": "stop_time_ms",
+    "unit": "ms"
+   }
+  ]
  },
  {
   "name": "ahmed",

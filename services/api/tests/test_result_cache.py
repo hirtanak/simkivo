@@ -3,6 +3,7 @@
 import json
 import time
 
+import pytest
 from conftest import FIXTURES, wait_state
 from simkivo_model import meshers
 
@@ -152,36 +153,43 @@ def test_records_that_name_both_meshers(monkeypatch):
     assert _built_with(SimpleNamespace(product="ahmed", options={}, build_info=both)) is None
 
 
-def test_rekey_with_mesher_versions(make_client, monkeypatch, tmp_path):
+@pytest.mark.parametrize(("mesher", "version", "later"), [
+    pytest.param("gmsh", "5.0.0", "6.0.0", marks=pytest.mark.skipif(
+        meshers.problem("gmsh") is not None, reason="on request: uv sync --group gmsh")),
+    pytest.param("meshnavo", "0.5.0", "0.5.1", marks=pytest.mark.skipif(
+        meshers.problem("meshnavo") is not None, reason="installed by uv sync"))])
+def test_rekey_with_mesher_versions(make_client, monkeypatch, tmp_path, mesher, version, later):
     """Entries from before the versions were recorded move to the installed versions' key only when the
-    operator says so; recorded versions stay with the result, so a result of another Gmsh is not taken for
+    operator says so; recorded versions stay with the result, so a result of another version is not taken for
     today's."""
     from simkivo_api import result_cache
 
     cache_dir = tmp_path / "cache"
     monkeypatch.setenv("SIMKIVO_RESULT_CACHE", str(cache_dir))
-    installed(monkeypatch, gmsh="5.0.0")
+    installed(monkeypatch, **{mesher: version})
     client, fake = make_client(FIXTURES / "crashbox")
-    body = {"product": "crashbox", "cluster": "dev", "options": {"mesher": "gmsh"}}
+    body = {"product": "crashbox", "cluster": "dev", "options": {"mesher": mesher}}
     with client:
         first = wait_state(client, client.post("/api/runs", json=body).json()["id"], DONE)
         [entry] = stored(cache_dir)
         meta = json.loads((entry / "meta.json").read_text())
-        assert meta["mesher_versions"] == {"gmsh": "5.0.0"}
-        # as an older Simkivo stored it: another key, no versions, no mesher option
-        del meta["mesher_versions"], meta["options"]["mesher"]
+        assert meta["mesher_versions"] == {mesher: version}
+        # as an older Simkivo stored it: another key, no versions, and no mesher option for Gmsh
+        del meta["mesher_versions"]
+        if mesher == "gmsh":
+            del meta["options"]["mesher"]
         (entry / "meta.json").write_text(json.dumps(meta))
         entry.rename(cache_dir / "old-key")
         assert result_cache.ResultCache(cache_dir).rekey() == []  # which Gmsh made it is not known
         moved = result_cache.ResultCache(cache_dir).rekey(assume_installed=True)
         assert [old for old, _ in moved] == ["old-key"]
-        assert json.loads((cache_dir / moved[0][1] / "meta.json").read_text())["mesher_versions"] == {"gmsh": "5.0.0"}
+        assert json.loads((cache_dir / moved[0][1] / "meta.json").read_text())["mesher_versions"] == {mesher: version}
         again = wait_state(client, client.post("/api/runs", json=body).json()["id"], DONE)
         assert len(fake.submitted) == 1 and again["kpis"]["_reused_from"] == first["id"]
 
         (cache_dir / "old-key" / "meta.json").unlink()
         (cache_dir / "old-key").rename(tmp_path / "gone")
-        installed(monkeypatch, gmsh="6.0.0")
-        assert result_cache.ResultCache(cache_dir).rekey() == []  # keeps the key of Gmsh 5.0.0
+        installed(monkeypatch, **{mesher: later})
+        assert result_cache.ResultCache(cache_dir).rekey() == []  # keeps the key of its version
         new = wait_state(client, client.post("/api/runs", json=body).json()["id"], DONE)
         assert len(fake.submitted) == 2 and "_reused_from" not in new["kpis"]

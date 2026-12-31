@@ -217,6 +217,8 @@ def test_energy_checks():
     assert k["contact_energy_ratio"] == pytest.approx(1 / 9, abs=1e-4)
     assert k["hourglass_energy_ratio"] == pytest.approx(5 / 432, abs=1e-4)  # largest over the internal energy at the end
     assert k["added_mass_pct"] == 0
+    tiny = crash_kpis(_th(t, bump=("ADDED MASS", -1e-10)), 10, 10)
+    assert str(tiny["added_mass_pct"]) == "0.0"
     # 500 J at the start: 25 J too much is +5 %, the sign stays
     assert crash_kpis(_th(t, bump=("INTERNAL ENERGY", 25_000)), 10, 10)["energy_balance_error_pct"] == pytest.approx(5)
     assert crash_kpis(_th(t, bump=("CONTACT ENERGY", -25_000)), 10, 10)["energy_balance_error_pct"] == pytest.approx(-5)

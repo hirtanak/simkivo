@@ -142,7 +142,7 @@ def _crash_checks(head: list[str], data: np.ndarray) -> dict:
     # relative to the tube: the total mass is nearly all impactor
     added, mass = column("ADDED MASS"), part("MASS")
     if added is not None and mass is not None and mass[0] > 0:
-        out["added_mass_pct"] = round(float(100 * added.max() / mass[0]), 3)
+        out["added_mass_pct"] = round(float(100 * added.max() / mass[0]), 3) + 0.0  # no "-0"
     return out
 
 

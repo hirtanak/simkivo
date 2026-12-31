@@ -117,6 +117,24 @@ test("run detail: results that could not be copied are fetched again, without a 
   expect(errors).toEqual([]);
 });
 
+test("run detail: deleting a run asks about its job directory; if that fails the run stays", async ({ page }) => {
+  const api = new MockApi();
+  api.jobDirError = "the job directory could not be deleted, and the run was kept: no route";
+  api.runs.push(run("r1", "Box", { job_id: "42", workdir: "/w/crashbox-r1", kpis: {} }));
+  const errors = await open(page, api, "/runs/r1");
+  await page.getByRole("button", { name: "Delete…" }).click();
+  const files = page.getByLabel(/Also delete the job directory/);
+  await expect(files).toBeChecked();
+  await expect(page.getByText("/w/crashbox-r1 (kept while")).toBeVisible();
+  await page.getByRole("button", { name: "Delete run" }).click();
+  await expect(page.getByText(/the run was kept: no route/)).toBeVisible();
+  await files.uncheck();
+  await page.getByRole("button", { name: "Delete run" }).click();
+  await expect(page).toHaveURL(/3100\/$/);
+  expect(api.runs).toEqual([]);
+  expect(errors.filter((e) => !e.includes("502"))).toEqual([]);
+});
+
 test("chat: offline mode lists local models and locks a Claude chat", async ({ page }) => {
   const api = new MockApi();
   api.chats.push({ id: "c1", title: "Old Claude chat", model: "claude-opus-5-5", provider: "anthropic",
@@ -124,7 +142,7 @@ test("chat: offline mode lists local models and locks a Claude chat", async ({ p
     pending: null, usage: {}, updated_at: "2026-12-01T10:00:00Z", study_id: null });
   const errors = await open(page, api, "/chat?id=c1");
   await expect(page.getByText("Offline: local LLM only, nothing leaves the site")).toBeVisible();
-  await expect(page.locator("optgroup[label='Local LLM (offline)'] option")).toHaveText(["qwen3.5:35b"]);
+  await expect(page.locator("optgroup[label='Local LLM (Ollama)'] option")).toHaveText(["qwen3.5:35b"]);
   await expect(page.locator("optgroup[label='Claude API (online)']")).toHaveCount(0);
   await expect(page.getByText(/which the server's LLM mode \(offline\) does not allow/)).toBeVisible();
   await expect(page.locator("textarea")).toBeDisabled();

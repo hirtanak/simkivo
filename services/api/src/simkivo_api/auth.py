@@ -93,6 +93,11 @@ def hash_password(password: str) -> str:
     return f"scrypt${_SCRYPT['n']}${_SCRYPT['r']}${_SCRYPT['p']}${_b64(salt)}${_b64(h)}"
 
 
+# checked for logins without a password (unknown names, single sign-on users): the same work as a real
+# check, and no password matches it
+_NO_PASSWORD = f"scrypt${_SCRYPT['n']}${_SCRYPT['r']}${_SCRYPT['p']}${_b64(bytes(16))}${_b64(bytes(32))}"
+
+
 def verify_password(password: str, stored: str) -> bool:
     try:
         algo, n, r, p, salt, h = stored.split("$")
@@ -310,7 +315,7 @@ class Auth:
         u = self.get_user(name)
         # verify even for unknown users so timing does not reveal which names exist; users
         # without a password (OIDC only) never match
-        stored = u.password_hash if u and u.password_hash else hash_password("x" * 12)
+        stored = u.password_hash if u and u.password_hash else _NO_PASSWORD
         ok = verify_password(password, stored) and u is not None and bool(u.password_hash)
         ok = ok and u.disabled_at is None
         if not ok:

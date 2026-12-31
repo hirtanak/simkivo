@@ -35,6 +35,13 @@
 - **CalculiX as a solver** (`simkivo deploy-solvers CLUSTER --calculix`, `"calculix": true` in `POST /api/clusters/{name}/deploy-solvers`): installs CalculiX 2.24 with Python, numpy and scipy from conda-forge into the cluster's solvers root (micromamba checked by SHA-256, no root needed). Kubernetes jobs use it from the shared volume.
 - **Constraints on results in studies** (migration 0020): a study can limit result KPIs, e.g. maximum stress ≤ 200 MPa or tip deflection ≤ 2 mm (`constraints: [{kpi, op "<=" | ">=", value}]` in `POST/PATCH /api/studies`, the Studies page, the chat and MCP tools `create_study` and `set_study_constraints`). Only runs that meet all constraints count as the best design, form the Pareto front, and are refined around; `rank_runs` lists them first and names what the others break. `suggest` models each constrained KPI and multiplies the expected improvement by the probability that a design meets the limits; its approval card and preview show that probability. Changing the limits re-judges the existing runs without new ones.
 - **Fetch results again** on the page of a FAILED or ERROR run (`POST /api/runs/{id}/refetch`): follows and evaluates the same job again, without a new one. This also works for runs from before this version, as long as the job directory is still on the cluster.
+- **Deleting a run can delete its job directory on the cluster too** (preselected in the dashboard; `DELETE /api/runs/{id}?cluster_files=true`). Before, these directories stayed and filled the disk. Only a job directory below the cluster's `workdir_root` is deleted, never while its job runs or another run uses it; if it cannot be deleted, the run is kept.
+- **Chat with a local server that has an OpenAI-compatible API** (mlx-lm, vLLM, llama-server): its models can be chosen once `SIMKIVO_OPENAI_COMPAT_URL` is set. Before, only the LLM bench used it. `simkivo-api doctor` checks the server.
+- **Fix: large results made every page wait** while their KPIs and charts were computed and their archive was unpacked.
+- **Fix: ranking a shared study in Chat** looked only at the asking person's own runs.
+- **Fix: the time a failed login took** showed whether the user name exists.
+- **Fix: `simkivo-api --help` or a mistyped command started the server.** It now prints the usage.
+- SECURITY.md and the README describe who can cause cloud costs, how long sessions last and what happens to jobs that are too large for their cluster as they are now.
 
 **日本語**
 
@@ -69,6 +76,13 @@
 - **ソルバーに CalculiX を追加**（`simkivo deploy-solvers CLUSTER --calculix`、`POST /api/clusters/{name}/deploy-solvers` の `"calculix": true`）。conda-forge の CalculiX 2.24 と Python、numpy、scipy を、クラスタの solvers root に入れる（micromamba は sha256 で検証、root 権限は不要）。Kubernetes のジョブは共有ボリュームから使う。
 - **スタディで結果の制約を指定できる**（マイグレーション 0020）。最大応力 ≤ 200 MPa や先端変位 ≤ 2 mm のように、結果 KPI に上限・下限を付ける（`POST/PATCH /api/studies` の `constraints: [{kpi, op "<=" か ">=", value}]`、スタディの画面、チャットと MCP のツール `create_study` と `set_study_constraints`）。すべての制約を満たすランだけが、最良の設計、パレート前線、refine の中心になる。`rank_runs` は満たすランを先に並べ、満たさないランにはどの制約をどれだけ外れたかを付ける。`suggest` は制約の KPI ごとにモデルを作り、期待改善量に制約を満たす確率を掛けて設計を選ぶ。その確率は承認カードとプレビューに出る。制約を変えると、既存のランが新しい制約で判定し直される（新しいランは要らない）。
 - FAILED か ERROR のランの画面に **Fetch results again** を追加（`POST /api/runs/{id}/refetch`）。新しいジョブは投入せず、同じジョブを追い直して評価する。クラスタにジョブのディレクトリが残っていれば、このバージョンより前のランにも使える。
+- **ランを削除するとき、クラスタにあるジョブのディレクトリも消せるようにした**（ダッシュボードでは最初から選択済み。`DELETE /api/runs/{id}?cluster_files=true`）。これまでは残り続け、ディスクを圧迫していた。消すのはクラスタの `workdir_root` の下にあるジョブのディレクトリだけで、ジョブが動いている間や、ほかのランが使っている間は消さない。消せなかったときは、ランも残す。
+- **OpenAI 互換の API を持つローカルのサーバー（mlx-lm、vLLM、llama-server）を Chat で使えるようにした。** `SIMKIVO_OPENAI_COMPAT_URL` を設定すると、そのモデルを選べる。これまでは LLM ベンチだけで使えた。`simkivo-api doctor` もサーバーを確認する。
+- **修正：大きな結果の KPI やグラフを計算し、アーカイブを展開する間、ほかの画面も待たされていた。**
+- **修正：共有されたスタディを Chat で順位付けすると、** 尋ねた本人のランしか対象にならなかった。
+- **修正：ログインに失敗したときの応答時間から、** ユーザー名があるかどうかが分かった。
+- **修正：`simkivo-api --help` や打ち間違えたコマンドで、サーバーが起動していた。** 使い方を表示するようにした。
+- SECURITY.md と README の、クラウドの費用を発生させられる人、セッションの期限、クラスタに対して大きすぎるジョブの扱いを、今の動作に合わせた。
 
 ## 0.8.0 — Personal terminal accounts and Microsoft Entra ID
 

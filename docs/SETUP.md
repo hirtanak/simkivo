@@ -160,7 +160,7 @@ chmod 600 local.env
 | `SIMKIVO_LLM_MODE` | `offline` | `offline`, `online` or `hybrid` (see section 2, LLM host) |
 | `SIMKIVO_CLAUDE_MODEL` / `SIMKIVO_CLAUDE_EFFORT` | `claude-opus-5-5` / `medium` | Claude model and effort (`low` to `max`) for online chats |
 | `SIMKIVO_OPENAI_MODEL` / `SIMKIVO_OPENAI_EFFORT` | `gpt-6.2-sol` / `medium` | OpenAI model and reasoning effort for online chats |
-| `SIMKIVO_OPENAI_COMPAT_URL` / `SIMKIVO_OPENAI_COMPAT_MAX_TOKENS` | `http://localhost:8000/v1` / `8192` | Local server with an OpenAI-compatible Chat Completions API (provider `openai_compat`: mlx-lm, vLLM, llama-server) and the longest answer it may generate; keep prompt + answer inside the server's context. `SIMKIVO_OPENAI_COMPAT_KEY` is sent as a bearer token when set |
+| `SIMKIVO_OPENAI_COMPAT_URL` / `SIMKIVO_OPENAI_COMPAT_MAX_TOKENS` | `http://localhost:8000/v1` / `8192` | Local server with an OpenAI-compatible Chat Completions API (provider `openai_compat`: mlx-lm, vLLM, llama-server) and the longest answer it may generate; keep prompt + answer inside the server's context. `SIMKIVO_OPENAI_COMPAT_KEY` is sent as a bearer token when set. Once the URL is set, its models can be chosen in Chat; `SIMKIVO_OPENAI_COMPAT_MODEL` is the one preselected (default: the first the server lists) |
 | `SIMKIVO_STUDY_BUDGET_USD` / `SIMKIVO_STUDY_MAX_RUNS` | `100` / `1000` | Default study budget (each study can override it) |
 | `SIMKIVO_SURROGATE_HOST` | – | `user@host` that trains neural-network surrogates over SSH (key-based, `BatchMode`); unset: next to the API, which then needs `torch` |
 | `SIMKIVO_SURROGATE_PYTHON` | `python3` | Command that runs Python on that host, with numpy and PyTorch (e.g. `~/venv/bin/python`; for a Pascal GPU a CUDA 12.6 build). A site may put its own wrapper in front, e.g. one that frees the GPU from other services for the job: `~/bin/gpu-wrapper ~/venv/bin/python` |
@@ -191,7 +191,7 @@ ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
 | What | How | Where it is stored |
 |---|---|---|
 | Dashboard login | User name + password. `uv run simkivo-api user add NAME` (prompts twice), `user passwd NAME` (also logs that user out everywhere), `user delete NAME`, `user list`. There is no self sign-up | `var/simkivo.db`, password hashed with scrypt |
-| Sessions | Signed cookie, HttpOnly, Secure, SameSite=Strict, valid for 7 days. Five failed logins from one address lock that address out for 10 minutes | Signing key `var/secret.key` (created with mode 600). Deleting it invalidates all sessions |
+| Sessions | Signed cookie, HttpOnly, Secure, SameSite=Strict, valid for 7 days (12 hours after single sign-on, `SIMKIVO_OIDC_SESSION_HOURS`). Five failed logins from one address lock that address out for 10 minutes | Signing key `var/secret.key` (created with mode 600). Deleting it invalidates all sessions |
 | CSRF | Every state-changing request must carry the `X-SIMKIVO-CSRF: 1` header (the dashboard adds it, cross-site pages cannot) | – |
 | Data separation | Each user sees only their own runs, chats and events | – |
 | Cluster access | SSH key authentication. `key_file` in `clusters.yaml`, or the ssh-agent when it is omitted. Optional `jump_host` | Your key files. `clusters.yaml` holds paths only, never keys |

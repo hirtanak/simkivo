@@ -222,6 +222,16 @@ async def check_llm(timeout: float = 5.0) -> list[Check]:
             except Exception as e:  # noqa: BLE001
                 out.append(Check("llm.ollama", "warn", f"{url}: {type(e).__name__}",
                                  "start Ollama or set SIMKIVO_OLLAMA_URL (an SSH tunnel?)"))
+        elif kind == "openai_compat" and (url := os.environ.get("SIMKIVO_OPENAI_COMPAT_URL", "").rstrip("/")):
+            key = os.environ.get("SIMKIVO_OPENAI_COMPAT_KEY")
+            try:
+                async with httpx.AsyncClient(timeout=timeout) as c:
+                    r = await c.get(f"{url}/models", headers={"Authorization": f"Bearer {key}"} if key else None)
+                    r.raise_for_status()
+                out.append(Check("llm.openai_compat", "ok", f"{url}: {len(r.json().get('data', []))} models"))
+            except Exception as e:  # noqa: BLE001
+                out.append(Check("llm.openai_compat", "warn", f"{url}: {type(e).__name__}",
+                                 "start the server or correct SIMKIVO_OPENAI_COMPAT_URL"))
         elif kind in ("anthropic", "openai"):
             env = {"anthropic": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
                    "openai": ("OPENAI_API_KEY",)}[kind]

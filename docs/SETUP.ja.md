@@ -166,7 +166,7 @@ chmod 600 local.env
 | `SIMKIVO_LLM_MODE` | `offline` | `offline`、`online`、`hybrid`（2 章の LLM ホストを参照） |
 | `SIMKIVO_CLAUDE_MODEL` / `SIMKIVO_CLAUDE_EFFORT` | `claude-opus-5-5` / `medium` | オンラインの会話で使う Claude のモデルと effort（`low`〜`max`） |
 | `SIMKIVO_OPENAI_MODEL` / `SIMKIVO_OPENAI_EFFORT` | `gpt-6.2-sol` / `medium` | オンラインの会話で使う OpenAI のモデルと推論の effort |
-| `SIMKIVO_OPENAI_COMPAT_URL` / `SIMKIVO_OPENAI_COMPAT_MAX_TOKENS` | `http://localhost:8000/v1` / `8192` | OpenAI 互換の Chat Completions API を持つローカルのサーバー（プロバイダ `openai_compat`。mlx-lm、vLLM、llama-server）と、1 回の回答の最大トークン数。入力と回答の合計がサーバーの文脈長に収まるようにする。`SIMKIVO_OPENAI_COMPAT_KEY` を設定すると bearer トークンとして送る |
+| `SIMKIVO_OPENAI_COMPAT_URL` / `SIMKIVO_OPENAI_COMPAT_MAX_TOKENS` | `http://localhost:8000/v1` / `8192` | OpenAI 互換の Chat Completions API を持つローカルのサーバー（プロバイダ `openai_compat`。mlx-lm、vLLM、llama-server）と、1 回の回答の最大トークン数。入力と回答の合計がサーバーの文脈長に収まるようにする。`SIMKIVO_OPENAI_COMPAT_KEY` を設定すると bearer トークンとして送る。URL を設定すると、そのサーバーのモデルを Chat で選べる。最初に選ばれるモデルは `SIMKIVO_OPENAI_COMPAT_MODEL`（既定はサーバーの一覧の先頭） |
 | `SIMKIVO_STUDY_BUDGET_USD` / `SIMKIVO_STUDY_MAX_RUNS` | `100` / `1000` | スタディの予算の既定値（スタディごとに変更できる） |
 | `SIMKIVO_SURROGATE_HOST` | – | ニューラルネットのサロゲートを SSH で学習させるホスト（`user@host`、鍵認証、`BatchMode`）。未設定なら API と同じマシンで学習し、`torch` が必要 |
 | `SIMKIVO_SURROGATE_PYTHON` | `python3` | そのホストで Python を動かすコマンド。numpy と PyTorch が必要（例：`~/venv/bin/python`。Pascal 世代の GPU には CUDA 12.6 版）。サイト独自のラッパーを前に置ける（例：学習の間ほかのサービスから GPU を空けるもの。`~/bin/gpu-wrapper ~/venv/bin/python`） |
@@ -197,7 +197,7 @@ ssh -fN -L 11435:127.0.0.1:11434 USER@OLLAMA_HOST
 | 対象 | 方法 | 保存場所 |
 |---|---|---|
 | Dashboard のログイン | ユーザー名とパスワード。`uv run simkivo-api user add NAME`（パスワードを 2 回入力）、`user passwd NAME`（そのユーザーの全端末のセッションも無効になる）、`user delete NAME`、`user list`。利用者が自分で登録する機能は無い | `var/simkivo.db`（パスワードは scrypt でハッシュ化） |
-| セッション | 署名付き Cookie（HttpOnly、Secure、SameSite=Strict、有効期間 7 日）。同じ接続元からログインに 5 回失敗すると 10 分間ロック | 署名鍵 `var/secret.key`（権限 600 で自動作成）。削除すると全セッションが無効になる |
+| セッション | 署名付き Cookie（HttpOnly、Secure、SameSite=Strict、有効期間 7 日。シングルサインオンでは 12 時間、`SIMKIVO_OIDC_SESSION_HOURS`）。同じ接続元からログインに 5 回失敗すると 10 分間ロック | 署名鍵 `var/secret.key`（権限 600 で自動作成）。削除すると全セッションが無効になる |
 | CSRF 対策 | 状態を変えるリクエストには `X-SIMKIVO-CSRF: 1` ヘッダが必須（Dashboard は付けるが、他サイトのページからは付けられない） | – |
 | データの分離 | 各ユーザーには自分のラン・会話・イベントだけが見える | – |
 | クラスタへの接続 | SSH の鍵認証。`clusters.yaml` の `key_file`、省略時は ssh-agent。踏み台（`jump_host`）も指定可 | 鍵ファイル。`clusters.yaml` にはパスだけを書き、鍵そのものは書かない |

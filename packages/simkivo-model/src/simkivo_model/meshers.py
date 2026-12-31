@@ -76,5 +76,5 @@ def mesh_step_shell(step_path: str | Path, size: float, mesher: str = "gmsh") ->
         mesh = ShellMesh(s.nodes, s.quads, s.triangles)
         info = {"step_shell": {"faces": s.faces, "shared_edges": s.shared_edges,
                                "boundary_segments": s.boundary_segments, "area_mm2": s.area_mm2,
-                               "levels": s.levels}}
+                               "method": s.method, "levels": s.levels}}
     return mesh, {"mesher": mesher, "mesher_versions": mesher_versions(mesher), **info}

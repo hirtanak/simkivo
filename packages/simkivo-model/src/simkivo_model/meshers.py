@@ -6,6 +6,7 @@ Importing this module loads neither of them, and a case loads only the one it us
 from __future__ import annotations
 
 import re
+import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -46,8 +47,12 @@ def require_meshnavo() -> str:
 
 def load_mesher(mesher: str) -> None:
     """Call before CadQuery is loaded: Gmsh 5.0.0 crashes on macOS when CadQuery came first (see
-    mesh.py). ValueError when MeshNavo is chosen but missing or not supported."""
+    mesh.py). There that order is an error here instead of a crash, e.g. for a Gmsh case after a
+    MeshNavo case in one process. ValueError when MeshNavo is chosen but missing or not supported."""
     if mesher == "gmsh":
+        if sys.platform == "darwin" and "OCP" in sys.modules and "gmsh" not in sys.modules:
+            raise RuntimeError("Gmsh must be loaded before CadQuery on macOS: build this case in a new process, "
+                               "or import simkivo_model.mesh first")
         from . import mesh  # noqa: F401
     elif mesher == "meshnavo":
         require_meshnavo()

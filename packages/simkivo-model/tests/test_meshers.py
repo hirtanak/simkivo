@@ -57,6 +57,16 @@ def test_versions_that_decide_the_mesh(monkeypatch):
     assert meshers.mesher_versions("meshnavo") == {"gmsh": "5.0.0", "meshnavo": None}
 
 
+def test_gmsh_after_cadquery_is_an_error_on_macos(monkeypatch):
+    monkeypatch.setitem(sys.modules, "OCP", object())  # CadQuery's CAD kernel
+    monkeypatch.delitem(sys.modules, "gmsh", raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    with pytest.raises(RuntimeError, match="new process"):
+        meshers.load_mesher("gmsh")
+    monkeypatch.setitem(sys.modules, "gmsh", object())
+    meshers.load_mesher("gmsh")  # already loaded: any order will do
+
+
 BUILD = """
 import sys
 if {block!r}:

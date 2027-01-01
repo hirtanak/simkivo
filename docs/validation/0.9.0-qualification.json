@@ -29,23 +29,19 @@
   },
   "crush_pct": {
    "5": 10.0,
-   "3": 5.0,
-   "2": 5.0
+   "3": 5.0
   },
   "mean_force_pct": {
    "5": 10.0,
-   "3": 5.0,
-   "2": 5.0
+   "3": 5.0
   },
   "peak_force_pct": {
    "5": 15.0,
-   "3": 5.0,
-   "2": 5.0
+   "3": 5.0
   },
   "main_peak_force_pct": {
    "5": 15.0,
-   "3": 5.0,
-   "2": 5.0
+   "3": 5.0
   },
   "energy_balance_error_pct": 2.0,
   "hourglass_energy_ratio": 0.05,
@@ -74,7 +70,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 7.722,
+   "mesh_seconds": 5.785,
    "deck_sha256": "eb3b9e09649f10920a2003886d82a35a0c6c74333ab937792a08f1d0e40b872c",
    "nodes": 192480,
    "elements": 192000,
@@ -102,7 +98,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.06,
+   "mesh_seconds": 0.055,
    "deck_sha256": "405d0e1783b680064735a0e33e5eff31380a7e4a9a179ebcf1ff854357f0b8c5",
    "nodes": 192480,
    "elements": 192000,
@@ -130,7 +126,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 1.289,
+   "mesh_seconds": 1.208,
    "deck_sha256": "312c1d7ef527d63aa8e37a7ab7e5d6414967f6cdea92e949784e3dd61e175d51",
    "nodes": 48240,
    "elements": 48000,
@@ -158,7 +154,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.017,
+   "mesh_seconds": 0.016,
    "deck_sha256": "f31ae638f11d33c51d1a8294dd97e20e7fb3c43bc4e21fa0dd3c960deab02613",
    "nodes": 48240,
    "elements": 48000,
@@ -186,7 +182,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.283,
+   "mesh_seconds": 0.267,
    "deck_sha256": "7b447bca0a58ff52c49abf05839e937b64cef7b41e52cac99594e630ea97db49",
    "nodes": 12120,
    "elements": 12000,
@@ -242,7 +238,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.122,
+   "mesh_seconds": 0.116,
    "deck_sha256": "5fc4c96ad7a3ba1bdf6dd7b7f937ea3df02bbf244df104f4ef69019a801509f0",
    "nodes": 5440,
    "elements": 5360,
@@ -298,7 +294,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.026,
+   "mesh_seconds": 0.025,
    "deck_sha256": "d2d87200f8ca53d20ee41c5470f5a776e042c847a0de2c482e8571a8c8556ef6",
    "nodes": 896,
    "elements": 864,
@@ -354,7 +350,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.018,
+   "mesh_seconds": 0.017,
    "deck_sha256": "e5616b263a2f2cdb5931504ec8cf80c66b05e71f8b98f2ac151f929ed5e21d10",
    "nodes": 504,
    "elements": 480,
@@ -542,20 +538,20 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 1.389,
-   "deck_sha256": "3c6143ed060e9c2c3fcbb227c18e9de59c3837245a15fb7ecb00005a228b6539",
-   "nodes": 52831,
+   "mesh_seconds": 1.347,
+   "deck_sha256": "c98ff10813875a622df7242916bed4aaa41ca042297bce136b5ccaad01b04b73",
+   "nodes": 52830,
    "elements": 52645,
-   "quad_ratio": 0.9971887168771963,
+   "quad_ratio": 0.997150726564726,
    "edge_over_size": {
     "min": 0.546,
     "p5": 0.983,
     "p50": 1.0,
     "p95": 1.014,
-    "max": 1.659
+    "max": 1.66
    },
    "aspect_max": 2.57,
-   "aspect_p95": 1.08,
+   "aspect_p95": 1.07,
    "angle_min": 32.9,
    "angle_max": 143.4,
    "warp_max_deg": 0.0,
@@ -590,7 +586,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.059,
+   "mesh_seconds": 0.056,
    "deck_sha256": "f3a4a05d3be45f10ecd202adf308964034cb7d5d5a82f43931f7ffe4ef67c50e",
    "nodes": 52578,
    "elements": 52324,
@@ -638,22 +634,22 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.509,
-   "deck_sha256": "a1e576c1b3a08b70872538501f08560d8329edaad3728a7cc384c35f65229a1b",
-   "nodes": 13341,
-   "elements": 13285,
-   "quad_ratio": 0.9888596161083929,
+   "mesh_seconds": 0.498,
+   "deck_sha256": "aa400e8be2ddc02d8b69b3be353e3b629e468722ac5fab537224cc97f7d76511",
+   "nodes": 13340,
+   "elements": 13270,
+   "quad_ratio": 0.9909570459683497,
    "edge_over_size": {
-    "min": 0.518,
-    "p5": 0.936,
+    "min": 0.557,
+    "p5": 0.938,
     "p50": 1.0,
-    "p95": 1.089,
-    "max": 1.601
+    "p95": 1.086,
+    "max": 1.677
    },
    "aspect_max": 2.54,
-   "aspect_p95": 1.39,
+   "aspect_p95": 1.38,
    "angle_min": 28.2,
-   "angle_max": 143.7,
+   "angle_max": 151.0,
    "warp_max_deg": 0.0,
    "area_mm2": 52413.256,
    "problems": []
@@ -686,7 +682,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.051,
+   "mesh_seconds": 0.048,
    "deck_sha256": "23acce850a3bc1761e28d9f288e8d9fcddacef551578c7df800dbc1903d5a6b3",
    "nodes": 13356,
    "elements": 13230,
@@ -734,22 +730,22 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.349,
-   "deck_sha256": "9f5693daa2d926dba2e4a08c97a83059ef33643db838224cba689e03b570f429",
-   "nodes": 6213,
-   "elements": 6189,
-   "quad_ratio": 0.9793181450961383,
+   "mesh_seconds": 0.338,
+   "deck_sha256": "55fe174d63ff81b75b68b52d657de44fa3e654abaced6e0b086b24e2bbb1e4f4",
+   "nodes": 6214,
+   "elements": 6186,
+   "quad_ratio": 0.9806013579049466,
    "edge_over_size": {
-    "min": 0.556,
-    "p5": 0.879,
+    "min": 0.496,
+    "p5": 0.878,
     "p50": 0.978,
-    "p95": 1.04,
+    "p95": 1.038,
     "max": 1.524
    },
    "aspect_max": 2.51,
    "aspect_p95": 1.43,
    "angle_min": 29.2,
-   "angle_max": 148.1,
+   "angle_max": 143.0,
    "warp_max_deg": 0.0,
    "area_mm2": 52413.256,
    "problems": []
@@ -782,7 +778,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.046,
+   "mesh_seconds": 0.044,
    "deck_sha256": "9a2ce0c61f13384bacaf9d5672619594a5ceb4a274511d2448a33544db31247e",
    "nodes": 6192,
    "elements": 6106,
@@ -830,7 +826,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.216,
+   "mesh_seconds": 0.209,
    "deck_sha256": "ff101cf0581f7cb09a32f0c0c24b4a1b50a31c93277be1ff72e0e5b0d043a574",
    "nodes": 662,
    "elements": 705,
@@ -926,7 +922,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.206,
+   "mesh_seconds": 0.196,
    "deck_sha256": "187e252c1484c95856499c8b9db91fbf948beb7613c08d46bf77b7daf66f9c96",
    "nodes": 264,
    "elements": 310,
@@ -974,7 +970,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.043,
+   "mesh_seconds": 0.041,
    "deck_sha256": "0515be73eaae32e4010d9cba6c277a1aad87cc2d138a3cc349f842a11d47a7c7",
    "nodes": 168,
    "elements": 156,
@@ -1011,11 +1007,11 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 1.259,
-   "deck_sha256": "59085846fd013ed8547b51048f5e115daa6f4a62a47c50c608c4167f749d35b5",
-   "nodes": 48485,
+   "mesh_seconds": 1.168,
+   "deck_sha256": "eefe0df19b797099b50f764afda4f5ceb84ceceda7b7208ce0383ebd73fb45c4",
+   "nodes": 48484,
    "elements": 48330,
-   "quad_ratio": 0.9964825160355887,
+   "quad_ratio": 0.9964411338713015,
    "edge_over_size": {
     "min": 0.509,
     "p5": 1.0,
@@ -1048,7 +1044,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.029,
+   "mesh_seconds": 0.03,
    "deck_sha256": "d05a500e8ed42d514abcf1dd785e77baaebb9c421906570e3a51e5c121bcd910",
    "nodes": 48314,
    "elements": 48076,
@@ -1085,7 +1081,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.17,
+   "mesh_seconds": 0.169,
    "deck_sha256": "40aece5ccddc379b3f392c83a2408ab672481df7c1f21785a6f541370d7894ef",
    "nodes": 5468,
    "elements": 5428,
@@ -1159,7 +1155,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.066,
+   "mesh_seconds": 0.065,
    "deck_sha256": "2134276864b2b6ad07aae771f998d03addc725321ece284c3635991329a08063",
    "nodes": 560,
    "elements": 564,
@@ -1196,7 +1192,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.025,
+   "mesh_seconds": 0.019,
    "deck_sha256": "01fbd3f66fa79086401ba2761fe145e1411adbddd0c1b3bbf5ef373050f37003",
    "nodes": 552,
    "elements": 528,
@@ -1229,7 +1225,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.011,
+   "mesh_seconds": 0.01,
    "deck_sha256": "62b4359c01c98ed5307e8adc0fad15e8573d40204505f1a0b6e02d3907d2da4d",
    "nodes": 208,
    "elements": 192,
@@ -1294,7 +1290,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.048,
+   "mesh_seconds": 0.045,
    "deck_sha256": "1d5421ad1521512bab5b030c65a2aacd909c7aa5fa39ad6d1f613f3e9cf744ff",
    "nodes": 2016,
    "elements": 1920,
@@ -1326,7 +1322,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.008,
+   "mesh_seconds": 0.007,
    "deck_sha256": "e2c821495ebf8ff4401b0563c66298f6b78065c0f176e29d27c2819c82143d7b",
    "nodes": 2016,
    "elements": 1920,
@@ -1358,7 +1354,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.095,
+   "mesh_seconds": 0.091,
    "deck_sha256": "17ab97e526c81db532e182ead02bb60a6f19c1203a0a8b8ecd8457e105bd340a",
    "nodes": 3888,
    "elements": 3840,
@@ -1390,7 +1386,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.009,
+   "mesh_seconds": 0.008,
    "deck_sha256": "d6083245c69ddc25df2d19d85b69b1aae8a0e0af5986cacf259cbca797c5b053",
    "nodes": 3888,
    "elements": 3840,
@@ -1438,19 +1434,19 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.499,
-   "deck_sha256": "75597092bd1ec27bd41a4d69fe2f519a11b294f76ab5bac05ea55da1fac5e647",
+   "mesh_seconds": 0.483,
+   "deck_sha256": "773ba2fbc9ff367bdc8c727acf350324de36405c06c2e060857b2f4876c14cf2",
    "nodes": 9789,
-   "elements": 9802,
-   "quad_ratio": 0.987757600489696,
+   "elements": 9804,
+   "quad_ratio": 0.9873521011831905,
    "edge_over_size": {
-    "min": 0.519,
+    "min": 0.52,
     "p5": 0.942,
     "p50": 0.998,
     "p95": 1.039,
     "max": 1.765
    },
-   "aspect_max": 2.5,
+   "aspect_max": 2.35,
    "aspect_p95": 1.39,
    "angle_min": 21.2,
    "angle_max": 143.2,
@@ -1522,7 +1518,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.095,
+   "mesh_seconds": 0.092,
    "deck_sha256": "5654902b4627fcf71b1afd328815fe11e3f26a43c0b1caa50e75dfa5daf8614d",
    "nodes": 2072,
    "elements": 2055,
@@ -1558,7 +1554,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.02,
+   "mesh_seconds": 0.019,
    "deck_sha256": "4e4d42e2681754435f3a3a4ee5f958b4a5259d5fb1f78344d9982ed265b784fa",
    "nodes": 2064,
    "elements": 2016,
@@ -1595,8 +1591,8 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.152,
-   "deck_sha256": "542d404d8a5dd31e4a83ebebe45de570dd4266667fc200b2b41e446cf2b68a5c",
+   "mesh_seconds": 0.145,
+   "deck_sha256": "9be4e2a72d76cb4935d11989d44c23c4087fcd03b3d78eee7dea3a7093dc3f03",
    "nodes": 1924,
    "elements": 1891,
    "quad_ratio": 0.9841353781068218,
@@ -1609,7 +1605,7 @@
    },
    "aspect_max": 2.27,
    "aspect_p95": 1.58,
-   "angle_min": 27.0,
+   "angle_min": 26.9,
    "angle_max": 142.4,
    "warp_max_deg": 0.0,
    "area_mm2": 45782.968,
@@ -1632,7 +1628,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.02,
+   "mesh_seconds": 0.019,
    "deck_sha256": "33e15e0c9ecf43f75c9aba2237e4aff0c432a87c97ab5400aff0710c0853968b",
    "nodes": 1892,
    "elements": 1848,
@@ -1672,7 +1668,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.135,
+   "mesh_seconds": 0.132,
    "deck_sha256": "192a21f2dbf3ef833fe6a9286231f2a8a6af553999beee3d5fb12a18ab04a430",
    "nodes": 2124,
    "elements": 2105,
@@ -1747,7 +1743,7 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.099,
+   "mesh_seconds": 0.092,
    "deck_sha256": "5c426301883c837fab9d96c97b83a61fff28e3715c235069b856165ad5f3660f",
    "nodes": 2036,
    "elements": 2021,
@@ -1810,7 +1806,63 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.047,
+   "mesh_seconds": 0.045,
+   "deck_sha256": "e9b36209f9fc60e25e25e41873a25a4c1394ca945e7db53e6dc841f13dabac4e",
+   "nodes": 1968,
+   "elements": 1920,
+   "quad_ratio": 1.0,
+   "edge_over_size": {
+    "min": 1.0,
+    "p5": 1.0,
+    "p50": 1.0,
+    "p95": 1.0,
+    "max": 1.0
+   },
+   "aspect_max": 1.0,
+   "aspect_p95": 1.0,
+   "angle_min": 90.0,
+   "angle_max": 90.0,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48000.0,
+   "problems": []
+  },
+  {
+   "name": "plain",
+   "params": {},
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.043,
+   "deck_sha256": "e9b36209f9fc60e25e25e41873a25a4c1394ca945e7db53e6dc841f13dabac4e",
+   "nodes": 1968,
+   "elements": 1920,
+   "quad_ratio": 1.0,
+   "edge_over_size": {
+    "min": 1.0,
+    "p5": 1.0,
+    "p50": 1.0,
+    "p95": 1.0,
+    "max": 1.0
+   },
+   "aspect_max": 1.0,
+   "aspect_p95": 1.0,
+   "angle_min": 90.0,
+   "angle_max": 90.0,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48000.0,
+   "problems": []
+  },
+  {
+   "name": "plain",
+   "params": {},
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.042,
    "deck_sha256": "e9b36209f9fc60e25e25e41873a25a4c1394ca945e7db53e6dc841f13dabac4e",
    "nodes": 1968,
    "elements": 1920,
@@ -1838,7 +1890,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.008,
+   "mesh_seconds": 0.007,
    "deck_sha256": "318aa88b3b49fd191786df5501052a9bf79899fdad6c933143010253e0aa50d8",
    "nodes": 1968,
    "elements": 1920,
@@ -1868,7 +1920,67 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.045,
+   "mesh_seconds": 0.043,
+   "deck_sha256": "a0b4ff85f70f635838c8165d107e5c5969aa1977b2804822a06808bb7f471db1",
+   "nodes": 1968,
+   "elements": 1920,
+   "quad_ratio": 1.0,
+   "edge_over_size": {
+    "min": 1.0,
+    "p5": 1.0,
+    "p50": 1.0,
+    "p95": 1.0,
+    "max": 1.0
+   },
+   "aspect_max": 1.0,
+   "aspect_p95": 1.0,
+   "angle_min": 90.0,
+   "angle_max": 90.0,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48000.0,
+   "problems": []
+  },
+  {
+   "name": "plain-t2.0",
+   "params": {
+    "thickness": 2.0
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.042,
+   "deck_sha256": "a0b4ff85f70f635838c8165d107e5c5969aa1977b2804822a06808bb7f471db1",
+   "nodes": 1968,
+   "elements": 1920,
+   "quad_ratio": 1.0,
+   "edge_over_size": {
+    "min": 1.0,
+    "p5": 1.0,
+    "p50": 1.0,
+    "p95": 1.0,
+    "max": 1.0
+   },
+   "aspect_max": 1.0,
+   "aspect_p95": 1.0,
+   "angle_min": 90.0,
+   "angle_max": 90.0,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48000.0,
+   "problems": []
+  },
+  {
+   "name": "plain-t2.0",
+   "params": {
+    "thickness": 2.0
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.042,
    "deck_sha256": "a0b4ff85f70f635838c8165d107e5c5969aa1977b2804822a06808bb7f471db1",
    "nodes": 1968,
    "elements": 1920,
@@ -1929,7 +2041,69 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.048,
+   "mesh_seconds": 0.046,
+   "deck_sha256": "473c4b8a833cc08fdf601dd84344bb5dbdbf3323c4b00e186bf3450d582c5849",
+   "nodes": 2132,
+   "elements": 2080,
+   "quad_ratio": 1.0,
+   "edge_over_size": {
+    "min": 1.0,
+    "p5": 1.0,
+    "p50": 1.0,
+    "p95": 1.0,
+    "max": 1.0
+   },
+   "aspect_max": 1.0,
+   "aspect_p95": 1.0,
+   "angle_min": 90.0,
+   "angle_max": 90.0,
+   "warp_max_deg": 0.0,
+   "area_mm2": 52000.0,
+   "problems": []
+  },
+  {
+   "name": "rectangular",
+   "params": {
+    "width": 80,
+    "depth": 50
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.045,
+   "deck_sha256": "473c4b8a833cc08fdf601dd84344bb5dbdbf3323c4b00e186bf3450d582c5849",
+   "nodes": 2132,
+   "elements": 2080,
+   "quad_ratio": 1.0,
+   "edge_over_size": {
+    "min": 1.0,
+    "p5": 1.0,
+    "p50": 1.0,
+    "p95": 1.0,
+    "max": 1.0
+   },
+   "aspect_max": 1.0,
+   "aspect_p95": 1.0,
+   "angle_min": 90.0,
+   "angle_max": 90.0,
+   "warp_max_deg": 0.0,
+   "area_mm2": 52000.0,
+   "problems": []
+  },
+  {
+   "name": "rectangular",
+   "params": {
+    "width": 80,
+    "depth": 50
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.049,
    "deck_sha256": "473c4b8a833cc08fdf601dd84344bb5dbdbf3323c4b00e186bf3450d582c5849",
    "nodes": 2132,
    "elements": 2080,
@@ -1995,7 +2169,77 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.09,
+   "mesh_seconds": 0.087,
+   "deck_sha256": "851774164b998684c5d4b48a40674bd02d2a09c0ab4f5d7908187720c33873b2",
+   "nodes": 2020,
+   "elements": 1980,
+   "quad_ratio": 0.9919191919191919,
+   "edge_over_size": {
+    "min": 0.669,
+    "p5": 0.953,
+    "p50": 0.994,
+    "p95": 1.011,
+    "max": 1.217
+   },
+   "aspect_max": 1.69,
+   "aspect_p95": 1.35,
+   "angle_min": 35.5,
+   "angle_max": 122.6,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48194.665,
+   "problems": []
+  },
+  {
+   "name": "bead-x",
+   "params": {
+    "beads": [
+     {
+      "z": 170,
+      "faces": "x"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.085,
+   "deck_sha256": "851774164b998684c5d4b48a40674bd02d2a09c0ab4f5d7908187720c33873b2",
+   "nodes": 2020,
+   "elements": 1980,
+   "quad_ratio": 0.9919191919191919,
+   "edge_over_size": {
+    "min": 0.669,
+    "p5": 0.953,
+    "p50": 0.994,
+    "p95": 1.011,
+    "max": 1.217
+   },
+   "aspect_max": 1.69,
+   "aspect_p95": 1.35,
+   "angle_min": 35.5,
+   "angle_max": 122.6,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48194.665,
+   "problems": []
+  },
+  {
+   "name": "bead-x",
+   "params": {
+    "beads": [
+     {
+      "z": 170,
+      "faces": "x"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.084,
    "deck_sha256": "851774164b998684c5d4b48a40674bd02d2a09c0ab4f5d7908187720c33873b2",
    "nodes": 2020,
    "elements": 1980,
@@ -2030,7 +2274,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.019,
+   "mesh_seconds": 0.018,
    "deck_sha256": "80e5f63276cd2e74267f2f0403d344e416d9cf54823adb29caf611b1c5a6fe09",
    "nodes": 1968,
    "elements": 1920,
@@ -2065,7 +2309,77 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.09,
+   "mesh_seconds": 0.087,
+   "deck_sha256": "254c158e6095c918dbba24f500926fa481d95fb62b6d181f2f1b439da34fe0c0",
+   "nodes": 1977,
+   "elements": 1943,
+   "quad_ratio": 0.9866186309830159,
+   "edge_over_size": {
+    "min": 0.641,
+    "p5": 0.944,
+    "p50": 1.0,
+    "p95": 1.086,
+    "max": 1.574
+   },
+   "aspect_max": 1.72,
+   "aspect_p95": 1.42,
+   "angle_min": 35.4,
+   "angle_max": 133.3,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48194.665,
+   "problems": []
+  },
+  {
+   "name": "bead-y-low",
+   "params": {
+    "beads": [
+     {
+      "z": 60,
+      "faces": "y"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.089,
+   "deck_sha256": "254c158e6095c918dbba24f500926fa481d95fb62b6d181f2f1b439da34fe0c0",
+   "nodes": 1977,
+   "elements": 1943,
+   "quad_ratio": 0.9866186309830159,
+   "edge_over_size": {
+    "min": 0.641,
+    "p5": 0.944,
+    "p50": 1.0,
+    "p95": 1.086,
+    "max": 1.574
+   },
+   "aspect_max": 1.72,
+   "aspect_p95": 1.42,
+   "angle_min": 35.4,
+   "angle_max": 133.3,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48194.665,
+   "problems": []
+  },
+  {
+   "name": "bead-y-low",
+   "params": {
+    "beads": [
+     {
+      "z": 60,
+      "faces": "y"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.087,
    "deck_sha256": "254c158e6095c918dbba24f500926fa481d95fb62b6d181f2f1b439da34fe0c0",
    "nodes": 1977,
    "elements": 1943,
@@ -2135,14 +2449,84 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.15,
-   "deck_sha256": "3e24929510a8faca3581830f808e1b3a9980e5eeef0c0e9cc6a0e4577ad03580",
-   "nodes": 2020,
-   "elements": 1984,
-   "quad_ratio": 0.9879032258064516,
+   "mesh_seconds": 0.146,
+   "deck_sha256": "d97a51ed675a6a3c7d24cb97f7794a58a8d1c06422a5e3d4aa24abf81ec9e844",
+   "nodes": 2029,
+   "elements": 1992,
+   "quad_ratio": 0.9889558232931727,
    "edge_over_size": {
     "min": 0.516,
-    "p5": 0.954,
+    "p5": 0.951,
+    "p50": 0.994,
+    "p95": 1.011,
+    "max": 1.447
+   },
+   "aspect_max": 2.51,
+   "aspect_p95": 1.36,
+   "angle_min": 21.2,
+   "angle_max": 143.2,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48350.574,
+   "problems": []
+  },
+  {
+   "name": "bead-xy",
+   "params": {
+    "beads": [
+     {
+      "z": 170,
+      "faces": "xy"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.148,
+   "deck_sha256": "d36e457c56499aa831f79c7aeb167dbf91ec3e060f2416b0f69aac0497763524",
+   "nodes": 2023,
+   "elements": 1989,
+   "quad_ratio": 0.9859225741578683,
+   "edge_over_size": {
+    "min": 0.519,
+    "p5": 0.952,
+    "p50": 0.994,
+    "p95": 1.012,
+    "max": 1.456
+   },
+   "aspect_max": 2.5,
+   "aspect_p95": 1.36,
+   "angle_min": 21.2,
+   "angle_max": 143.2,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48350.574,
+   "problems": []
+  },
+  {
+   "name": "bead-xy",
+   "params": {
+    "beads": [
+     {
+      "z": 170,
+      "faces": "xy"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.146,
+   "deck_sha256": "67be7e1e0ec0553cfbc740469a1a2e08cea5f003d39e98b1e538f62598721272",
+   "nodes": 2028,
+   "elements": 1993,
+   "quad_ratio": 0.9869543401906673,
+   "edge_over_size": {
+    "min": 0.516,
+    "p5": 0.951,
     "p50": 0.994,
     "p95": 1.011,
     "max": 1.456
@@ -2207,8 +2591,82 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.116,
+   "mesh_seconds": 0.092,
    "deck_sha256": "06dc534b70b6211f3396f8c3c9f03d6f7da3a7c0000dfc053bcf2a974742d169",
+   "nodes": 2070,
+   "elements": 2047,
+   "quad_ratio": 0.9755740107474352,
+   "edge_over_size": {
+    "min": 0.424,
+    "p5": 0.92,
+    "p50": 0.981,
+    "p95": 1.037,
+    "max": 1.311
+   },
+   "aspect_max": 2.59,
+   "aspect_p95": 1.31,
+   "angle_min": 23.0,
+   "angle_max": 139.7,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48262.234,
+   "problems": []
+  },
+  {
+   "name": "bead-narrow",
+   "params": {
+    "beads": [
+     {
+      "z": 150,
+      "faces": "x",
+      "width": 6,
+      "depth": 3
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.09,
+   "deck_sha256": "a9869fda7f4c2710e497cceed2de80219c692b9e5a6f7e729cd12acfbfd43bfc",
+   "nodes": 2070,
+   "elements": 2047,
+   "quad_ratio": 0.9755740107474352,
+   "edge_over_size": {
+    "min": 0.424,
+    "p5": 0.92,
+    "p50": 0.981,
+    "p95": 1.037,
+    "max": 1.311
+   },
+   "aspect_max": 2.59,
+   "aspect_p95": 1.31,
+   "angle_min": 23.0,
+   "angle_max": 139.7,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48262.234,
+   "problems": []
+  },
+  {
+   "name": "bead-narrow",
+   "params": {
+    "beads": [
+     {
+      "z": 150,
+      "faces": "x",
+      "width": 6,
+      "depth": 3
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.089,
+   "deck_sha256": "ac873deaccdcb3fbbd7e7c75cd7b727a439b4391cb39b794bfeb4223003c0def",
    "nodes": 2070,
    "elements": 2047,
    "quad_ratio": 0.9755740107474352,
@@ -2279,7 +2737,77 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.09,
+   "mesh_seconds": 0.088,
+   "deck_sha256": "607e072bbc67976cb4a31b3489d9b303896d1f45628de3826eb1f6746ebeb020",
+   "nodes": 2028,
+   "elements": 1999,
+   "quad_ratio": 0.9809904952476238,
+   "edge_over_size": {
+    "min": 0.4,
+    "p5": 0.992,
+    "p50": 0.995,
+    "p95": 1.011,
+    "max": 1.281
+   },
+   "aspect_max": 2.69,
+   "aspect_p95": 1.4,
+   "angle_min": 21.8,
+   "angle_max": 141.3,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48194.665,
+   "problems": []
+  },
+  {
+   "name": "bead-near-end",
+   "params": {
+    "beads": [
+     {
+      "z": 190,
+      "faces": "x"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.086,
+   "deck_sha256": "607e072bbc67976cb4a31b3489d9b303896d1f45628de3826eb1f6746ebeb020",
+   "nodes": 2028,
+   "elements": 1999,
+   "quad_ratio": 0.9809904952476238,
+   "edge_over_size": {
+    "min": 0.4,
+    "p5": 0.992,
+    "p50": 0.995,
+    "p95": 1.011,
+    "max": 1.281
+   },
+   "aspect_max": 2.69,
+   "aspect_p95": 1.4,
+   "angle_min": 21.8,
+   "angle_max": 141.3,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48194.665,
+   "problems": []
+  },
+  {
+   "name": "bead-near-end",
+   "params": {
+    "beads": [
+     {
+      "z": 190,
+      "faces": "x"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.086,
    "deck_sha256": "607e072bbc67976cb4a31b3489d9b303896d1f45628de3826eb1f6746ebeb020",
    "nodes": 2028,
    "elements": 1999,
@@ -2353,7 +2881,85 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.133,
+   "mesh_seconds": 0.13,
+   "deck_sha256": "4dff8272e67efcf1a3593cc6bb2614c4e0bad89e907c239e8e3b22610ccf5ec8",
+   "nodes": 2072,
+   "elements": 2040,
+   "quad_ratio": 0.984313725490196,
+   "edge_over_size": {
+    "min": 0.669,
+    "p5": 0.778,
+    "p50": 0.993,
+    "p95": 1.014,
+    "max": 1.217
+   },
+   "aspect_max": 1.69,
+   "aspect_p95": 1.42,
+   "angle_min": 35.5,
+   "angle_max": 122.6,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48389.329,
+   "problems": []
+  },
+  {
+   "name": "beads-xy",
+   "params": {
+    "beads": [
+     {
+      "z": 170,
+      "faces": "x"
+     },
+     {
+      "z": 140,
+      "faces": "y"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.129,
+   "deck_sha256": "4dff8272e67efcf1a3593cc6bb2614c4e0bad89e907c239e8e3b22610ccf5ec8",
+   "nodes": 2072,
+   "elements": 2040,
+   "quad_ratio": 0.984313725490196,
+   "edge_over_size": {
+    "min": 0.669,
+    "p5": 0.778,
+    "p50": 0.993,
+    "p95": 1.014,
+    "max": 1.217
+   },
+   "aspect_max": 1.69,
+   "aspect_p95": 1.42,
+   "angle_min": 35.5,
+   "angle_max": 122.6,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48389.329,
+   "problems": []
+  },
+  {
+   "name": "beads-xy",
+   "params": {
+    "beads": [
+     {
+      "z": 170,
+      "faces": "x"
+     },
+     {
+      "z": 140,
+      "faces": "y"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.132,
    "deck_sha256": "4dff8272e67efcf1a3593cc6bb2614c4e0bad89e907c239e8e3b22610ccf5ec8",
    "nodes": 2072,
    "elements": 2040,
@@ -2392,7 +2998,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.036,
+   "mesh_seconds": 0.03,
    "deck_sha256": "1e26b90e5d0104030877e587e11407833a28759f5d1d95eedf04d53fc90b7857",
    "nodes": 1968,
    "elements": 1920,
@@ -2440,11 +3046,107 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.236,
-   "deck_sha256": "374df329fc4fc46a2bed36e8c4acc4d2fddf34be840fe96856e4d8cabd1adaac",
-   "nodes": 2197,
+   "mesh_seconds": 0.225,
+   "deck_sha256": "6e3d8dc97a4dc6275985d246fd94415f3a8218a805c435e1a2850122bb79d79a",
+   "nodes": 2196,
    "elements": 2208,
-   "quad_ratio": 0.9429347826086957,
+   "quad_ratio": 0.9420289855072463,
+   "edge_over_size": {
+    "min": 0.521,
+    "p5": 0.932,
+    "p50": 0.995,
+    "p95": 1.086,
+    "max": 1.612
+   },
+   "aspect_max": 2.5,
+   "aspect_p95": 1.61,
+   "angle_min": 21.5,
+   "angle_max": 149.8,
+   "warp_max_deg": 0.0,
+   "area_mm2": 52413.256,
+   "problems": []
+  },
+  {
+   "name": "beads-asymmetric",
+   "params": {
+    "width": 70,
+    "thickness": 1.8,
+    "beads": [
+     {
+      "z": 165,
+      "faces": "x",
+      "depth": 5
+     },
+     {
+      "z": 120,
+      "faces": "xy",
+      "width": 20
+     },
+     {
+      "z": 50,
+      "faces": "y",
+      "depth": 2
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.236,
+   "deck_sha256": "10e7f27ed0bfb8b54062ee49ae726cfa44855a800603b7015aefe43d3fc8f357",
+   "nodes": 2198,
+   "elements": 2208,
+   "quad_ratio": 0.9438405797101449,
+   "edge_over_size": {
+    "min": 0.521,
+    "p5": 0.931,
+    "p50": 0.995,
+    "p95": 1.086,
+    "max": 1.612
+   },
+   "aspect_max": 2.5,
+   "aspect_p95": 1.61,
+   "angle_min": 21.5,
+   "angle_max": 149.8,
+   "warp_max_deg": 0.0,
+   "area_mm2": 52413.256,
+   "problems": []
+  },
+  {
+   "name": "beads-asymmetric",
+   "params": {
+    "width": 70,
+    "thickness": 1.8,
+    "beads": [
+     {
+      "z": 165,
+      "faces": "x",
+      "depth": 5
+     },
+     {
+      "z": 120,
+      "faces": "xy",
+      "width": 20
+     },
+     {
+      "z": 50,
+      "faces": "y",
+      "depth": 2
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.232,
+   "deck_sha256": "7ffb350b8ef19e77a1f15fc42305cfc1508881abe3421823af22ec3f0609c647",
+   "nodes": 2197,
+   "elements": 2207,
+   "quad_ratio": 0.9438151336656094,
    "edge_over_size": {
     "min": 0.521,
     "p5": 0.932,
@@ -2488,7 +3190,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.045,
+   "mesh_seconds": 0.041,
    "deck_sha256": "16479b988348fe71208539754bcd2a5726879e956fb45c834a71e5297dea7628",
    "nodes": 2236,
    "elements": 2184,
@@ -2526,7 +3228,83 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.084,
+   "mesh_seconds": 0.08,
+   "deck_sha256": "b13521a863d4c0f51dbe6087576f7746f4df0ff4571a3ba2691cd3f97dbc6d56",
+   "nodes": 1684,
+   "elements": 1652,
+   "quad_ratio": 0.9903147699757869,
+   "edge_over_size": {
+    "min": 0.668,
+    "p5": 0.966,
+    "p50": 0.993,
+    "p95": 1.01,
+    "max": 1.217
+   },
+   "aspect_max": 1.69,
+   "aspect_p95": 1.35,
+   "angle_min": 35.5,
+   "angle_max": 122.6,
+   "warp_max_deg": 0.0,
+   "area_mm2": 40146.221,
+   "problems": []
+  },
+  {
+   "name": "h1-bead-x-mid",
+   "params": {
+    "width": 50,
+    "depth": 50,
+    "thickness": 1.2,
+    "beads": [
+     {
+      "z": 150,
+      "faces": "x"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.079,
+   "deck_sha256": "b13521a863d4c0f51dbe6087576f7746f4df0ff4571a3ba2691cd3f97dbc6d56",
+   "nodes": 1684,
+   "elements": 1652,
+   "quad_ratio": 0.9903147699757869,
+   "edge_over_size": {
+    "min": 0.668,
+    "p5": 0.966,
+    "p50": 0.993,
+    "p95": 1.01,
+    "max": 1.217
+   },
+   "aspect_max": 1.69,
+   "aspect_p95": 1.35,
+   "angle_min": 35.5,
+   "angle_max": 122.6,
+   "warp_max_deg": 0.0,
+   "area_mm2": 40146.221,
+   "problems": []
+  },
+  {
+   "name": "h1-bead-x-mid",
+   "params": {
+    "width": 50,
+    "depth": 50,
+    "thickness": 1.2,
+    "beads": [
+     {
+      "z": 150,
+      "faces": "x"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.079,
    "deck_sha256": "b13521a863d4c0f51dbe6087576f7746f4df0ff4571a3ba2691cd3f97dbc6d56",
    "nodes": 1684,
    "elements": 1652,
@@ -2564,7 +3342,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.019,
+   "mesh_seconds": 0.018,
    "deck_sha256": "cd9c36c441a48fab9e56eebc1ce019768d569ebcdb12e8919a3db7f6278141d2",
    "nodes": 1640,
    "elements": 1600,
@@ -2601,7 +3379,81 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
+   "mesh_seconds": 0.095,
+   "deck_sha256": "6f2da211b12dcdb03f1f1b62e0227bb50f572742c88f5bc0cc91d7d040e40b6b",
+   "nodes": 2305,
+   "elements": 2264,
+   "quad_ratio": 0.9867491166077739,
+   "edge_over_size": {
+    "min": 0.49,
+    "p5": 0.906,
+    "p50": 1.0,
+    "p95": 1.077,
+    "max": 1.572
+   },
+   "aspect_max": 2.1,
+   "aspect_p95": 1.45,
+   "angle_min": 35.5,
+   "angle_max": 141.7,
+   "warp_max_deg": 0.0,
+   "area_mm2": 56243.109,
+   "problems": []
+  },
+  {
+   "name": "h2-bead-y",
+   "params": {
+    "width": 70,
+    "depth": 70,
+    "beads": [
+     {
+      "z": 100,
+      "faces": "y"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
    "mesh_seconds": 0.094,
+   "deck_sha256": "6f2da211b12dcdb03f1f1b62e0227bb50f572742c88f5bc0cc91d7d040e40b6b",
+   "nodes": 2305,
+   "elements": 2264,
+   "quad_ratio": 0.9867491166077739,
+   "edge_over_size": {
+    "min": 0.49,
+    "p5": 0.906,
+    "p50": 1.0,
+    "p95": 1.077,
+    "max": 1.572
+   },
+   "aspect_max": 2.1,
+   "aspect_p95": 1.45,
+   "angle_min": 35.5,
+   "angle_max": 141.7,
+   "warp_max_deg": 0.0,
+   "area_mm2": 56243.109,
+   "problems": []
+  },
+  {
+   "name": "h2-bead-y",
+   "params": {
+    "width": 70,
+    "depth": 70,
+    "beads": [
+     {
+      "z": 100,
+      "faces": "y"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.091,
    "deck_sha256": "6f2da211b12dcdb03f1f1b62e0227bb50f572742c88f5bc0cc91d7d040e40b6b",
    "nodes": 2305,
    "elements": 2264,
@@ -2674,20 +3526,92 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.149,
-   "deck_sha256": "f91abc513ac8dc4b622a94ef8b207c13342b544bb453e79f6466a8f17d73296a",
-   "nodes": 1966,
-   "elements": 1940,
-   "quad_ratio": 0.977319587628866,
+   "mesh_seconds": 0.145,
+   "deck_sha256": "0a6c97bb1d5223b7ec675065ba0a734f91fd4b2be787bfe9e93dd30d8843c475",
+   "nodes": 1969,
+   "elements": 1942,
+   "quad_ratio": 0.9783728115345005,
    "edge_over_size": {
     "min": 0.516,
-    "p5": 0.971,
+    "p5": 0.968,
     "p50": 0.998,
-    "p95": 1.084,
+    "p95": 1.083,
     "max": 1.765
    },
    "aspect_max": 2.51,
    "aspect_p95": 1.47,
+   "angle_min": 21.2,
+   "angle_max": 143.2,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48350.574,
+   "problems": []
+  },
+  {
+   "name": "h3-bead-xy-mid",
+   "params": {
+    "thickness": 1.8,
+    "beads": [
+     {
+      "z": 120,
+      "faces": "xy"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.144,
+   "deck_sha256": "a3e608430aa2c3ae1a5231d3dedad062b7d5b99ef249393c505eac2ac31f3faa",
+   "nodes": 1970,
+   "elements": 1943,
+   "quad_ratio": 0.9783839423571796,
+   "edge_over_size": {
+    "min": 0.516,
+    "p5": 0.967,
+    "p50": 0.998,
+    "p95": 1.083,
+    "max": 1.765
+   },
+   "aspect_max": 2.51,
+   "aspect_p95": 1.54,
+   "angle_min": 21.2,
+   "angle_max": 143.2,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48350.574,
+   "problems": []
+  },
+  {
+   "name": "h3-bead-xy-mid",
+   "params": {
+    "thickness": 1.8,
+    "beads": [
+     {
+      "z": 120,
+      "faces": "xy"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.144,
+   "deck_sha256": "760189542858f269202c9b491da581c9a2c9ea53bac63ec814b088b6c47beaca",
+   "nodes": 1973,
+   "elements": 1947,
+   "quad_ratio": 0.9774011299435028,
+   "edge_over_size": {
+    "min": 0.52,
+    "p5": 0.965,
+    "p50": 0.997,
+    "p95": 1.083,
+    "max": 1.765
+   },
+   "aspect_max": 2.35,
+   "aspect_p95": 1.56,
    "angle_min": 21.2,
    "angle_max": 143.2,
    "warp_max_deg": 0.0,
@@ -2752,7 +3676,91 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.134,
+   "mesh_seconds": 0.131,
+   "deck_sha256": "f4abc2a80a49cbb2b8efb73f64d18af9175944f7f0d704db93dfcf4713a65f2f",
+   "nodes": 2244,
+   "elements": 2208,
+   "quad_ratio": 0.9855072463768116,
+   "edge_over_size": {
+    "min": 0.661,
+    "p5": 0.743,
+    "p50": 0.992,
+    "p95": 1.018,
+    "max": 1.217
+   },
+   "aspect_max": 1.69,
+   "aspect_p95": 1.42,
+   "angle_min": 35.5,
+   "angle_max": 120.8,
+   "warp_max_deg": 0.0,
+   "area_mm2": 52437.773,
+   "problems": []
+  },
+  {
+   "name": "h4-beads-x-y",
+   "params": {
+    "width": 75,
+    "depth": 55,
+    "thickness": 1.4,
+    "beads": [
+     {
+      "z": 160,
+      "faces": "x"
+     },
+     {
+      "z": 110,
+      "faces": "y"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.128,
+   "deck_sha256": "f4abc2a80a49cbb2b8efb73f64d18af9175944f7f0d704db93dfcf4713a65f2f",
+   "nodes": 2244,
+   "elements": 2208,
+   "quad_ratio": 0.9855072463768116,
+   "edge_over_size": {
+    "min": 0.661,
+    "p5": 0.743,
+    "p50": 0.992,
+    "p95": 1.018,
+    "max": 1.217
+   },
+   "aspect_max": 1.69,
+   "aspect_p95": 1.42,
+   "angle_min": 35.5,
+   "angle_max": 120.8,
+   "warp_max_deg": 0.0,
+   "area_mm2": 52437.773,
+   "problems": []
+  },
+  {
+   "name": "h4-beads-x-y",
+   "params": {
+    "width": 75,
+    "depth": 55,
+    "thickness": 1.4,
+    "beads": [
+     {
+      "z": 160,
+      "faces": "x"
+     },
+     {
+      "z": 110,
+      "faces": "y"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.128,
    "deck_sha256": "f4abc2a80a49cbb2b8efb73f64d18af9175944f7f0d704db93dfcf4713a65f2f",
    "nodes": 2244,
    "elements": 2208,
@@ -2832,11 +3840,87 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.144,
-   "deck_sha256": "41a5e168437bbb9fe76b0f44ae59d94959d04fc91c6b5fd46c32040f3a3b81f5",
-   "nodes": 1805,
+   "mesh_seconds": 0.138,
+   "deck_sha256": "38ca1ce355190196112910d7cef838f7217b6f8bd3f2bc398eb0dc5bf9a71ef3",
+   "nodes": 1807,
+   "elements": 1786,
+   "quad_ratio": 0.9742441209406495,
+   "edge_over_size": {
+    "min": 0.495,
+    "p5": 0.961,
+    "p50": 0.997,
+    "p95": 1.094,
+    "max": 1.722
+   },
+   "aspect_max": 2.29,
+   "aspect_p95": 1.49,
+   "angle_min": 21.6,
+   "angle_max": 141.3,
+   "warp_max_deg": 0.0,
+   "area_mm2": 44302.13,
+   "problems": []
+  },
+  {
+   "name": "h5-bead-xy-low",
+   "params": {
+    "width": 55,
+    "depth": 55,
+    "thickness": 1.6,
+    "beads": [
+     {
+      "z": 60,
+      "faces": "xy"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.137,
+   "deck_sha256": "1ae10e48cb981945c7af117ed4a0493ba7b5a515a4cd2b79e7628c278c9735a9",
+   "nodes": 1804,
    "elements": 1783,
-   "quad_ratio": 0.9753224901850813,
+   "quad_ratio": 0.9742007851934941,
+   "edge_over_size": {
+    "min": 0.495,
+    "p5": 0.962,
+    "p50": 0.997,
+    "p95": 1.096,
+    "max": 1.722
+   },
+   "aspect_max": 2.34,
+   "aspect_p95": 1.54,
+   "angle_min": 21.3,
+   "angle_max": 143.1,
+   "warp_max_deg": 0.0,
+   "area_mm2": 44302.13,
+   "problems": []
+  },
+  {
+   "name": "h5-bead-xy-low",
+   "params": {
+    "width": 55,
+    "depth": 55,
+    "thickness": 1.6,
+    "beads": [
+     {
+      "z": 60,
+      "faces": "xy"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.142,
+   "deck_sha256": "39b092e6017b0b9d50b1dba6fb7c4cdd007c4ddd047099c41cdcf4f6879f8aa3",
+   "nodes": 1808,
+   "elements": 1787,
+   "quad_ratio": 0.974258533855624,
    "edge_over_size": {
     "min": 0.495,
     "p5": 0.961,
@@ -2844,10 +3928,10 @@
     "p95": 1.095,
     "max": 1.722
    },
-   "aspect_max": 2.29,
-   "aspect_p95": 1.46,
-   "angle_min": 21.7,
-   "angle_max": 140.6,
+   "aspect_max": 2.34,
+   "aspect_p95": 1.54,
+   "angle_min": 21.3,
+   "angle_max": 143.1,
    "warp_max_deg": 0.0,
    "area_mm2": 44302.13,
    "problems": []
@@ -2870,7 +3954,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.023,
+   "mesh_seconds": 0.019,
    "deck_sha256": "62e29319bcbf522b920cc3392082d73c6c746f140176a033a0e73f857720db12",
    "nodes": 1892,
    "elements": 1848,
@@ -2910,11 +3994,11 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.082,
-   "deck_sha256": "6f9f97feac96558cab50cb2fde8bdc81b42d3719692e4541c6d4b8c84f2e36a1",
-   "nodes": 1850,
-   "elements": 1809,
-   "quad_ratio": 0.9966832504145937,
+   "mesh_seconds": 0.08,
+   "deck_sha256": "78b291ee94825824fd60f288db8e308e6e9ed937b63a84cb3d598f56d9f0765c",
+   "nodes": 1851,
+   "elements": 1810,
+   "quad_ratio": 0.9966850828729282,
    "edge_over_size": {
     "min": 0.621,
     "p5": 0.969,
@@ -2925,7 +4009,87 @@
    "aspect_max": 2.26,
    "aspect_p95": 1.25,
    "angle_min": 32.5,
-   "angle_max": 136.4,
+   "angle_max": 136.5,
+   "warp_max_deg": 0.0,
+   "area_mm2": 44079.206,
+   "problems": []
+  },
+  {
+   "name": "h6-bead-wide",
+   "params": {
+    "width": 65,
+    "depth": 45,
+    "thickness": 1.7,
+    "beads": [
+     {
+      "z": 100,
+      "faces": "x",
+      "width": 14,
+      "depth": 4
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.078,
+   "deck_sha256": "246f80dc6c93ba5d2029a638b9a51aeeff4c95f030601d4fc12fe5ac5175d3bf",
+   "nodes": 1851,
+   "elements": 1808,
+   "quad_ratio": 0.9988938053097345,
+   "edge_over_size": {
+    "min": 0.62,
+    "p5": 0.969,
+    "p50": 0.984,
+    "p95": 1.029,
+    "max": 1.414
+   },
+   "aspect_max": 2.27,
+   "aspect_p95": 1.25,
+   "angle_min": 32.5,
+   "angle_max": 136.5,
+   "warp_max_deg": 0.0,
+   "area_mm2": 44079.206,
+   "problems": []
+  },
+  {
+   "name": "h6-bead-wide",
+   "params": {
+    "width": 65,
+    "depth": 45,
+    "thickness": 1.7,
+    "beads": [
+     {
+      "z": 100,
+      "faces": "x",
+      "width": 14,
+      "depth": 4
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.078,
+   "deck_sha256": "1c81d723277aca3769f8e38378ab667fe909cbd6d8492efb13f496c61224103e",
+   "nodes": 1852,
+   "elements": 1809,
+   "quad_ratio": 0.9988944168048646,
+   "edge_over_size": {
+    "min": 0.62,
+    "p5": 0.969,
+    "p50": 0.984,
+    "p95": 1.029,
+    "max": 1.414
+   },
+   "aspect_max": 2.27,
+   "aspect_p95": 1.25,
+   "angle_min": 32.5,
+   "angle_max": 136.2,
    "warp_max_deg": 0.0,
    "area_mm2": 44079.206,
    "problems": []
@@ -2950,7 +4114,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.019,
+   "mesh_seconds": 0.018,
    "deck_sha256": "4565863bc71c3dbd30664544d452580c1566505a5d991f15b53884a2823fb887",
    "nodes": 1892,
    "elements": 1848,
@@ -2994,7 +4158,95 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.175,
+   "mesh_seconds": 0.172,
+   "deck_sha256": "f9e8c60fb7f7f8036f3d90b6767e563264e1ec692f802db7db615e5de2c5d2ef",
+   "nodes": 2124,
+   "elements": 2100,
+   "quad_ratio": 0.9771428571428571,
+   "edge_over_size": {
+    "min": 0.669,
+    "p5": 0.732,
+    "p50": 0.993,
+    "p95": 1.017,
+    "max": 1.217
+   },
+   "aspect_max": 1.69,
+   "aspect_p95": 1.45,
+   "angle_min": 35.5,
+   "angle_max": 122.6,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48583.994,
+   "problems": []
+  },
+  {
+   "name": "h7-three-beads",
+   "params": {
+    "thickness": 1.3,
+    "beads": [
+     {
+      "z": 175,
+      "faces": "x"
+     },
+     {
+      "z": 150,
+      "faces": "y"
+     },
+     {
+      "z": 125,
+      "faces": "x"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.171,
+   "deck_sha256": "f9e8c60fb7f7f8036f3d90b6767e563264e1ec692f802db7db615e5de2c5d2ef",
+   "nodes": 2124,
+   "elements": 2100,
+   "quad_ratio": 0.9771428571428571,
+   "edge_over_size": {
+    "min": 0.669,
+    "p5": 0.732,
+    "p50": 0.993,
+    "p95": 1.017,
+    "max": 1.217
+   },
+   "aspect_max": 1.69,
+   "aspect_p95": 1.45,
+   "angle_min": 35.5,
+   "angle_max": 122.6,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48583.994,
+   "problems": []
+  },
+  {
+   "name": "h7-three-beads",
+   "params": {
+    "thickness": 1.3,
+    "beads": [
+     {
+      "z": 175,
+      "faces": "x"
+     },
+     {
+      "z": 150,
+      "faces": "y"
+     },
+     {
+      "z": 125,
+      "faces": "x"
+     }
+    ]
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.178,
    "deck_sha256": "f9e8c60fb7f7f8036f3d90b6767e563264e1ec692f802db7db615e5de2c5d2ef",
    "nodes": 2124,
    "elements": 2100,
@@ -3038,7 +4290,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.042,
+   "mesh_seconds": 0.041,
    "deck_sha256": "e4a653b89868a9a52000e6ace7ca7c2c90cac5a7c7d084374463540e77ac56ec",
    "nodes": 1968,
    "elements": 1920,
@@ -3070,7 +4322,71 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.057,
+   "mesh_seconds": 0.055,
+   "deck_sha256": "a5d3a5c0920308a711057d2f8646f5461a2d6cd9f69aa25f0de67412dd7cbcca",
+   "nodes": 2624,
+   "elements": 2560,
+   "quad_ratio": 1.0,
+   "edge_over_size": {
+    "min": 1.0,
+    "p5": 1.0,
+    "p50": 1.0,
+    "p95": 1.0,
+    "max": 1.0
+   },
+   "aspect_max": 1.0,
+   "aspect_p95": 1.0,
+   "angle_min": 90.0,
+   "angle_max": 90.0,
+   "warp_max_deg": 0.0,
+   "area_mm2": 64000.0,
+   "problems": []
+  },
+  {
+   "name": "h8-plain-large",
+   "params": {
+    "width": 80,
+    "depth": 80,
+    "thickness": 1.2
+   },
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.054,
+   "deck_sha256": "a5d3a5c0920308a711057d2f8646f5461a2d6cd9f69aa25f0de67412dd7cbcca",
+   "nodes": 2624,
+   "elements": 2560,
+   "quad_ratio": 1.0,
+   "edge_over_size": {
+    "min": 1.0,
+    "p5": 1.0,
+    "p50": 1.0,
+    "p95": 1.0,
+    "max": 1.0
+   },
+   "aspect_max": 1.0,
+   "aspect_p95": 1.0,
+   "angle_min": 90.0,
+   "angle_max": 90.0,
+   "warp_max_deg": 0.0,
+   "area_mm2": 64000.0,
+   "problems": []
+  },
+  {
+   "name": "h8-plain-large",
+   "params": {
+    "width": 80,
+    "depth": 80,
+    "thickness": 1.2
+   },
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.054,
    "deck_sha256": "a5d3a5c0920308a711057d2f8646f5461a2d6cd9f69aa25f0de67412dd7cbcca",
    "nodes": 2624,
    "elements": 2560,
@@ -3102,7 +4418,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.008,
+   "mesh_seconds": 0.007,
    "deck_sha256": "cd82866f22beb839db0aababdd63ebb9021237be5275a81515b5786a0364ec95",
    "nodes": 2624,
    "elements": 2560,
@@ -3137,7 +4453,77 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.157,
+   "mesh_seconds": 0.152,
+   "deck_sha256": "ac4b1fc3100f573701ecd39ab1ee116ace894f536391cd2fecb112e0782c799b",
+   "nodes": 5460,
+   "elements": 5420,
+   "quad_ratio": 0.985239852398524,
+   "edge_over_size": {
+    "min": 0.587,
+    "p5": 0.991,
+    "p50": 0.994,
+    "p95": 1.02,
+    "max": 1.501
+   },
+   "aspect_max": 2.12,
+   "aspect_p95": 1.05,
+   "angle_min": 41.2,
+   "angle_max": 136.6,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48194.665,
+   "problems": []
+  },
+  {
+   "name": "bead-x",
+   "params": {
+    "beads": [
+     {
+      "z": 170,
+      "faces": "x"
+     }
+    ]
+   },
+   "size": 3.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.152,
+   "deck_sha256": "ac4b1fc3100f573701ecd39ab1ee116ace894f536391cd2fecb112e0782c799b",
+   "nodes": 5460,
+   "elements": 5420,
+   "quad_ratio": 0.985239852398524,
+   "edge_over_size": {
+    "min": 0.587,
+    "p5": 0.991,
+    "p50": 0.994,
+    "p95": 1.02,
+    "max": 1.501
+   },
+   "aspect_max": 2.12,
+   "aspect_p95": 1.05,
+   "angle_min": 41.2,
+   "angle_max": 136.6,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48194.665,
+   "problems": []
+  },
+  {
+   "name": "bead-x",
+   "params": {
+    "beads": [
+     {
+      "z": 170,
+      "faces": "x"
+     }
+    ]
+   },
+   "size": 3.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.153,
    "deck_sha256": "ac4b1fc3100f573701ecd39ab1ee116ace894f536391cd2fecb112e0782c799b",
    "nodes": 5460,
    "elements": 5420,
@@ -3172,7 +4558,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.021,
+   "mesh_seconds": 0.02,
    "deck_sha256": "2531d8cb682355bb6f1eff02b2adc4e5a9cf079c1f99a881ccb1d85c24a7e014",
    "nodes": 5304,
    "elements": 5226,
@@ -3207,13 +4593,48 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.236,
-   "deck_sha256": "dc048edcb505b32a6a8d78fcc4f46af135510926cc800c69409cebe73f79b7cf",
+   "mesh_seconds": 0.215,
+   "deck_sha256": "0208e6ad7498434125c8b740eaad8922d45e66e67c80809ea19ce534236330f7",
    "nodes": 5512,
    "elements": 5432,
    "quad_ratio": 1.0,
    "edge_over_size": {
-    "min": 0.523,
+    "min": 0.522,
+    "p5": 0.99,
+    "p50": 0.994,
+    "p95": 1.021,
+    "max": 1.45
+   },
+   "aspect_max": 2.53,
+   "aspect_p95": 1.24,
+   "angle_min": 40.9,
+   "angle_max": 142.2,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48350.574,
+   "problems": []
+  },
+  {
+   "name": "bead-xy",
+   "params": {
+    "beads": [
+     {
+      "z": 170,
+      "faces": "xy"
+     }
+    ]
+   },
+   "size": 3.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.217,
+   "deck_sha256": "f44d19e145b1cd52bd9c223a414092ed369daf8ed5a3d3223966047dca5c2a11",
+   "nodes": 5512,
+   "elements": 5432,
+   "quad_ratio": 1.0,
+   "edge_over_size": {
+    "min": 0.522,
     "p5": 0.99,
     "p50": 0.994,
     "p95": 1.021,
@@ -3238,11 +4659,46 @@
     ]
    },
    "size": 3.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.215,
+   "deck_sha256": "5e8d33cecb19b46ab60d9066398fdcd0a8e59eec17ec3305e11bc0a28c69bedd",
+   "nodes": 5512,
+   "elements": 5432,
+   "quad_ratio": 1.0,
+   "edge_over_size": {
+    "min": 0.522,
+    "p5": 0.99,
+    "p50": 0.994,
+    "p95": 1.021,
+    "max": 1.45
+   },
+   "aspect_max": 2.53,
+   "aspect_p95": 1.24,
+   "angle_min": 40.9,
+   "angle_max": 142.2,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48350.574,
+   "problems": []
+  },
+  {
+   "name": "bead-xy",
+   "params": {
+    "beads": [
+     {
+      "z": 170,
+      "faces": "xy"
+     }
+    ]
+   },
+   "size": 3.0,
    "mesher": "meshnavo",
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.021,
+   "mesh_seconds": 0.02,
    "deck_sha256": "65b7a1eede65e33807dee4d7c32a658e9c63616f9406dc23ca6b042765bd384e",
    "nodes": 5320,
    "elements": 5244,
@@ -3281,7 +4737,85 @@
    "mesher_versions": {
     "gmsh": "5.0.0"
    },
-   "mesh_seconds": 0.212,
+   "mesh_seconds": 0.197,
+   "deck_sha256": "fef7f88eba510abc1e5d31345aa08c09aa363874e7e5c80c4394a769728a2919",
+   "nodes": 5480,
+   "elements": 5480,
+   "quad_ratio": 0.9708029197080292,
+   "edge_over_size": {
+    "min": 0.587,
+    "p5": 0.987,
+    "p50": 0.996,
+    "p95": 1.028,
+    "max": 1.501
+   },
+   "aspect_max": 2.12,
+   "aspect_p95": 1.5,
+   "angle_min": 41.2,
+   "angle_max": 136.6,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48389.329,
+   "problems": []
+  },
+  {
+   "name": "beads-xy",
+   "params": {
+    "beads": [
+     {
+      "z": 170,
+      "faces": "x"
+     },
+     {
+      "z": 140,
+      "faces": "y"
+     }
+    ]
+   },
+   "size": 3.0,
+   "mesher": "gmsh-2",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.197,
+   "deck_sha256": "fef7f88eba510abc1e5d31345aa08c09aa363874e7e5c80c4394a769728a2919",
+   "nodes": 5480,
+   "elements": 5480,
+   "quad_ratio": 0.9708029197080292,
+   "edge_over_size": {
+    "min": 0.587,
+    "p5": 0.987,
+    "p50": 0.996,
+    "p95": 1.028,
+    "max": 1.501
+   },
+   "aspect_max": 2.12,
+   "aspect_p95": 1.5,
+   "angle_min": 41.2,
+   "angle_max": 136.6,
+   "warp_max_deg": 0.0,
+   "area_mm2": 48389.329,
+   "problems": []
+  },
+  {
+   "name": "beads-xy",
+   "params": {
+    "beads": [
+     {
+      "z": 170,
+      "faces": "x"
+     },
+     {
+      "z": 140,
+      "faces": "y"
+     }
+    ]
+   },
+   "size": 3.0,
+   "mesher": "gmsh-3",
+   "mesher_versions": {
+    "gmsh": "5.0.0"
+   },
+   "mesh_seconds": 0.196,
    "deck_sha256": "fef7f88eba510abc1e5d31345aa08c09aa363874e7e5c80c4394a769728a2919",
    "nodes": 5480,
    "elements": 5480,
@@ -3320,7 +4854,7 @@
    "mesher_versions": {
     "meshnavo": "0.5.0"
    },
-   "mesh_seconds": 0.033,
+   "mesh_seconds": 0.031,
    "deck_sha256": "3d907c3d6cd53a832ac49893201a3850ab471806c668973de294270bd0a01866",
    "nodes": 5440,
    "elements": 5360,
@@ -3347,7 +4881,7 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 55.9,
+   "seconds": 54.3,
    "normal_termination": true,
    "cycles": 41676,
    "energy_error_pct": -0.3,
@@ -3382,9 +4916,85 @@
   {
    "name": "plain",
    "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 54.3,
+   "normal_termination": true,
+   "cycles": 41676,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2465.5,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9862,
+   "residual_energy_ratio": 0.0117,
+   "max_crush_mm": 24.0,
+   "crush_stroke_mm": 23.5,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 5.114,
+   "crush_complete": 1,
+   "peak_force_kN": 212.4,
+   "peak_force_raw_kN": 219.0,
+   "late_force_ratio": 0.498,
+   "mean_force_kN": 102.72,
+   "crush_force_efficiency": 0.484,
+   "final_impactor_velocity_ms": -1.079384,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9911,
+   "energy_balance_error_pct": 0.064,
+   "contact_energy_ratio": 0.00188,
+   "contact_energy_max_ratio": 0.00307,
+   "hourglass_energy_ratio": 0.0003,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0105,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "plain",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 54.3,
+   "normal_termination": true,
+   "cycles": 41676,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2465.5,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9862,
+   "residual_energy_ratio": 0.0117,
+   "max_crush_mm": 24.0,
+   "crush_stroke_mm": 23.5,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 5.114,
+   "crush_complete": 1,
+   "peak_force_kN": 212.4,
+   "peak_force_raw_kN": 219.0,
+   "late_force_ratio": 0.498,
+   "mean_force_kN": 102.72,
+   "crush_force_efficiency": 0.484,
+   "final_impactor_velocity_ms": -1.079384,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9911,
+   "energy_balance_error_pct": 0.064,
+   "contact_energy_ratio": 0.00188,
+   "contact_energy_max_ratio": 0.00307,
+   "hourglass_energy_ratio": 0.0003,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0105,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "plain",
+   "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 55.3,
+   "seconds": 54.1,
    "normal_termination": true,
    "cycles": 41649,
    "energy_error_pct": -0.3,
@@ -3421,7 +5031,7 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 51.8,
+   "seconds": 49.8,
    "normal_termination": true,
    "cycles": 39722,
    "energy_error_pct": 0.1,
@@ -3456,9 +5066,85 @@
   {
    "name": "plain-t2.0",
    "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 49.8,
+   "normal_termination": true,
+   "cycles": 39722,
+   "energy_error_pct": 0.1,
+   "absorbed_energy_J": 2468.3,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9873,
+   "residual_energy_ratio": 0.0123,
+   "max_crush_mm": 16.53,
+   "crush_stroke_mm": 16.03,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 3.65,
+   "crush_complete": 1,
+   "peak_force_kN": 273.48,
+   "peak_force_raw_kN": 285.57,
+   "late_force_ratio": 0.488,
+   "mean_force_kN": 149.29,
+   "crush_force_efficiency": 0.546,
+   "final_impactor_velocity_ms": -1.109472,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.988,
+   "energy_balance_error_pct": 0.08,
+   "contact_energy_ratio": 0.0,
+   "contact_energy_max_ratio": 0.0,
+   "hourglass_energy_ratio": 0.00045,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0107,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "plain-t2.0",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 49.8,
+   "normal_termination": true,
+   "cycles": 39722,
+   "energy_error_pct": 0.1,
+   "absorbed_energy_J": 2468.3,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9873,
+   "residual_energy_ratio": 0.0123,
+   "max_crush_mm": 16.53,
+   "crush_stroke_mm": 16.03,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 3.65,
+   "crush_complete": 1,
+   "peak_force_kN": 273.48,
+   "peak_force_raw_kN": 285.57,
+   "late_force_ratio": 0.488,
+   "mean_force_kN": 149.29,
+   "crush_force_efficiency": 0.546,
+   "final_impactor_velocity_ms": -1.109472,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.988,
+   "energy_balance_error_pct": 0.08,
+   "contact_energy_ratio": 0.0,
+   "contact_energy_max_ratio": 0.0,
+   "hourglass_energy_ratio": 0.00045,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0107,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "plain-t2.0",
+   "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 51.5,
+   "seconds": 49.7,
    "normal_termination": true,
    "cycles": 39435,
    "energy_error_pct": 0.1,
@@ -3495,7 +5181,7 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 56.8,
+   "seconds": 54.6,
    "normal_termination": true,
    "cycles": 39344,
    "energy_error_pct": 0.1,
@@ -3530,9 +5216,85 @@
   {
    "name": "rectangular",
    "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 54.6,
+   "normal_termination": true,
+   "cycles": 39344,
+   "energy_error_pct": 0.1,
+   "absorbed_energy_J": 2467.3,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9869,
+   "residual_energy_ratio": 0.0123,
+   "max_crush_mm": 23.95,
+   "crush_stroke_mm": 23.45,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 5.179,
+   "crush_complete": 1,
+   "peak_force_kN": 228.73,
+   "peak_force_raw_kN": 236.03,
+   "late_force_ratio": 0.41,
+   "mean_force_kN": 103.0,
+   "crush_force_efficiency": 0.45,
+   "final_impactor_velocity_ms": -1.111208,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9903,
+   "energy_balance_error_pct": 0.069,
+   "contact_energy_ratio": 4e-05,
+   "contact_energy_max_ratio": 0.00019,
+   "hourglass_energy_ratio": 0.00046,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0107,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "rectangular",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 54.6,
+   "normal_termination": true,
+   "cycles": 39344,
+   "energy_error_pct": 0.1,
+   "absorbed_energy_J": 2467.3,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9869,
+   "residual_energy_ratio": 0.0123,
+   "max_crush_mm": 23.95,
+   "crush_stroke_mm": 23.45,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 5.179,
+   "crush_complete": 1,
+   "peak_force_kN": 228.73,
+   "peak_force_raw_kN": 236.03,
+   "late_force_ratio": 0.41,
+   "mean_force_kN": 103.0,
+   "crush_force_efficiency": 0.45,
+   "final_impactor_velocity_ms": -1.111208,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9903,
+   "energy_balance_error_pct": 0.069,
+   "contact_energy_ratio": 4e-05,
+   "contact_energy_max_ratio": 0.00019,
+   "hourglass_energy_ratio": 0.00046,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0107,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "rectangular",
+   "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 56.2,
+   "seconds": 54.5,
    "normal_termination": true,
    "cycles": 39365,
    "energy_error_pct": 0.1,
@@ -3569,7 +5331,7 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 86.7,
+   "seconds": 84.1,
    "normal_termination": true,
    "cycles": 61951,
    "energy_error_pct": -0.3,
@@ -3604,9 +5366,85 @@
   {
    "name": "bead-x",
    "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 84.1,
+   "normal_termination": true,
+   "cycles": 61951,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2461.5,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9846,
+   "residual_energy_ratio": 0.0143,
+   "max_crush_mm": 32.2,
+   "crush_stroke_mm": 31.7,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 6.39,
+   "crush_complete": 1,
+   "peak_force_kN": 123.59,
+   "peak_force_raw_kN": 188.39,
+   "late_force_ratio": 0.686,
+   "mean_force_kN": 76.44,
+   "crush_force_efficiency": 0.619,
+   "final_impactor_velocity_ms": -1.195972,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9925,
+   "energy_balance_error_pct": 0.063,
+   "contact_energy_ratio": 0.00151,
+   "contact_energy_max_ratio": 0.00387,
+   "hourglass_energy_ratio": 0.00028,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0104,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "bead-x",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 84.1,
+   "normal_termination": true,
+   "cycles": 61951,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2461.5,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9846,
+   "residual_energy_ratio": 0.0143,
+   "max_crush_mm": 32.2,
+   "crush_stroke_mm": 31.7,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 6.39,
+   "crush_complete": 1,
+   "peak_force_kN": 123.59,
+   "peak_force_raw_kN": 188.39,
+   "late_force_ratio": 0.686,
+   "mean_force_kN": 76.44,
+   "crush_force_efficiency": 0.619,
+   "final_impactor_velocity_ms": -1.195972,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9925,
+   "energy_balance_error_pct": 0.063,
+   "contact_energy_ratio": 0.00151,
+   "contact_energy_max_ratio": 0.00387,
+   "hourglass_energy_ratio": 0.00028,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0104,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "bead-x",
+   "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 73.6,
+   "seconds": 71.1,
    "normal_termination": true,
    "cycles": 55198,
    "energy_error_pct": -0.4,
@@ -3643,7 +5481,7 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 85.3,
+   "seconds": 82.9,
    "normal_termination": true,
    "cycles": 60306,
    "energy_error_pct": -0.2,
@@ -3678,9 +5516,85 @@
   {
    "name": "bead-y-low",
    "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 82.9,
+   "normal_termination": true,
+   "cycles": 60306,
+   "energy_error_pct": -0.2,
+   "absorbed_energy_J": 2465.7,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9863,
+   "residual_energy_ratio": 0.0128,
+   "max_crush_mm": 36.44,
+   "crush_stroke_mm": 35.94,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 8.05,
+   "crush_complete": 1,
+   "peak_force_kN": 117.58,
+   "peak_force_raw_kN": 169.98,
+   "late_force_ratio": 0.473,
+   "mean_force_kN": 67.67,
+   "crush_force_efficiency": 0.575,
+   "final_impactor_velocity_ms": -1.130514,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9858,
+   "energy_balance_error_pct": 0.103,
+   "contact_energy_ratio": 0.00142,
+   "contact_energy_max_ratio": 0.00311,
+   "hourglass_energy_ratio": 0.00017,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0104,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "bead-y-low",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 82.9,
+   "normal_termination": true,
+   "cycles": 60306,
+   "energy_error_pct": -0.2,
+   "absorbed_energy_J": 2465.7,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9863,
+   "residual_energy_ratio": 0.0128,
+   "max_crush_mm": 36.44,
+   "crush_stroke_mm": 35.94,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 8.05,
+   "crush_complete": 1,
+   "peak_force_kN": 117.58,
+   "peak_force_raw_kN": 169.98,
+   "late_force_ratio": 0.473,
+   "mean_force_kN": 67.67,
+   "crush_force_efficiency": 0.575,
+   "final_impactor_velocity_ms": -1.130514,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9858,
+   "energy_balance_error_pct": 0.103,
+   "contact_energy_ratio": 0.00142,
+   "contact_energy_max_ratio": 0.00311,
+   "hourglass_energy_ratio": 0.00017,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0104,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "bead-y-low",
+   "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 67.5,
+   "seconds": 66.1,
    "normal_termination": true,
    "cycles": 49483,
    "energy_error_pct": -0.2,
@@ -3717,32 +5631,106 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 91.7,
+   "seconds": 89.8,
    "normal_termination": true,
-   "cycles": 66856,
-   "energy_error_pct": -0.6,
-   "absorbed_energy_J": 2450.5,
+   "cycles": 66501,
+   "energy_error_pct": -0.8,
+   "absorbed_energy_J": 2442.2,
    "initial_kinetic_energy_J": 2500.0,
-   "energy_absorption_ratio": 0.9802,
-   "residual_energy_ratio": 0.0173,
-   "max_crush_mm": 31.14,
-   "crush_stroke_mm": 30.64,
+   "energy_absorption_ratio": 0.9769,
+   "residual_energy_ratio": 0.0201,
+   "max_crush_mm": 31.02,
+   "crush_stroke_mm": 30.52,
    "contact_time_ms": 0.05,
    "crush_stroke_tol_mm": 0.0,
-   "stop_time_ms": 5.492,
+   "stop_time_ms": 5.465,
    "crush_complete": 1,
-   "peak_force_kN": 166.01,
-   "peak_force_raw_kN": 170.61,
+   "peak_force_kN": 163.6,
+   "peak_force_raw_kN": 165.3,
    "late_force_ratio": 1.0,
-   "mean_force_kN": 78.7,
-   "crush_force_efficiency": 0.474,
-   "final_impactor_velocity_ms": -1.314754,
+   "mean_force_kN": 78.74,
+   "crush_force_efficiency": 0.481,
+   "final_impactor_velocity_ms": -1.418242,
    "end_time_ms": 19.99,
    "base_force_work_ratio": 0.9936,
-   "energy_balance_error_pct": 0.094,
-   "contact_energy_ratio": 0.00306,
+   "energy_balance_error_pct": 0.102,
+   "contact_energy_ratio": 0.00356,
+   "contact_energy_max_ratio": 0.00846,
+   "hourglass_energy_ratio": 0.00028,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0102,
+   "problems": []
+  },
+  {
+   "name": "bead-xy",
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 88.8,
+   "normal_termination": true,
+   "cycles": 66370,
+   "energy_error_pct": -0.7,
+   "absorbed_energy_J": 2442.6,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.977,
+   "residual_energy_ratio": 0.0201,
+   "max_crush_mm": 31.04,
+   "crush_stroke_mm": 30.54,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 5.457,
+   "crush_complete": 1,
+   "peak_force_kN": 164.96,
+   "peak_force_raw_kN": 166.91,
+   "late_force_ratio": 1.0,
+   "mean_force_kN": 78.69,
+   "crush_force_efficiency": 0.477,
+   "final_impactor_velocity_ms": -1.416904,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9935,
+   "energy_balance_error_pct": 0.125,
+   "contact_energy_ratio": 0.00363,
+   "contact_energy_max_ratio": 0.00819,
+   "hourglass_energy_ratio": 0.00029,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0103,
+   "problems": []
+  },
+  {
+   "name": "bead-xy",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 88.9,
+   "normal_termination": true,
+   "cycles": 66382,
+   "energy_error_pct": -0.6,
+   "absorbed_energy_J": 2446.9,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9788,
+   "residual_energy_ratio": 0.0188,
+   "max_crush_mm": 31.16,
+   "crush_stroke_mm": 30.66,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 5.473,
+   "crush_complete": 1,
+   "peak_force_kN": 170.87,
+   "peak_force_raw_kN": 173.44,
+   "late_force_ratio": 1.0,
+   "mean_force_kN": 78.54,
+   "crush_force_efficiency": 0.46,
+   "final_impactor_velocity_ms": -1.370296,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9935,
+   "energy_balance_error_pct": 0.079,
+   "contact_energy_ratio": 0.00286,
    "contact_energy_max_ratio": 0.00698,
-   "hourglass_energy_ratio": 0.0003,
+   "hourglass_energy_ratio": 0.00028,
    "added_mass_pct": 0.0,
    "history_complete": 1,
    "history_dropped_rows": 0,
@@ -3754,7 +5742,7 @@
    "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 86.4,
+   "seconds": 85.1,
    "normal_termination": true,
    "cycles": 65351,
    "energy_error_pct": -0.7,
@@ -3791,7 +5779,81 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 184.9,
+   "seconds": 180.0,
+   "normal_termination": true,
+   "cycles": 123675,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2468.3,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9873,
+   "residual_energy_ratio": 0.0105,
+   "max_crush_mm": 42.35,
+   "crush_stroke_mm": 41.85,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 9.703,
+   "crush_complete": 1,
+   "peak_force_kN": 133.1,
+   "peak_force_raw_kN": 194.46,
+   "late_force_ratio": 0.337,
+   "mean_force_kN": 58.29,
+   "crush_force_efficiency": 0.438,
+   "final_impactor_velocity_ms": -1.026096,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9923,
+   "energy_balance_error_pct": 0.016,
+   "contact_energy_ratio": 0.00178,
+   "contact_energy_max_ratio": 0.00296,
+   "hourglass_energy_ratio": 0.00019,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0102,
+   "problems": []
+  },
+  {
+   "name": "bead-narrow",
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 178.8,
+   "normal_termination": true,
+   "cycles": 123675,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2468.3,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9873,
+   "residual_energy_ratio": 0.0105,
+   "max_crush_mm": 42.35,
+   "crush_stroke_mm": 41.85,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 9.703,
+   "crush_complete": 1,
+   "peak_force_kN": 133.1,
+   "peak_force_raw_kN": 194.46,
+   "late_force_ratio": 0.337,
+   "mean_force_kN": 58.29,
+   "crush_force_efficiency": 0.438,
+   "final_impactor_velocity_ms": -1.026096,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9923,
+   "energy_balance_error_pct": 0.016,
+   "contact_energy_ratio": 0.00178,
+   "contact_energy_max_ratio": 0.00296,
+   "hourglass_energy_ratio": 0.00019,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0102,
+   "problems": []
+  },
+  {
+   "name": "bead-narrow",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 178.5,
    "normal_termination": true,
    "cycles": 123675,
    "energy_error_pct": -0.3,
@@ -3828,7 +5890,7 @@
    "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 100.5,
+   "seconds": 96.4,
    "normal_termination": true,
    "cycles": 72687,
    "energy_error_pct": -0.2,
@@ -3865,7 +5927,7 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 129.2,
+   "seconds": 123.9,
    "normal_termination": true,
    "cycles": 89945,
    "energy_error_pct": -0.3,
@@ -3900,9 +5962,85 @@
   {
    "name": "bead-near-end",
    "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 123.9,
+   "normal_termination": true,
+   "cycles": 89945,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2469.4,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9878,
+   "residual_energy_ratio": 0.01,
+   "max_crush_mm": 35.82,
+   "crush_stroke_mm": 35.32,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 7.437,
+   "crush_complete": 1,
+   "peak_force_kN": 117.31,
+   "peak_force_raw_kN": 192.83,
+   "late_force_ratio": 0.596,
+   "mean_force_kN": 68.94,
+   "crush_force_efficiency": 0.588,
+   "final_impactor_velocity_ms": -1.000412,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9929,
+   "energy_balance_error_pct": -0.131,
+   "contact_energy_ratio": 0.00065,
+   "contact_energy_max_ratio": 0.00204,
+   "hourglass_energy_ratio": 0.00057,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0103,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "bead-near-end",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 123.9,
+   "normal_termination": true,
+   "cycles": 89945,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2469.4,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9878,
+   "residual_energy_ratio": 0.01,
+   "max_crush_mm": 35.82,
+   "crush_stroke_mm": 35.32,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 7.437,
+   "crush_complete": 1,
+   "peak_force_kN": 117.31,
+   "peak_force_raw_kN": 192.83,
+   "late_force_ratio": 0.596,
+   "mean_force_kN": 68.94,
+   "crush_force_efficiency": 0.588,
+   "final_impactor_velocity_ms": -1.000412,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9929,
+   "energy_balance_error_pct": -0.131,
+   "contact_energy_ratio": 0.00065,
+   "contact_energy_max_ratio": 0.00204,
+   "hourglass_energy_ratio": 0.00057,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0103,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "bead-near-end",
+   "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 64.0,
+   "seconds": 60.9,
    "normal_termination": true,
    "cycles": 46583,
    "energy_error_pct": -0.3,
@@ -3939,7 +6077,7 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 100.7,
+   "seconds": 96.0,
    "normal_termination": true,
    "cycles": 64679,
    "energy_error_pct": -0.5,
@@ -3974,9 +6112,85 @@
   {
    "name": "beads-xy",
    "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 96.0,
+   "normal_termination": true,
+   "cycles": 64679,
+   "energy_error_pct": -0.5,
+   "absorbed_energy_J": 2459.0,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9836,
+   "residual_energy_ratio": 0.0135,
+   "max_crush_mm": 53.21,
+   "crush_stroke_mm": 52.71,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 10.765,
+   "crush_complete": 1,
+   "peak_force_kN": 102.92,
+   "peak_force_raw_kN": 167.27,
+   "late_force_ratio": 0.539,
+   "mean_force_kN": 46.21,
+   "crush_force_efficiency": 0.449,
+   "final_impactor_velocity_ms": -1.161512,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9933,
+   "energy_balance_error_pct": 0.024,
+   "contact_energy_ratio": 0.003,
+   "contact_energy_max_ratio": 0.00467,
+   "hourglass_energy_ratio": 0.00019,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0103,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "beads-xy",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 96.0,
+   "normal_termination": true,
+   "cycles": 64679,
+   "energy_error_pct": -0.5,
+   "absorbed_energy_J": 2459.0,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9836,
+   "residual_energy_ratio": 0.0135,
+   "max_crush_mm": 53.21,
+   "crush_stroke_mm": 52.71,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 10.765,
+   "crush_complete": 1,
+   "peak_force_kN": 102.92,
+   "peak_force_raw_kN": 167.27,
+   "late_force_ratio": 0.539,
+   "mean_force_kN": 46.21,
+   "crush_force_efficiency": 0.449,
+   "final_impactor_velocity_ms": -1.161512,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9933,
+   "energy_balance_error_pct": 0.024,
+   "contact_energy_ratio": 0.003,
+   "contact_energy_max_ratio": 0.00467,
+   "hourglass_energy_ratio": 0.00019,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0103,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "beads-xy",
+   "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 55.3,
+   "seconds": 53.0,
    "normal_termination": true,
    "cycles": 38898,
    "energy_error_pct": -0.4,
@@ -4013,32 +6227,106 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 108.0,
+   "seconds": 103.1,
    "normal_termination": true,
-   "cycles": 72036,
+   "cycles": 72003,
    "energy_error_pct": -0.3,
-   "absorbed_energy_J": 2465.7,
+   "absorbed_energy_J": 2465.9,
    "initial_kinetic_energy_J": 2500.0,
-   "energy_absorption_ratio": 0.9863,
+   "energy_absorption_ratio": 0.9864,
    "residual_energy_ratio": 0.0123,
-   "max_crush_mm": 30.12,
-   "crush_stroke_mm": 29.62,
+   "max_crush_mm": 30.15,
+   "crush_stroke_mm": 29.65,
    "contact_time_ms": 0.05,
    "crush_stroke_tol_mm": 0.0,
-   "stop_time_ms": 6.024,
+   "stop_time_ms": 6.039,
    "crush_complete": 1,
    "peak_force_kN": 111.78,
-   "peak_force_raw_kN": 157.66,
-   "late_force_ratio": 0.954,
-   "mean_force_kN": 81.87,
+   "peak_force_raw_kN": 157.65,
+   "late_force_ratio": 0.953,
+   "mean_force_kN": 81.8,
    "crush_force_efficiency": 0.732,
-   "final_impactor_velocity_ms": -1.110828,
+   "final_impactor_velocity_ms": -1.107756,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9902,
+   "energy_balance_error_pct": 0.025,
+   "contact_energy_ratio": 0.00115,
+   "contact_energy_max_ratio": 0.00318,
+   "hourglass_energy_ratio": 0.00023,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0103,
+   "problems": []
+  },
+  {
+   "name": "beads-asymmetric",
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 103.8,
+   "normal_termination": true,
+   "cycles": 72003,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2465.6,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9862,
+   "residual_energy_ratio": 0.0123,
+   "max_crush_mm": 30.11,
+   "crush_stroke_mm": 29.61,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 6.02,
+   "crush_complete": 1,
+   "peak_force_kN": 111.78,
+   "peak_force_raw_kN": 157.65,
+   "late_force_ratio": 0.954,
+   "mean_force_kN": 81.89,
+   "crush_force_efficiency": 0.733,
+   "final_impactor_velocity_ms": -1.110922,
    "end_time_ms": 19.99,
    "base_force_work_ratio": 0.9902,
    "energy_balance_error_pct": 0.027,
-   "contact_energy_ratio": 0.0012,
-   "contact_energy_max_ratio": 0.00323,
-   "hourglass_energy_ratio": 0.00024,
+   "contact_energy_ratio": 0.00121,
+   "contact_energy_max_ratio": 0.00322,
+   "hourglass_energy_ratio": 0.00023,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0103,
+   "problems": []
+  },
+  {
+   "name": "beads-asymmetric",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 102.5,
+   "normal_termination": true,
+   "cycles": 71986,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2465.6,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9862,
+   "residual_energy_ratio": 0.0124,
+   "max_crush_mm": 30.11,
+   "crush_stroke_mm": 29.61,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 6.017,
+   "crush_complete": 1,
+   "peak_force_kN": 111.78,
+   "peak_force_raw_kN": 157.64,
+   "late_force_ratio": 0.954,
+   "mean_force_kN": 81.9,
+   "crush_force_efficiency": 0.733,
+   "final_impactor_velocity_ms": -1.112624,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9902,
+   "energy_balance_error_pct": 0.026,
+   "contact_energy_ratio": 0.00119,
+   "contact_energy_max_ratio": 0.0032,
+   "hourglass_energy_ratio": 0.00023,
    "added_mass_pct": 0.0,
    "history_complete": 1,
    "history_dropped_rows": 0,
@@ -4050,7 +6338,7 @@
    "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 81.9,
+   "seconds": 78.5,
    "normal_termination": true,
    "cycles": 54429,
    "energy_error_pct": -0.5,
@@ -4087,7 +6375,7 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 77.0,
+   "seconds": 74.1,
    "normal_termination": true,
    "cycles": 59537,
    "energy_error_pct": -0.4,
@@ -4122,9 +6410,85 @@
   {
    "name": "h1-bead-x-mid",
    "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 74.1,
+   "normal_termination": true,
+   "cycles": 59537,
+   "energy_error_pct": -0.4,
+   "absorbed_energy_J": 2476.3,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9905,
+   "residual_energy_ratio": 0.0075,
+   "max_crush_mm": 60.1,
+   "crush_stroke_mm": 59.6,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 12.037,
+   "crush_complete": 1,
+   "peak_force_kN": 69.7,
+   "peak_force_raw_kN": 116.84,
+   "late_force_ratio": 0.957,
+   "mean_force_kN": 41.2,
+   "crush_force_efficiency": 0.591,
+   "final_impactor_velocity_ms": -0.866488,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9948,
+   "energy_balance_error_pct": 0.017,
+   "contact_energy_ratio": 0.00181,
+   "contact_energy_max_ratio": 0.0037,
+   "hourglass_energy_ratio": 0.0002,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0104,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "h1-bead-x-mid",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 74.1,
+   "normal_termination": true,
+   "cycles": 59537,
+   "energy_error_pct": -0.4,
+   "absorbed_energy_J": 2476.3,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9905,
+   "residual_energy_ratio": 0.0075,
+   "max_crush_mm": 60.1,
+   "crush_stroke_mm": 59.6,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 12.037,
+   "crush_complete": 1,
+   "peak_force_kN": 69.7,
+   "peak_force_raw_kN": 116.84,
+   "late_force_ratio": 0.957,
+   "mean_force_kN": 41.2,
+   "crush_force_efficiency": 0.591,
+   "final_impactor_velocity_ms": -0.866488,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9948,
+   "energy_balance_error_pct": 0.017,
+   "contact_energy_ratio": 0.00181,
+   "contact_energy_max_ratio": 0.0037,
+   "hourglass_energy_ratio": 0.0002,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0104,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "h1-bead-x-mid",
+   "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 64.7,
+   "seconds": 62.0,
    "normal_termination": true,
    "cycles": 50597,
    "energy_error_pct": -0.3,
@@ -4161,7 +6525,7 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 100.9,
+   "seconds": 90.9,
    "normal_termination": true,
    "cycles": 57567,
    "energy_error_pct": -0.2,
@@ -4196,9 +6560,85 @@
   {
    "name": "h2-bead-y",
    "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 90.9,
+   "normal_termination": true,
+   "cycles": 57567,
+   "energy_error_pct": -0.2,
+   "absorbed_energy_J": 2467.2,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9869,
+   "residual_energy_ratio": 0.0134,
+   "max_crush_mm": 31.38,
+   "crush_stroke_mm": 30.88,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 6.73,
+   "crush_complete": 1,
+   "peak_force_kN": 135.2,
+   "peak_force_raw_kN": 215.58,
+   "late_force_ratio": 0.524,
+   "mean_force_kN": 78.62,
+   "crush_force_efficiency": 0.582,
+   "final_impactor_velocity_ms": -1.15927,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9872,
+   "energy_balance_error_pct": 0.348,
+   "contact_energy_ratio": 0.00273,
+   "contact_energy_max_ratio": 0.00524,
+   "hourglass_energy_ratio": 0.0002,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0104,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "h2-bead-y",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 90.9,
+   "normal_termination": true,
+   "cycles": 57567,
+   "energy_error_pct": -0.2,
+   "absorbed_energy_J": 2467.2,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9869,
+   "residual_energy_ratio": 0.0134,
+   "max_crush_mm": 31.38,
+   "crush_stroke_mm": 30.88,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 6.73,
+   "crush_complete": 1,
+   "peak_force_kN": 135.2,
+   "peak_force_raw_kN": 215.58,
+   "late_force_ratio": 0.524,
+   "mean_force_kN": 78.62,
+   "crush_force_efficiency": 0.582,
+   "final_impactor_velocity_ms": -1.15927,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9872,
+   "energy_balance_error_pct": 0.348,
+   "contact_energy_ratio": 0.00273,
+   "contact_energy_max_ratio": 0.00524,
+   "hourglass_energy_ratio": 0.0002,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0104,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "h2-bead-y",
+   "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 83.6,
+   "seconds": 74.9,
    "normal_termination": true,
    "cycles": 48715,
    "energy_error_pct": -0.1,
@@ -4235,32 +6675,32 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 92.9,
+   "seconds": 85.1,
    "normal_termination": true,
-   "cycles": 66139,
+   "cycles": 65837,
    "energy_error_pct": -0.5,
-   "absorbed_energy_J": 2455.2,
+   "absorbed_energy_J": 2455.3,
    "initial_kinetic_energy_J": 2500.0,
    "energy_absorption_ratio": 0.9821,
-   "residual_energy_ratio": 0.0161,
-   "max_crush_mm": 25.86,
-   "crush_stroke_mm": 25.36,
+   "residual_energy_ratio": 0.0159,
+   "max_crush_mm": 25.81,
+   "crush_stroke_mm": 25.31,
    "contact_time_ms": 0.05,
    "crush_stroke_tol_mm": 0.0,
-   "stop_time_ms": 4.914,
+   "stop_time_ms": 4.916,
    "crush_complete": 1,
-   "peak_force_kN": 115.74,
-   "peak_force_raw_kN": 188.07,
-   "late_force_ratio": 0.999,
-   "mean_force_kN": 94.95,
-   "crush_force_efficiency": 0.82,
-   "final_impactor_velocity_ms": -1.270802,
+   "peak_force_kN": 114.55,
+   "peak_force_raw_kN": 187.09,
+   "late_force_ratio": 0.997,
+   "mean_force_kN": 95.13,
+   "crush_force_efficiency": 0.83,
+   "final_impactor_velocity_ms": -1.262682,
    "end_time_ms": 19.99,
    "base_force_work_ratio": 0.9891,
-   "energy_balance_error_pct": 0.12,
-   "contact_energy_ratio": 0.00273,
-   "contact_energy_max_ratio": 0.00666,
-   "hourglass_energy_ratio": 0.00021,
+   "energy_balance_error_pct": 0.087,
+   "contact_energy_ratio": 0.00251,
+   "contact_energy_max_ratio": 0.00618,
+   "hourglass_energy_ratio": 0.00022,
    "added_mass_pct": 0.0,
    "history_complete": 1,
    "history_dropped_rows": 0,
@@ -4270,9 +6710,83 @@
   {
    "name": "h3-bead-xy-mid",
    "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 85.3,
+   "normal_termination": true,
+   "cycles": 65445,
+   "energy_error_pct": -0.5,
+   "absorbed_energy_J": 2455.5,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9822,
+   "residual_energy_ratio": 0.0158,
+   "max_crush_mm": 25.84,
+   "crush_stroke_mm": 25.34,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 4.917,
+   "crush_complete": 1,
+   "peak_force_kN": 114.4,
+   "peak_force_raw_kN": 187.03,
+   "late_force_ratio": 0.998,
+   "mean_force_kN": 95.01,
+   "crush_force_efficiency": 0.831,
+   "final_impactor_velocity_ms": -1.258242,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9891,
+   "energy_balance_error_pct": 0.094,
+   "contact_energy_ratio": 0.00261,
+   "contact_energy_max_ratio": 0.00625,
+   "hourglass_energy_ratio": 0.00022,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0103,
+   "problems": []
+  },
+  {
+   "name": "h3-bead-xy-mid",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 86.6,
+   "normal_termination": true,
+   "cycles": 66122,
+   "energy_error_pct": -0.5,
+   "absorbed_energy_J": 2454.7,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9819,
+   "residual_energy_ratio": 0.0163,
+   "max_crush_mm": 25.71,
+   "crush_stroke_mm": 25.21,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 4.878,
+   "crush_complete": 1,
+   "peak_force_kN": 115.29,
+   "peak_force_raw_kN": 186.17,
+   "late_force_ratio": 1.0,
+   "mean_force_kN": 95.47,
+   "crush_force_efficiency": 0.828,
+   "final_impactor_velocity_ms": -1.274812,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9891,
+   "energy_balance_error_pct": 0.069,
+   "contact_energy_ratio": 0.00219,
+   "contact_energy_max_ratio": 0.00532,
+   "hourglass_energy_ratio": 0.00022,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0102,
+   "problems": []
+  },
+  {
+   "name": "h3-bead-xy-mid",
+   "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 98.2,
+   "seconds": 89.9,
    "normal_termination": true,
    "cycles": 64930,
    "energy_error_pct": -0.4,
@@ -4309,7 +6823,7 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 121.9,
+   "seconds": 114.3,
    "normal_termination": true,
    "cycles": 72516,
    "energy_error_pct": -0.4,
@@ -4344,9 +6858,85 @@
   {
    "name": "h4-beads-x-y",
    "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 114.3,
+   "normal_termination": true,
+   "cycles": 72516,
+   "energy_error_pct": -0.4,
+   "absorbed_energy_J": 2461.1,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9844,
+   "residual_energy_ratio": 0.0135,
+   "max_crush_mm": 44.71,
+   "crush_stroke_mm": 44.21,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 9.353,
+   "crush_complete": 1,
+   "peak_force_kN": 94.31,
+   "peak_force_raw_kN": 163.37,
+   "late_force_ratio": 0.565,
+   "mean_force_kN": 55.05,
+   "crush_force_efficiency": 0.584,
+   "final_impactor_velocity_ms": -1.16058,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9919,
+   "energy_balance_error_pct": 0.036,
+   "contact_energy_ratio": 0.0022,
+   "contact_energy_max_ratio": 0.00457,
+   "hourglass_energy_ratio": 0.00025,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0104,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "h4-beads-x-y",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 114.3,
+   "normal_termination": true,
+   "cycles": 72516,
+   "energy_error_pct": -0.4,
+   "absorbed_energy_J": 2461.1,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9844,
+   "residual_energy_ratio": 0.0135,
+   "max_crush_mm": 44.71,
+   "crush_stroke_mm": 44.21,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 9.353,
+   "crush_complete": 1,
+   "peak_force_kN": 94.31,
+   "peak_force_raw_kN": 163.37,
+   "late_force_ratio": 0.565,
+   "mean_force_kN": 55.05,
+   "crush_force_efficiency": 0.584,
+   "final_impactor_velocity_ms": -1.16058,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9919,
+   "energy_balance_error_pct": 0.036,
+   "contact_energy_ratio": 0.0022,
+   "contact_energy_max_ratio": 0.00457,
+   "hourglass_energy_ratio": 0.00025,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0104,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "h4-beads-x-y",
+   "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 71.6,
+   "seconds": 67.3,
    "normal_termination": true,
    "cycles": 46513,
    "energy_error_pct": -0.4,
@@ -4383,32 +6973,106 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 86.6,
+   "seconds": 81.8,
    "normal_termination": true,
-   "cycles": 64453,
+   "cycles": 65106,
    "energy_error_pct": -0.4,
-   "absorbed_energy_J": 2462.3,
+   "absorbed_energy_J": 2463.3,
    "initial_kinetic_energy_J": 2500.0,
-   "energy_absorption_ratio": 0.9849,
-   "residual_energy_ratio": 0.0139,
-   "max_crush_mm": 30.46,
-   "crush_stroke_mm": 29.96,
+   "energy_absorption_ratio": 0.9853,
+   "residual_energy_ratio": 0.0134,
+   "max_crush_mm": 30.56,
+   "crush_stroke_mm": 30.06,
    "contact_time_ms": 0.05,
    "crush_stroke_tol_mm": 0.0,
-   "stop_time_ms": 5.964,
+   "stop_time_ms": 6.043,
    "crush_complete": 1,
-   "peak_force_kN": 97.69,
-   "peak_force_raw_kN": 121.65,
-   "late_force_ratio": 0.924,
-   "mean_force_kN": 80.83,
-   "crush_force_efficiency": 0.827,
-   "final_impactor_velocity_ms": -1.177356,
+   "peak_force_kN": 99.25,
+   "peak_force_raw_kN": 121.44,
+   "late_force_ratio": 0.895,
+   "mean_force_kN": 80.62,
+   "crush_force_efficiency": 0.812,
+   "final_impactor_velocity_ms": -1.157092,
    "end_time_ms": 19.99,
-   "base_force_work_ratio": 0.9887,
-   "energy_balance_error_pct": 0.423,
-   "contact_energy_ratio": 0.00532,
-   "contact_energy_max_ratio": 0.00779,
-   "hourglass_energy_ratio": 0.00022,
+   "base_force_work_ratio": 0.9888,
+   "energy_balance_error_pct": 0.419,
+   "contact_energy_ratio": 0.00533,
+   "contact_energy_max_ratio": 0.00775,
+   "hourglass_energy_ratio": 0.00021,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0103,
+   "problems": []
+  },
+  {
+   "name": "h5-bead-xy-low",
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 81.8,
+   "normal_termination": true,
+   "cycles": 66465,
+   "energy_error_pct": -0.4,
+   "absorbed_energy_J": 2465.4,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9862,
+   "residual_energy_ratio": 0.0122,
+   "max_crush_mm": 31.13,
+   "crush_stroke_mm": 30.63,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 6.091,
+   "crush_complete": 1,
+   "peak_force_kN": 91.16,
+   "peak_force_raw_kN": 121.94,
+   "late_force_ratio": 0.966,
+   "mean_force_kN": 79.19,
+   "crush_force_efficiency": 0.869,
+   "final_impactor_velocity_ms": -1.10561,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9872,
+   "energy_balance_error_pct": 0.129,
+   "contact_energy_ratio": 0.00254,
+   "contact_energy_max_ratio": 0.00553,
+   "hourglass_energy_ratio": 0.00024,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0103,
+   "problems": []
+  },
+  {
+   "name": "h5-bead-xy-low",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 78.3,
+   "normal_termination": true,
+   "cycles": 64953,
+   "energy_error_pct": -0.5,
+   "absorbed_energy_J": 2463.7,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9855,
+   "residual_energy_ratio": 0.0127,
+   "max_crush_mm": 30.85,
+   "crush_stroke_mm": 30.35,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 5.924,
+   "crush_complete": 1,
+   "peak_force_kN": 94.63,
+   "peak_force_raw_kN": 121.32,
+   "late_force_ratio": 1.0,
+   "mean_force_kN": 79.86,
+   "crush_force_efficiency": 0.844,
+   "final_impactor_velocity_ms": -1.128908,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9872,
+   "energy_balance_error_pct": 0.045,
+   "contact_energy_ratio": 0.00181,
+   "contact_energy_max_ratio": 0.00559,
+   "hourglass_energy_ratio": 0.00023,
    "added_mass_pct": 0.0,
    "history_complete": 1,
    "history_dropped_rows": 0,
@@ -4420,7 +7084,7 @@
    "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 74.7,
+   "seconds": 69.2,
    "normal_termination": true,
    "cycles": 53823,
    "energy_error_pct": -0.3,
@@ -4457,36 +7121,110 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 89.2,
+   "seconds": 82.9,
    "normal_termination": true,
-   "cycles": 64821,
-   "energy_error_pct": -0.4,
-   "absorbed_energy_J": 2461.2,
+   "cycles": 63893,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2461.3,
    "initial_kinetic_energy_J": 2500.0,
    "energy_absorption_ratio": 0.9845,
-   "residual_energy_ratio": 0.0143,
+   "residual_energy_ratio": 0.0147,
+   "max_crush_mm": 31.47,
+   "crush_stroke_mm": 30.97,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 6.436,
+   "crush_complete": 1,
+   "peak_force_kN": 132.7,
+   "peak_force_raw_kN": 188.9,
+   "late_force_ratio": 0.584,
+   "mean_force_kN": 78.22,
+   "crush_force_efficiency": 0.589,
+   "final_impactor_velocity_ms": -1.211534,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9877,
+   "energy_balance_error_pct": 0.207,
+   "contact_energy_ratio": 0.00251,
+   "contact_energy_max_ratio": 0.00548,
+   "hourglass_energy_ratio": 0.00017,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0103,
+   "problems": []
+  },
+  {
+   "name": "h6-bead-wide",
+   "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 83.5,
+   "normal_termination": true,
+   "cycles": 64867,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2464.1,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9856,
+   "residual_energy_ratio": 0.0136,
+   "max_crush_mm": 31.24,
+   "crush_stroke_mm": 30.74,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 6.49,
+   "crush_complete": 1,
+   "peak_force_kN": 132.42,
+   "peak_force_raw_kN": 188.9,
+   "late_force_ratio": 0.561,
+   "mean_force_kN": 78.88,
+   "crush_force_efficiency": 0.596,
+   "final_impactor_velocity_ms": -1.168006,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9878,
+   "energy_balance_error_pct": 0.268,
+   "contact_energy_ratio": 0.00313,
+   "contact_energy_max_ratio": 0.00523,
+   "hourglass_energy_ratio": 0.00019,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0103,
+   "problems": []
+  },
+  {
+   "name": "h6-bead-wide",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 83.6,
+   "normal_termination": true,
+   "cycles": 64728,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2462.6,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.985,
+   "residual_energy_ratio": 0.0141,
    "max_crush_mm": 31.38,
    "crush_stroke_mm": 30.88,
    "contact_time_ms": 0.05,
    "crush_stroke_tol_mm": 0.0,
-   "stop_time_ms": 6.465,
+   "stop_time_ms": 6.487,
    "crush_complete": 1,
-   "peak_force_kN": 132.72,
-   "peak_force_raw_kN": 188.9,
-   "late_force_ratio": 0.569,
-   "mean_force_kN": 78.44,
-   "crush_force_efficiency": 0.591,
-   "final_impactor_velocity_ms": -1.196928,
+   "peak_force_kN": 132.43,
+   "peak_force_raw_kN": 188.91,
+   "late_force_ratio": 0.568,
+   "mean_force_kN": 78.48,
+   "crush_force_efficiency": 0.593,
+   "final_impactor_velocity_ms": -1.188224,
    "end_time_ms": 19.99,
    "base_force_work_ratio": 0.9877,
-   "energy_balance_error_pct": 0.243,
-   "contact_energy_ratio": 0.00337,
-   "contact_energy_max_ratio": 0.00611,
+   "energy_balance_error_pct": 0.272,
+   "contact_energy_ratio": 0.00327,
+   "contact_energy_max_ratio": 0.00572,
    "hourglass_energy_ratio": 0.00018,
    "added_mass_pct": 0.0,
    "history_complete": 1,
    "history_dropped_rows": 0,
-   "history_max_gap_ms": 0.0104,
+   "history_max_gap_ms": 0.0103,
    "problems": []
   },
   {
@@ -4494,7 +7232,7 @@
    "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 86.2,
+   "seconds": 79.9,
    "normal_termination": true,
    "cycles": 62113,
    "energy_error_pct": -0.2,
@@ -4531,7 +7269,7 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 106.4,
+   "seconds": 99.2,
    "normal_termination": true,
    "cycles": 63335,
    "energy_error_pct": -0.3,
@@ -4566,9 +7304,85 @@
   {
    "name": "h7-three-beads",
    "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 99.2,
+   "normal_termination": true,
+   "cycles": 63335,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2468.8,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9875,
+   "residual_energy_ratio": 0.0107,
+   "max_crush_mm": 60.83,
+   "crush_stroke_mm": 60.33,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 11.629,
+   "crush_complete": 1,
+   "peak_force_kN": 73.15,
+   "peak_force_raw_kN": 111.02,
+   "late_force_ratio": 0.959,
+   "mean_force_kN": 40.58,
+   "crush_force_efficiency": 0.555,
+   "final_impactor_velocity_ms": -1.035452,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9938,
+   "energy_balance_error_pct": 0.141,
+   "contact_energy_ratio": 0.00301,
+   "contact_energy_max_ratio": 0.00419,
+   "hourglass_energy_ratio": 0.00017,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0104,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "h7-three-beads",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 99.2,
+   "normal_termination": true,
+   "cycles": 63335,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2468.8,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9875,
+   "residual_energy_ratio": 0.0107,
+   "max_crush_mm": 60.83,
+   "crush_stroke_mm": 60.33,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 11.629,
+   "crush_complete": 1,
+   "peak_force_kN": 73.15,
+   "peak_force_raw_kN": 111.02,
+   "late_force_ratio": 0.959,
+   "mean_force_kN": 40.58,
+   "crush_force_efficiency": 0.555,
+   "final_impactor_velocity_ms": -1.035452,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9938,
+   "energy_balance_error_pct": 0.141,
+   "contact_energy_ratio": 0.00301,
+   "contact_energy_max_ratio": 0.00419,
+   "hourglass_energy_ratio": 0.00017,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0104,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "h7-three-beads",
+   "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 76.2,
+   "seconds": 71.4,
    "normal_termination": true,
    "cycles": 49269,
    "energy_error_pct": -0.2,
@@ -4605,7 +7419,7 @@
    "size": 5.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 83.7,
+   "seconds": 75.3,
    "normal_termination": true,
    "cycles": 43113,
    "energy_error_pct": -0.5,
@@ -4640,9 +7454,85 @@
   {
    "name": "h8-plain-large",
    "size": 5.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 75.3,
+   "normal_termination": true,
+   "cycles": 43113,
+   "energy_error_pct": -0.5,
+   "absorbed_energy_J": 2467.8,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9871,
+   "residual_energy_ratio": 0.0103,
+   "max_crush_mm": 34.91,
+   "crush_stroke_mm": 34.41,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 7.846,
+   "crush_complete": 1,
+   "peak_force_kN": 202.92,
+   "peak_force_raw_kN": 214.6,
+   "late_force_ratio": 0.347,
+   "mean_force_kN": 70.7,
+   "crush_force_efficiency": 0.348,
+   "final_impactor_velocity_ms": -1.013068,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9915,
+   "energy_balance_error_pct": -0.151,
+   "contact_energy_ratio": 0.00093,
+   "contact_energy_max_ratio": 0.00578,
+   "hourglass_energy_ratio": 0.00076,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0105,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "h8-plain-large",
+   "size": 5.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 75.3,
+   "normal_termination": true,
+   "cycles": 43113,
+   "energy_error_pct": -0.5,
+   "absorbed_energy_J": 2467.8,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9871,
+   "residual_energy_ratio": 0.0103,
+   "max_crush_mm": 34.91,
+   "crush_stroke_mm": 34.41,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 7.846,
+   "crush_complete": 1,
+   "peak_force_kN": 202.92,
+   "peak_force_raw_kN": 214.6,
+   "late_force_ratio": 0.347,
+   "mean_force_kN": 70.7,
+   "crush_force_efficiency": 0.348,
+   "final_impactor_velocity_ms": -1.013068,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9915,
+   "energy_balance_error_pct": -0.151,
+   "contact_energy_ratio": 0.00093,
+   "contact_energy_max_ratio": 0.00578,
+   "hourglass_energy_ratio": 0.00076,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0105,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "h8-plain-large",
+   "size": 5.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 83.6,
+   "seconds": 74.7,
    "normal_termination": true,
    "cycles": 43101,
    "energy_error_pct": -0.6,
@@ -4679,7 +7569,7 @@
    "size": 3.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 443.1,
+   "seconds": 395.7,
    "normal_termination": true,
    "cycles": 103882,
    "energy_error_pct": -0.3,
@@ -4714,9 +7604,85 @@
   {
    "name": "bead-x",
    "size": 3.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 395.7,
+   "normal_termination": true,
+   "cycles": 103882,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2467.5,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.987,
+   "residual_energy_ratio": 0.0117,
+   "max_crush_mm": 37.87,
+   "crush_stroke_mm": 37.37,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 7.329,
+   "crush_complete": 1,
+   "peak_force_kN": 114.79,
+   "peak_force_raw_kN": 186.68,
+   "late_force_ratio": 0.717,
+   "mean_force_kN": 65.15,
+   "crush_force_efficiency": 0.568,
+   "final_impactor_velocity_ms": -1.079456,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9927,
+   "energy_balance_error_pct": 0.072,
+   "contact_energy_ratio": 0.00186,
+   "contact_energy_max_ratio": 0.00357,
+   "hourglass_energy_ratio": 0.00015,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0102,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "bead-x",
+   "size": 3.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 395.7,
+   "normal_termination": true,
+   "cycles": 103882,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2467.5,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.987,
+   "residual_energy_ratio": 0.0117,
+   "max_crush_mm": 37.87,
+   "crush_stroke_mm": 37.37,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 7.329,
+   "crush_complete": 1,
+   "peak_force_kN": 114.79,
+   "peak_force_raw_kN": 186.68,
+   "late_force_ratio": 0.717,
+   "mean_force_kN": 65.15,
+   "crush_force_efficiency": 0.568,
+   "final_impactor_velocity_ms": -1.079456,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9927,
+   "energy_balance_error_pct": 0.072,
+   "contact_energy_ratio": 0.00186,
+   "contact_energy_max_ratio": 0.00357,
+   "hourglass_energy_ratio": 0.00015,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0102,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "bead-x",
+   "size": 3.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 442.9,
+   "seconds": 404.5,
    "normal_termination": true,
    "cycles": 112944,
    "energy_error_pct": -0.4,
@@ -4753,31 +7719,105 @@
    "size": 3.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 325.1,
+   "seconds": 287.7,
    "normal_termination": true,
-   "cycles": 81063,
+   "cycles": 81518,
    "energy_error_pct": -0.9,
-   "absorbed_energy_J": 2437.2,
+   "absorbed_energy_J": 2436.9,
    "initial_kinetic_energy_J": 2500.0,
-   "energy_absorption_ratio": 0.9749,
+   "energy_absorption_ratio": 0.9748,
+   "residual_energy_ratio": 0.0187,
+   "max_crush_mm": 31.42,
+   "crush_stroke_mm": 30.92,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 5.433,
+   "crush_complete": 1,
+   "peak_force_kN": 156.71,
+   "peak_force_raw_kN": 158.82,
+   "late_force_ratio": 1.0,
+   "mean_force_kN": 77.55,
+   "crush_force_efficiency": 0.495,
+   "final_impactor_velocity_ms": -1.367356,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9938,
+   "energy_balance_error_pct": -0.205,
+   "contact_energy_ratio": 0.00464,
+   "contact_energy_max_ratio": 0.00681,
+   "hourglass_energy_ratio": 0.00021,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0102,
+   "problems": []
+  },
+  {
+   "name": "bead-xy",
+   "size": 3.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 290.9,
+   "normal_termination": true,
+   "cycles": 81452,
+   "energy_error_pct": -0.9,
+   "absorbed_energy_J": 2436.8,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9747,
+   "residual_energy_ratio": 0.0188,
+   "max_crush_mm": 31.4,
+   "crush_stroke_mm": 30.9,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 5.429,
+   "crush_complete": 1,
+   "peak_force_kN": 157.17,
+   "peak_force_raw_kN": 159.03,
+   "late_force_ratio": 1.0,
+   "mean_force_kN": 77.59,
+   "crush_force_efficiency": 0.494,
+   "final_impactor_velocity_ms": -1.370352,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.9938,
+   "energy_balance_error_pct": -0.202,
+   "contact_energy_ratio": 0.00466,
+   "contact_energy_max_ratio": 0.00684,
+   "hourglass_energy_ratio": 0.00021,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0102,
+   "problems": []
+  },
+  {
+   "name": "bead-xy",
+   "size": 3.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 286.5,
+   "normal_termination": true,
+   "cycles": 81529,
+   "energy_error_pct": -0.9,
+   "absorbed_energy_J": 2437.1,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9748,
    "residual_energy_ratio": 0.0186,
    "max_crush_mm": 31.42,
    "crush_stroke_mm": 30.92,
    "contact_time_ms": 0.05,
    "crush_stroke_tol_mm": 0.0,
-   "stop_time_ms": 5.438,
+   "stop_time_ms": 5.435,
    "crush_complete": 1,
-   "peak_force_kN": 156.19,
-   "peak_force_raw_kN": 157.64,
+   "peak_force_kN": 156.51,
+   "peak_force_raw_kN": 158.99,
    "late_force_ratio": 1.0,
-   "mean_force_kN": 77.57,
-   "crush_force_efficiency": 0.497,
-   "final_impactor_velocity_ms": -1.364974,
+   "mean_force_kN": 77.56,
+   "crush_force_efficiency": 0.496,
+   "final_impactor_velocity_ms": -1.364698,
    "end_time_ms": 19.99,
    "base_force_work_ratio": 0.9938,
-   "energy_balance_error_pct": -0.205,
-   "contact_energy_ratio": 0.00465,
-   "contact_energy_max_ratio": 0.00682,
+   "energy_balance_error_pct": -0.204,
+   "contact_energy_ratio": 0.00464,
+   "contact_energy_max_ratio": 0.00679,
    "hourglass_energy_ratio": 0.00021,
    "added_mass_pct": 0.0,
    "history_complete": 1,
@@ -4790,7 +7830,7 @@
    "size": 3.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 326.6,
+   "seconds": 281.8,
    "normal_termination": true,
    "cycles": 89417,
    "energy_error_pct": -1.0,
@@ -4827,7 +7867,7 @@
    "size": 3.0,
    "mesher": "gmsh",
    "exit_code": 0,
-   "seconds": 300.4,
+   "seconds": 319.3,
    "normal_termination": true,
    "cycles": 98972,
    "energy_error_pct": -0.3,
@@ -4862,9 +7902,85 @@
   {
    "name": "beads-xy",
    "size": 3.0,
+   "mesher": "gmsh-2",
+   "exit_code": 0,
+   "seconds": 319.3,
+   "normal_termination": true,
+   "cycles": 98972,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2465.5,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9862,
+   "residual_energy_ratio": 0.0119,
+   "max_crush_mm": 56.59,
+   "crush_stroke_mm": 56.09,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 11.062,
+   "crush_complete": 1,
+   "peak_force_kN": 99.73,
+   "peak_force_raw_kN": 163.56,
+   "late_force_ratio": 0.59,
+   "mean_force_kN": 43.57,
+   "crush_force_efficiency": 0.437,
+   "final_impactor_velocity_ms": -1.09247,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.993,
+   "energy_balance_error_pct": 0.025,
+   "contact_energy_ratio": 0.00197,
+   "contact_energy_max_ratio": 0.00318,
+   "hourglass_energy_ratio": 0.00011,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0102,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "beads-xy",
+   "size": 3.0,
+   "mesher": "gmsh-3",
+   "exit_code": 0,
+   "seconds": 319.3,
+   "normal_termination": true,
+   "cycles": 98972,
+   "energy_error_pct": -0.3,
+   "absorbed_energy_J": 2465.5,
+   "initial_kinetic_energy_J": 2500.0,
+   "energy_absorption_ratio": 0.9862,
+   "residual_energy_ratio": 0.0119,
+   "max_crush_mm": 56.59,
+   "crush_stroke_mm": 56.09,
+   "contact_time_ms": 0.05,
+   "crush_stroke_tol_mm": 0.0,
+   "stop_time_ms": 11.062,
+   "crush_complete": 1,
+   "peak_force_kN": 99.73,
+   "peak_force_raw_kN": 163.56,
+   "late_force_ratio": 0.59,
+   "mean_force_kN": 43.57,
+   "crush_force_efficiency": 0.437,
+   "final_impactor_velocity_ms": -1.09247,
+   "end_time_ms": 19.99,
+   "base_force_work_ratio": 0.993,
+   "energy_balance_error_pct": 0.025,
+   "contact_energy_ratio": 0.00197,
+   "contact_energy_max_ratio": 0.00318,
+   "hourglass_energy_ratio": 0.00011,
+   "added_mass_pct": 0.0,
+   "history_complete": 1,
+   "history_dropped_rows": 0,
+   "history_max_gap_ms": 0.0102,
+   "problems": [],
+   "same_mesh_as": "gmsh"
+  },
+  {
+   "name": "beads-xy",
+   "size": 3.0,
    "mesher": "meshnavo",
    "exit_code": 0,
-   "seconds": 223.9,
+   "seconds": 265.9,
    "normal_termination": true,
    "cycles": 78101,
    "energy_error_pct": -0.4,
@@ -4909,10 +8025,19 @@
    "main_peak_force_pct": 0.0,
    "main_peak_force_kN": [
     212.4,
+    212.4,
+    212.4,
     212.4
    ],
    "peak_limited": false,
-   "curve_pct": 0.14
+   "curve_pct": 0.14,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "plain-t2.0",
@@ -4924,10 +8049,19 @@
    "main_peak_force_pct": 0.0,
    "main_peak_force_kN": [
     273.48,
+    273.48,
+    273.48,
     273.48
    ],
    "peak_limited": false,
-   "curve_pct": 0.19
+   "curve_pct": 0.19,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "rectangular",
@@ -4939,10 +8073,19 @@
    "main_peak_force_pct": -0.0,
    "main_peak_force_kN": [
     228.73,
+    228.73,
+    228.73,
     228.72
    ],
    "peak_limited": false,
-   "curve_pct": 0.06
+   "curve_pct": 0.06,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "bead-x",
@@ -4954,10 +8097,19 @@
    "main_peak_force_pct": 7.65,
    "main_peak_force_kN": [
     123.59,
+    123.59,
+    123.59,
     133.04
    ],
    "peak_limited": false,
-   "curve_pct": 7.91
+   "curve_pct": 7.91,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "bead-y-low",
@@ -4969,25 +8121,45 @@
    "main_peak_force_pct": 6.88,
    "main_peak_force_kN": [
     117.58,
+    117.58,
+    117.58,
     125.67
    ],
    "peak_limited": false,
-   "curve_pct": 11.25
+   "curve_pct": 11.25,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "bead-xy",
    "size": 5.0,
    "holdout": false,
-   "crush_pct": -1.48,
-   "mean_force_pct": 1.68,
-   "peak_force_pct": -28.08,
-   "main_peak_force_pct": 9.0,
+   "crush_pct": -1.27,
+   "mean_force_pct": 1.73,
+   "peak_force_pct": -28.28,
+   "main_peak_force_pct": 6.84,
    "main_peak_force_kN": [
-    89.78,
+    92.16,
+    90.45,
+    92.17,
     97.86
    ],
    "peak_limited": true,
-   "curve_pct": 6.34
+   "curve_pct": 5.15,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.45,
+    "mean_force_pct": 0.25,
+    "peak_force_pct": 4.37,
+    "main_peak_force_pct": 1.87
+   },
+   "limits_missed": [
+    "peak_force_pct -28.28 over 15.0"
+   ]
   },
   {
    "name": "bead-narrow",
@@ -4999,10 +8171,19 @@
    "main_peak_force_pct": 2.45,
    "main_peak_force_kN": [
     133.1,
+    133.1,
+    133.1,
     136.36
    ],
    "peak_limited": false,
-   "curve_pct": 2.97
+   "curve_pct": 2.97,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "bead-near-end",
@@ -5014,10 +8195,19 @@
    "main_peak_force_pct": 7.82,
    "main_peak_force_kN": [
     117.31,
+    117.31,
+    117.31,
     126.48
    ],
    "peak_limited": false,
-   "curve_pct": 3.84
+   "curve_pct": 3.84,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "beads-xy",
@@ -5029,25 +8219,43 @@
    "main_peak_force_pct": 10.31,
    "main_peak_force_kN": [
     102.92,
+    102.92,
+    102.92,
     113.53
    ],
    "peak_limited": false,
-   "curve_pct": 6.29
+   "curve_pct": 6.29,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "beads-asymmetric",
    "size": 5.0,
    "holdout": false,
-   "crush_pct": -1.99,
+   "crush_pct": -2.0,
    "mean_force_pct": 1.86,
    "peak_force_pct": -0.16,
    "main_peak_force_pct": -0.16,
    "main_peak_force_kN": [
     111.78,
+    111.78,
+    111.78,
     111.6
    ],
    "peak_limited": true,
-   "curve_pct": 6.89
+   "curve_pct": 6.9,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.13,
+    "mean_force_pct": 0.12,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "h1-bead-x-mid",
@@ -5059,10 +8267,19 @@
    "main_peak_force_pct": 7.34,
    "main_peak_force_kN": [
     69.7,
+    69.7,
+    69.7,
     74.81
    ],
    "peak_limited": false,
-   "curve_pct": 11.16
+   "curve_pct": 11.16,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "h2-bead-y",
@@ -5074,25 +8291,43 @@
    "main_peak_force_pct": 6.5,
    "main_peak_force_kN": [
     135.2,
+    135.2,
+    135.2,
     143.99
    ],
    "peak_limited": false,
-   "curve_pct": 9.02
+   "curve_pct": 9.02,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "h3-bead-xy-mid",
    "size": 5.0,
    "holdout": true,
-   "crush_pct": -4.68,
-   "mean_force_pct": 5.07,
-   "peak_force_pct": 11.45,
-   "main_peak_force_pct": 11.44,
+   "crush_pct": -4.41,
+   "mean_force_pct": 4.79,
+   "peak_force_pct": 12.41,
+   "main_peak_force_pct": 13.05,
    "main_peak_force_kN": [
-    115.74,
+    114.55,
+    114.4,
+    113.34,
     128.99
    ],
    "peak_limited": true,
-   "curve_pct": 12.91
+   "curve_pct": 11.5,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.5,
+    "mean_force_pct": 0.48,
+    "peak_force_pct": 0.78,
+    "main_peak_force_pct": 1.06
+   },
+   "limits_missed": []
   },
   {
    "name": "h4-beads-x-y",
@@ -5104,40 +8339,67 @@
    "main_peak_force_pct": 6.83,
    "main_peak_force_kN": [
     94.31,
+    94.31,
+    94.31,
     100.75
    ],
    "peak_limited": false,
-   "curve_pct": 13.05
+   "curve_pct": 13.05,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "h5-bead-xy-low",
    "size": 5.0,
    "holdout": true,
-   "crush_pct": -2.27,
-   "mean_force_pct": 2.29,
-   "peak_force_pct": 10.0,
-   "main_peak_force_pct": 10.01,
+   "crush_pct": -3.49,
+   "mean_force_pct": 3.49,
+   "peak_force_pct": 13.1,
+   "main_peak_force_pct": 13.58,
    "main_peak_force_kN": [
-    97.69,
+    99.25,
+    91.16,
+    93.43,
     107.46
    ],
    "peak_limited": true,
-   "curve_pct": 8.21
+   "curve_pct": 9.57,
+   "gmsh_spread_pct": {
+    "crush_pct": 1.85,
+    "mean_force_pct": 1.79,
+    "peak_force_pct": 8.51,
+    "main_peak_force_pct": 8.55
+   },
+   "limits_missed": []
   },
   {
    "name": "h6-bead-wide",
    "size": 5.0,
    "holdout": true,
-   "crush_pct": -2.55,
-   "mean_force_pct": 2.74,
-   "peak_force_pct": -2.51,
-   "main_peak_force_pct": -2.51,
+   "crush_pct": -2.5,
+   "mean_force_pct": 2.63,
+   "peak_force_pct": -2.36,
+   "main_peak_force_pct": -2.36,
    "main_peak_force_kN": [
-    132.72,
+    132.7,
+    132.42,
+    132.43,
     129.39
    ],
    "peak_limited": false,
-   "curve_pct": 3.26
+   "curve_pct": 3.21,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.73,
+    "mean_force_pct": 0.84,
+    "peak_force_pct": 0.21,
+    "main_peak_force_pct": 0.22
+   },
+   "limits_missed": []
   },
   {
    "name": "h7-three-beads",
@@ -5149,10 +8411,19 @@
    "main_peak_force_pct": 4.93,
    "main_peak_force_kN": [
     73.15,
+    73.15,
+    73.15,
     76.76
    ],
    "peak_limited": true,
-   "curve_pct": 11.47
+   "curve_pct": 11.47,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "h8-plain-large",
@@ -5164,10 +8435,19 @@
    "main_peak_force_pct": 0.0,
    "main_peak_force_kN": [
     202.92,
+    202.92,
+    202.92,
     202.92
    ],
    "peak_limited": false,
-   "curve_pct": 1.29
+   "curve_pct": 1.29,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "bead-x",
@@ -5179,25 +8459,45 @@
    "main_peak_force_pct": 1.77,
    "main_peak_force_kN": [
     114.79,
+    114.79,
+    114.79,
     116.83
    ],
    "peak_limited": false,
-   "curve_pct": 2.48
+   "curve_pct": 2.48,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   },
   {
    "name": "bead-xy",
    "size": 3.0,
    "holdout": false,
-   "crush_pct": -2.71,
+   "crush_pct": -2.68,
    "mean_force_pct": 3.2,
-   "peak_force_pct": -26.91,
+   "peak_force_pct": -27.19,
    "main_peak_force_pct": 1.8,
    "main_peak_force_kN": [
-    112.14,
+    112.16,
+    112.21,
+    112.06,
     114.16
    ],
    "peak_limited": true,
-   "curve_pct": 5.29
+   "curve_pct": 5.3,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.06,
+    "mean_force_pct": 0.05,
+    "peak_force_pct": 0.42,
+    "main_peak_force_pct": 0.13
+   },
+   "limits_missed": [
+    "peak_force_pct -27.19 over 5.0"
+   ]
   },
   {
    "name": "beads-xy",
@@ -5209,18 +8509,27 @@
    "main_peak_force_pct": 1.36,
    "main_peak_force_kN": [
     99.73,
+    99.73,
+    99.73,
     101.09
    ],
    "peak_limited": false,
-   "curve_pct": 3.88
+   "curve_pct": 3.88,
+   "gmsh_spread_pct": {
+    "crush_pct": 0.0,
+    "mean_force_pct": 0.0,
+    "peak_force_pct": 0.0,
+    "main_peak_force_pct": 0.0
+   },
+   "limits_missed": []
   }
  ],
  "rank_correlation": {
   "5": {
-   "max_crush_mm": 0.992,
-   "mean_force_kN": 0.99,
+   "max_crush_mm": 0.99,
+   "mean_force_kN": 0.988,
    "peak_force_kN": 0.989,
-   "peak_force_kN of all": 0.93
+   "peak_force_kN of all": 0.928
   }
  },
  "decisions": {
@@ -5228,6 +8537,8 @@
    "max_crush_mm": {
     "best": {
      "gmsh": "plain-t2.0",
+     "gmsh-2": "plain-t2.0",
+     "gmsh-3": "plain-t2.0",
      "meshnavo": "plain-t2.0"
     },
     "regret_pct": 0.0,
@@ -5236,6 +8547,8 @@
    "mean_force_kN": {
     "best": {
      "gmsh": "plain-t2.0",
+     "gmsh-2": "plain-t2.0",
+     "gmsh-3": "plain-t2.0",
      "meshnavo": "plain-t2.0"
     },
     "regret_pct": 0.0,
@@ -5244,6 +8557,8 @@
    "peak_force_kN": {
     "best": {
      "gmsh": "h1-bead-x-mid",
+     "gmsh-2": "h1-bead-x-mid",
+     "gmsh-3": "h1-bead-x-mid",
      "meshnavo": "h1-bead-x-mid"
     },
     "regret_pct": 0.0,
@@ -5251,6 +8566,27 @@
    },
    "pareto": {
     "gmsh": [
+     "plain-t2.0",
+     "rectangular",
+     "plain",
+     "h2-bead-y",
+     "h6-bead-wide",
+     "bead-x",
+     "bead-near-end",
+     "h4-beads-x-y",
+     "h1-bead-x-mid"
+    ],
+    "gmsh-2": [
+     "plain-t2.0",
+     "rectangular",
+     "plain",
+     "h6-bead-wide",
+     "bead-x",
+     "bead-near-end",
+     "h4-beads-x-y",
+     "h1-bead-x-mid"
+    ],
+    "gmsh-3": [
      "plain-t2.0",
      "rectangular",
      "plain",
@@ -5273,14 +8609,34 @@
      "plain-t2.0": 0.0,
      "rectangular": 0.0,
      "plain": 0.0,
+     "h2-bead-y": 0.29,
      "h6-bead-wide": 0.0,
-     "bead-x": 7.39,
+     "bead-x": 7.37,
      "bead-near-end": 1.73,
      "h4-beads-x-y": 0.0,
      "h1-bead-x-mid": 0.0
     },
     "all": {
      "gmsh": [
+      "plain-t2.0",
+      "rectangular",
+      "plain",
+      "h3-bead-xy-mid",
+      "beads-asymmetric",
+      "h5-bead-xy-low",
+      "h4-beads-x-y",
+      "h1-bead-x-mid"
+     ],
+     "gmsh-2": [
+      "plain-t2.0",
+      "rectangular",
+      "plain",
+      "h3-bead-xy-mid",
+      "beads-asymmetric",
+      "h5-bead-xy-low",
+      "h1-bead-x-mid"
+     ],
+     "gmsh-3": [
       "plain-t2.0",
       "rectangular",
       "plain",
@@ -5304,13 +8660,13 @@
     }
    },
    "constraint_flips": {
-    "n": 232,
-    "without_caution": []
+    "n": 728,
+    "decided": []
    }
   }
  },
  "source": {
-  "commit": "21f95d2",
-  "integration_run": "53001136889"
+  "commit": "44f848d",
+  "integration_run": 53053693911
  }
 }

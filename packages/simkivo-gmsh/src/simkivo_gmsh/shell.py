@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Hiroshi Tanaka
 """Gmsh meshing of shell mid-surfaces (STEP) into quad-dominant shell meshes."""
 
 from __future__ import annotations
@@ -6,8 +8,7 @@ from pathlib import Path
 
 import gmsh  # loaded before CadQuery: the other way round Gmsh 5.0.0 crashed on macOS when it read a STEP file
 import numpy as np
-
-from .shell_mesh import ShellMesh
+from simkivo_model.shell_mesh import ShellMesh
 
 
 def mesh_shell(step_path: str | Path, size: float, recombine: bool = True) -> ShellMesh:

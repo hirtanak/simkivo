@@ -10,12 +10,15 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import platform
 import sys
 from pathlib import Path
 
 from pydantic import ValidationError
 
+from . import meshers
 from .meshers import load_mesher, mesh_step_shell
 from .opencourant_deck import ImpactLoad, RunControl, write_deck
 from .openfoam_case import ExternalAeroSetup, write_case
@@ -60,8 +63,19 @@ BENCH = {"bench-beam": (bench_beam, bench_beam.BeamParams, bench_beam.BeamOption
 MOTORBIKE_PARTS = {"rider": "motorBike_rider-.*", "helmet": "motorBike_rider-(helmet|visor).*"}
 
 
+def provenance(case: Path, mesher: str | None) -> dict:
+    """What the case was built with and a hash of its files, to tell later whether another build is the
+    same. The hash leaves out the CAD file, which carries the time."""
+    names = ["simkivo-model", "cadquery", "cadquery-ocp", *(["simkivo-gmsh"] if mesher == "gmsh" else [])]
+    h = hashlib.sha256()
+    for f in sorted(p for p in case.rglob("*") if p.is_file() and p.suffix != ".step"):
+        h.update(str(f.relative_to(case)).encode() + b"\0" + f.read_bytes())
+    return {"versions": {n: meshers.installed(n) for n in names} | {"python": platform.python_version()},
+            "platform": f"{platform.system()} {platform.machine()}", "case_sha256": h.hexdigest()}
+
+
 def build_crashbox(out: Path, params: dict, size: float, load: dict, run: dict,
-                   mesher: str = "gmsh") -> dict:
+                   mesher: str = meshers.DEFAULT) -> dict:
     p = crashbox.CrashBoxParams.model_validate(params)
     out.mkdir(parents=True, exist_ok=True)
     load_mesher(mesher)  # before CadQuery, which the export loads
@@ -137,8 +151,8 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("-o", "--out", required=True)
     c.add_argument("--params", default="{}", help="JSON (or @file.json)")
     c.add_argument("--size", type=float, default=5.0, help="element size [mm]")
-    c.add_argument("--mesher", choices=("gmsh", "meshnavo"), default="gmsh",
-                   help="meshnavo needs the optional extra simkivo-model[meshnavo]")
+    c.add_argument("--mesher", choices=("meshnavo", "gmsh"), default=meshers.DEFAULT,
+                   help="gmsh needs the GPL package simkivo-gmsh")
     c.add_argument("--load", default="{}", help='JSON, e.g. {"mass_kg": 50, "velocity_ms": 10}')
     c.add_argument("--run", default="{}", help='JSON, e.g. {"end_time_ms": 20}')
     h = sub.add_parser("ahmed")
@@ -190,6 +204,7 @@ def main(argv: list[str] | None = None) -> None:
             res = build_motorbike_splash(Path(a.out), js(a.params))
     except (ValidationError, ValueError) as e:
         sys.exit(f"error: {e}")
+    res["provenance"] = provenance(Path(a.out), res.get("mesher"))
     print(json.dumps(res, indent=2, default=str))
 
 

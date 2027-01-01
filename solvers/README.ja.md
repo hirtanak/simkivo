@@ -73,3 +73,7 @@ simkivo submit dev-pbs --name motorbike --ntasks 4 --wait -- \
 ## サンプルモデルのライセンス
 
 `samples/opencourant/*` は SISW Siemens Industry Software Inc. の著作物で、**CC BY-NC 4.0（非商用利用のみ）**。
+
+## 実行スクリプトのライセンス
+
+`openfoam/` は GPL-3.0-only です（[LICENSE](openfoam/LICENSE)）。`openfoam/les/` と motorBike のスクリプトは、OpenFOAM のチュートリアルを元にしています。ほかの実行スクリプトは、Simkivo のほかの部分と同じ MIT OR Apache-2.0 です。

@@ -334,6 +334,8 @@ def kpis_command(argv: list[str]) -> int:
         if other:
             print(f"{run.id}: stored values kept, though they differ: {', '.join(other)}", file=sys.stderr)
         new = {k: v for k, v in now.items() if k not in old and v is not None}
+        if say := [w for w in now.get("_warnings", []) if w not in old.get("_warnings", [])]:
+            new["_warnings"] = [*old.get("_warnings", []), *say]
         if missing := [k for k in product.judged if now.get(k) is None]:
             unclear += 1  # its files are missing or too short; what was stored stays
             print(f"{run.id}: cannot be judged from its files: no {', '.join(missing)}", file=sys.stderr)
@@ -351,7 +353,7 @@ def kpis_command(argv: list[str]) -> int:
                     continue
                 note = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "version": version("simkivo-api"),
                         "keys": sorted(new | verdict)}
-                r.kpis = new | (r.kpis or {}) | verdict | {"_backfill": note}
+                r.kpis = (r.kpis or {}) | new | verdict | {"_backfill": note}
                 s.commit()
         done += bool(new)
         for k in new:
@@ -388,6 +390,7 @@ def autosim_command(argv: list[str]) -> int:
     e.add_argument("--seed", type=int, default=0)
     e.add_argument("--allow-mixed", action="store_true",
                    help="runs with different load cases: give the differing numbers as scalars")
+    e.add_argument("--condition", help="only the runs of one condition (id; shown when runs of different mesher versions are found)")
     sc = sub.add_parser("score", help="score predictions on an export (per design, per group)")
     sc.add_argument("--bundle", type=Path, required=True, help="an export directory")
     sc.add_argument("--split", choices=["val", "test", "val+test", "all"], default="val+test")
@@ -409,7 +412,7 @@ def autosim_command(argv: list[str]) -> int:
             ex = autosim.build(product, runs, data, studies=args.study,
                                include_unassigned=args.include_unassigned, source=args.source,
                                dedup=args.dedup, split=args.split, seed=args.seed,
-                               allow_mixed=args.allow_mixed)
+                               allow_mixed=args.allow_mixed, condition=args.condition)
         except (KeyError, ValueError) as err:
             print(f"error: {str(err).strip(chr(39))}", file=sys.stderr)
             return 2

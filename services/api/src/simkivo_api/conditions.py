@@ -4,6 +4,11 @@ A study holds designs (params), but each of its runs also has options. Where a p
 of them change the results of one and the same design (`Product.condition`: load, mesh, ...), runs
 that differ there are never mixed in a ranking, a front or a model's training data. Products
 without it, e.g. those whose options are what a study varies, are not split.
+
+The version of the mesher that made a run is part of its conditions, for every product with a mesher:
+another version makes other meshes (Gmsh 4.15.2 and 5.0.0 differ by 25 % in the peak force of one crash
+box). It is what was recorded when the case was built. A run that does not say (built before 0.9.0) has
+the version "unknown": it is compared with others of that kind only, never taken for the installed one.
 """
 
 from __future__ import annotations
@@ -12,6 +17,8 @@ import hashlib
 import json
 from collections.abc import Iterable
 from typing import Any
+
+from simkivo_model.meshers import mesher_versions
 
 from .db import Run
 from .products import PRODUCTS
@@ -33,16 +40,38 @@ def condition_key(product: str, options: dict | None) -> str:
     return json.dumps(cond(options or {}), sort_keys=True) if cond else ""
 
 
-def condition_id(product: str, options: dict | None) -> str:
-    """A short stable name of the condition (labels are for reading: they depend on the others)."""
-    return hashlib.sha256(condition_key(product, options).encode()).hexdigest()[:12]
+UNKNOWN = "unknown"
+
+
+def mesher_version(run: Run) -> str | None:
+    """The version of the mesher that made the run's mesh, UNKNOWN when it was not recorded; None: the
+    case has no mesher."""
+    mesher = PRODUCTS[run.product].mesher(run.options or {}) if run.product in PRODUCTS else None
+    if mesher is None:
+        return None
+    return ((run.build_info or {}).get("mesher_versions") or {}).get(mesher) or UNKNOWN
+
+
+def installed_version(product: str, options: dict | None) -> str | None:
+    """The version a case with these options would be meshed with here; None: the case has no mesher."""
+    mesher = PRODUCTS[product].mesher(options or {})
+    return (mesher_versions(mesher)[mesher] or UNKNOWN) if mesher else None
+
+
+def run_key(run: Run) -> str:
+    """Equal for runs whose results can be compared."""
+    return key_of(run.product, run.options, mesher_version(run))
+
+
+def key_of(product: str, options: dict | None, version: str | None) -> str:
+    return condition_key(product, options) + (f"|{version}" if version else "")
 
 
 def split(runs: Iterable[Run]) -> list[list[Run]]:
     """The runs by condition, the most frequent first (on a tie the one computed last)."""
     groups: dict[str, list[Run]] = {}
     for r in runs:
-        groups.setdefault(condition_key(r.product, r.options), []).append(r)
+        groups.setdefault(run_key(r), []).append(r)
     return sorted(groups.values(), key=lambda g: (len(g), max(r.created_at for r in g)), reverse=True)
 
 
@@ -51,12 +80,26 @@ def main_group(runs: Iterable[Run]) -> list[Run]:
     return next(iter(split(runs)), [])
 
 
+def run_condition_id(run: Run) -> str:
+    """A short stable name of a run's condition (labels are for reading: they depend on the others)."""
+    return hashlib.sha256(run_key(run).encode()).hexdigest()[:12]
+
+
+def run_labels(runs: list[Run]) -> list[str]:
+    """One text per run: what differs between their conditions, mesher versions included ("" = nothing)."""
+    names = labels(runs[0].product, [r.options for r in runs]) if runs else []
+    versions = [mesher_version(r) for r in runs]
+    by = [f"{PRODUCTS[r.product].mesher(r.options)} {v}" if v and v != UNKNOWN
+          else f"{PRODUCTS[r.product].mesher(r.options)} of unknown version" if v else "" for r, v in zip(runs, versions, strict=True)]
+    return [", ".join(filter(None, (n, b))) for n, b in zip(names, by, strict=True)] if len(set(by)) > 1 else names
+
+
 def labels(product: str, options: list[dict]) -> list[str]:
     """One text per set of options: the condition entries that differ between them ("" = none)."""
     cond = PRODUCTS[product].condition
     if not cond:
         return ["" for _ in options]
-    full = [flatten(PRODUCTS[product].options.model_validate(o or {}).model_dump()) for o in options]
+    full = [flatten(PRODUCTS[product].options.model_validate(PRODUCTS[product].stored(o)).model_dump()) for o in options]
     keys = {k for o in options for k in flatten(cond(o or {}))}
     differ = [k for k in full[0] if k in keys and len({json.dumps(f[k]) for f in full}) > 1] if full else []
     def text(v: Any) -> str:  # 5.0 -> 5, and never two values as one
@@ -70,8 +113,9 @@ def describe(runs: Iterable[Run], single: bool = False) -> list[dict]:
     groups = split(runs)
     if len(groups) < (1 if single else 2):
         return []
-    names = labels(groups[0][0].product, [g[0].options for g in groups])
-    return [{"id": condition_id(g[0].product, g[0].options), "label": n, "run_ids": [r.id for r in g]} for n, g in zip(names, groups, strict=True)]
+    names = run_labels([g[0] for g in groups])
+    return [{"id": run_condition_id(g[0]), "label": n, "mesher_version": mesher_version(g[0]),
+             "run_ids": [r.id for r in g]} for n, g in zip(names, groups, strict=True)]
 
 
 def split_params(runs: Iterable[Run], inputs: Iterable[str]) -> list[list[Run]]:

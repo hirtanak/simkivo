@@ -27,6 +27,8 @@ export class MockApi {
   chatConfig: Json = { mode: "offline", default_provider: "ollama", providers: [
     { name: "ollama", online: false, available: true, default_model: "qwen3.5:35b", models: ["qwen3.5:35b"],
       pricing_usd_per_mtok: { input: 0, output: 0 } }] };
+  /** product -> its optional meshers: why one cannot be used, null when it can */
+  meshers: Record<string, Record<string, string | null>> = {};
   maxRuns = 1000;
   servers: Json[] = [];
   /** what deleting a job directory on the cluster answers instead of 204 */
@@ -77,7 +79,7 @@ export class MockApi {
       trials_count: s.trials.length, trial_seq: Object.fromEntries(s.trials.map((t) => [t.id, t.seq])),
       budget: { max_cost_usd: 100, max_runs: max, custom: !!s.budget, runs: runs.length, spent_usd: 0,
                 committed_usd: 0, remaining_usd: 100, core_hours: done.length * 0.02 },
-      conditions: detail ? s.conditions ?? [] : undefined, unassigned_runs: 0, created_at: NOW, updated_at: NOW, owner_id: s.owner_id ?? "tester", role: s.role ?? "owner",
+      conditions: detail ? s.conditions ?? [] : undefined, cautions: detail ? s.cautions ?? {} : undefined, unassigned_runs: 0, created_at: NOW, updated_at: NOW, owner_id: s.owner_id ?? "tester", role: s.role ?? "owner",
       trials: detail ? s.trials.map((t) => ({ ...t, ...counts(runs.filter((r) => r.trial_id === t.id)) })) : undefined };
   }
 
@@ -125,7 +127,8 @@ export class MockApi {
       this.tokens.find((t) => t.id === g![1])!.revoked_at = NOW;
       return route.fulfill({ status: 204 });
     }
-    if (path === "/products") return ok(products.map((p) => ({ ...p, surface_field: p.name === "motorbike_screen" })));
+    if (path === "/products") return ok(products.map((p) => ({ ...p, surface_field: p.name === "motorbike_screen",
+      meshers: this.meshers[p.name] ?? {} })));
     if (path === "/clusters" && method === "GET") return ok([
       { name: "dev-slurm", scheduler: "slurm", provider: "onprem", description: "test", host: "127.0.0.1",
         defaults: { queue: null, walltime: "00:30:00" }, price_per_core_hour: null, max_tasks_per_node: 8 },

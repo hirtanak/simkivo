@@ -1,20 +1,20 @@
 [project]
 name = "simkivo-api"
-version = "0.8.0"
+version = "0.9.0"
 description = "Dashboard backend: runs (build -> submit -> monitor -> results), KPIs, 3D result meshes, SSE events"
 requires-python = ">=3.12"
-license = "GPL-3.0-only"
+license = "MIT OR Apache-2.0"
 authors = [{ name = "Hiroshi Tanaka" }]
 readme = "README.md"
-license-files = ["LICENSE"]
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "sqlalchemy>=2.0",
-    "simkivo-scheduler",
-    "simkivo-model",
-    "simkivo-llm",
-    "simkivo-cloud",
+    "simkivo-scheduler>=0.9.0,<0.10",
+    "simkivo-model>=0.9.0,<0.10",
+    "simkivo-llm>=0.9.0,<0.10",
+    "simkivo-cloud>=0.9.0,<0.10",
     "vtk>=9.3",
     "numpy>=1.26",
     "scipy>=1.11",  # Gaussian processes for suggested trials
@@ -24,7 +24,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Claude API for the chat assistant (SIMKIVO_LLM_MODE=online or hybrid); offline installs omit it
-online = ["simkivo-llm[anthropic,openai]"]
+online = ["simkivo-llm[anthropic,openai]>=0.9.0,<0.10"]
 
 [project.urls]
 Homepage = "https://github.com/hirtanak/simkivo"

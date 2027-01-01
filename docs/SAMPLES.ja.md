@@ -140,7 +140,7 @@ uv run python examples/p2_ahmed.py --cluster dev-pbs --angles 25 35 --iterations
 
 自分の `clusters.yaml` を使う場合は `--config PATH` を指定します。
 
-**クラッシュボックス** 60 × 60 × 200 mm、DP590 相当の鋼板、50 kg・10 m/s（2.5 kJ）：
+**クラッシュボックス** 60 × 60 × 200 mm、DP590 相当の鋼板、50 kg・10 m/s（2.5 kJ）、要素サイズ 5 mm。0.8.0 までの版（Gmsh 4.15.2）の結果です。0.9.0 からの既定の MeshNavo でも、ビードなしの管では同じ値になります。ビード付きの差は[比較](validation/0.9.0-release-qualification.md)（英語）を参照してください。Gmsh を使うには `uv sync --group gmsh` のあとで `--mesher gmsh` を付けます：
 
 | 案 | 吸収エネルギー | 圧壊量 | ピーク荷重 | 平均荷重 | CFE |
 |---|---|---|---|---|---|

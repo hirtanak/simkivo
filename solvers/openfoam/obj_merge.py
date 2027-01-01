@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Merge OBJ surfaces: drop named groups from a base OBJ and append other OBJ files.
 
     obj_merge.py BASE.obj[.gz] OUT.obj [--drop GROUP ...] [--add PART.obj ...]

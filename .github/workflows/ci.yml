@@ -6,6 +6,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:  # release.yml
 
 permissions:
   contents: read
@@ -32,21 +33,84 @@ jobs:
         with:
           enable-cache: true
       # MeshNavo has no x86_64 wheel: uv builds its source distribution with the runner's rustup
-      - name: Rust (for the optional MeshNavo)
+      - name: Rust (for MeshNavo)
         run: |
           rustup toolchain install 1.100.1 --profile minimal
           echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
       - name: Install (Python version from .python-version, exact versions from uv.lock)
-        run: uv sync --locked --group meshnavo
+        run: uv sync --locked --group gmsh
       - name: Lint
         run: uv run ruff check .
       - name: Tests
         env:
           SIMKIVO_REQUIRE_MESHNAVO: "1"  # fail instead of skipping the MeshNavo tests
-        run: uv run --group meshnavo pytest -q
+        run: uv run --group gmsh pytest -q
+
+  python-default:
+    name: Python as released (without Gmsh)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System libraries for CadQuery and VTK (none for Gmsh)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libgl1 libxrender1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Rust (for MeshNavo)
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
+      - run: uv sync --locked
+      - name: No Gmsh (GPL/AGPL)
+        run: python3 scripts/check_no_gmsh.py .venv/bin/python
+      - name: Tests (those that mesh with Gmsh are skipped, with the reason)
+        env:
+          SIMKIVO_REQUIRE_MESHNAVO: "1"
+        run: uv run --no-sync pytest -q -rs
+      - name: Start and restart, as documented
+        run: |
+          uv run --no-sync simkivo-model crashbox -o "$RUNNER_TEMP/crashbox"
+          scripts/services.sh start api
+          curl -fsS http://127.0.0.1:8000/api/health
+          scripts/services.sh restart api
+          curl -fsS http://127.0.0.1:8000/api/health
+          scripts/services.sh stop api
+          python3 scripts/check_no_gmsh.py .venv/bin/python  # still none
+
+  packages:
+    name: Packages (licenses + install from wheels)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System libraries for Gmsh and VTK
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            libglu1-mesa libgl1 libxrender1 libxcursor1 libxft2 libxinerama1 libxext6 libgomp1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Rust (for MeshNavo)
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
+      - name: Build, and check licenses and dependencies in the packages
+        run: |
+          uv build --all-packages -o dist
+          python3 scripts/check_dist.py dist
+      - name: Install from the wheels, with and without Gmsh
+        run: scripts/check_wheel_install.sh dist
 
   python-without-meshnavo:
-    name: Python without MeshNavo (default install)
+    name: Python with Gmsh only (no MeshNavo)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -62,13 +126,13 @@ jobs:
         with:
           enable-cache: true
       - name: Install
-        run: uv sync --locked
+        run: uv sync --locked --group gmsh --no-group meshnavo
       - name: MeshNavo is not installed
         run: |
-          uv run python -c "import importlib.util as u, sys; sys.exit(u.find_spec('meshnavo') is not None)"
+          uv run --no-sync python -c "import importlib.util as u, sys; sys.exit(u.find_spec('meshnavo') is not None)"
       - name: Tests of the parts that know the mesher
         run: |
-          uv run pytest -q packages/simkivo-model services/api/tests/test_result_cache.py \
+          uv run --no-sync pytest -q packages/simkivo-model services/api/tests/test_result_cache.py \
             services/api/tests/test_autosim_export.py services/api/tests/test_programs.py
 
   dashboard:

@@ -5,6 +5,7 @@ import subprocess
 
 import pytest
 from pydantic import ValidationError
+from simkivo_model.meshers import problem
 from simkivo_model.products import bench_beam, bench_channel, bench_cylinder
 
 
@@ -66,6 +67,7 @@ def test_channel_case_and_kpis(tmp_path):
         bench_channel.ChannelParams(length_m=0.1, section_1_m=0.03, section_2_m=0.2)
 
 
+@pytest.mark.skipif(problem("gmsh") is not None, reason="on request: uv sync --group gmsh")
 def test_cylinder_mesh_and_kpis(tmp_path):
     p = bench_cylinder.CylinderParams(channel_length_m=2.2, channel_height_m=0.41, diameter_m=0.1,
                                       center_x_m=0.2, center_y_m=0.2, inlet_profile="parabolic",

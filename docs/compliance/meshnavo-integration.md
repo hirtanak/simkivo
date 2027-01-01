@@ -76,6 +76,8 @@ References (checked 2026-12-31):
 
 ## 6. Planned next-release licensing alignment (separate change)
 
+*Done in 0.9.0: see [licensing-0.9.0.md](licensing-0.9.0.md). The text below is the plan as recorded for PR #64.*
+
 On 2026-12-31 the owner also stated the intention to align SimKivo licensing with MeshNavo in the next release, i.e. **MIT OR Apache-2.0** for eligible owner-controlled code. This is a forward-looking plan, not a change to the license of PR #64, a blanket relicensing of dependencies, or a declaration that a permissive-only combined Gmsh distribution is compliant.
 
 - Inventory all SimKivo packages/files, contributors, imported code, generated assets, dependency/license notices and source/build artifacts. Confirm rights for each artifact; preserve pre-existing third-party notices and previously granted GPL licenses for earlier releases.

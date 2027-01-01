@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field, model_validator
 
 if TYPE_CHECKING:
-    import cadquery as cq  # loaded where it is used: after Gmsh, see mesh.py
+    import cadquery as cq  # loaded where it is used: after Gmsh, see meshers.py
 
 # Where the stock windshield meets the fairing (from the tutorial OBJ bounds).
 BASE_X, BASE_Z = 0.05, 0.955

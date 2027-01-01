@@ -449,7 +449,7 @@ function ConstraintsLine({ study, product, onSave, canEdit }: {
       <span className="secondary">Constraints</span>
       <span className={cons.length ? undefined : "muted"}>
         {cons.length ? cons.map((c) => `${constraintText(c)} ${unit(c.kpi)}`.trim()).join(", ") : "none"}
-        {cons.length > 0 && study.feasible != null && ` · ${study.feasible} of ${study.completed} completed runs meet them`}
+        {cons.length > 0 && study.feasible != null && ` · ${study.feasible} of ${study.completed} completed runs meet them${study.undecided ? `, ${study.undecided} not decided` : ""}`}
       </span>
       {canEdit && <button className="link" onClick={() => setRows(cons.map((c) => ({ ...c, value: String(c.value) })))}>Edit</button>}
     </div>

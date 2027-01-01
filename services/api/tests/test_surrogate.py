@@ -136,7 +136,7 @@ def _doe_study(client, n=10):
         t = db.get(run["id"]).params["thickness"]
         db.update(run["id"], kpis={"crush_complete": 1,
                                    "absorbed_energy_J": 2000 + 400 * (t - 1.4),
-                                   "peak_force_kN": 150 + 300 * (t - 1.4) ** 2,
+                                   "peak_force_kN": 150 + 300 * (t - 1.4) ** 2, "late_force_ratio": 0.5,
                                    "max_crush_mm": 80 - 20 * (t - 1.4), "mean_force_kN": 30.0})
     return st["id"], runs
 
@@ -190,7 +190,7 @@ def test_surrogate_api_train_predict_screen_and_verify(make_client):
         db = client.app.state.db
         for run in t["runs"]:
             wait_state(client, run["id"], DONE)
-            db.update(run["id"], kpis={"crush_complete": 1, "absorbed_energy_J": 2100.0, "peak_force_kN": 160.0})
+            db.update(run["id"], kpis={"crush_complete": 1, "absorbed_energy_J": 2100.0, "peak_force_kN": 160.0, "late_force_ratio": 0.5})
         ver = client.get(base).json()["verification"]
         assert len(ver) == 2 and ver[0]["trial_seq"] == 2 and ver[0]["state"] == "COMPLETED"
         a = ver[0]["actual"]["absorbed_energy_J"]

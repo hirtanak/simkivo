@@ -160,6 +160,7 @@ class ProgramImport(BaseModel):
     source: str = Field("", max_length=200, description="where it comes from, e.g. the AutoSim version id")
     studies: list[str] = Field(default_factory=list, description="more studies for the training data")
     include_unassigned: bool = Field(False, description="also runs outside any study (administrators)")
+    condition: str | None = Field(None, description="only the runs of one condition (id in the study's conditions)")
     history: str = Field("csv", pattern="^(csv|series)$")
     dedup: str = Field("none", pattern="^(none|oldest)$")
     seed: int = 0
@@ -1350,14 +1351,15 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
 
     @app.get("/api/studies/{study_id}/export/autosim")
     def export_autosim(study_id: str, request: Request, user: UserDep, source: str = "csv",
-                       dedup: str = "none", seed: int = 0, allow_mixed: bool = False) -> Response:
+                       dedup: str = "none", seed: int = 0, allow_mixed: bool = False,
+                       condition: str | None = None) -> Response:
         """The study's time histories as an AutoSim problem (zip: trajectories.npz, draft.json,
         the shared scoring as metrics, simkivo_meta.json). Stratified split; recorded in the audit."""
         svc = _studies(request)
         st = _study_call(svc.get, user, study_id)
         product, runs, _ = _study_call(autosim.collect, request.app.state.db, [st.id])
         ex = _study_call(autosim.build, product, runs, request.app.state.data_dir, studies=[st.id],
-                         source=source, dedup=dedup, seed=seed, allow_mixed=allow_mixed)
+                         source=source, dedup=dedup, seed=seed, allow_mixed=allow_mixed, condition=condition)
         audit_note(request, format="autosim", runs=len(ex.manifest["runs"]), source=source,
                    dedup=dedup, excluded=len(ex.manifest["excluded"]))
         return Response(autosim.zip_bytes(ex), media_type="application/zip", headers={
@@ -1374,7 +1376,7 @@ def create_app(data_dir: Path | None = None, clusters_path: str | None = None,
         if body.include_unassigned:
             require_admin(request, user)
         p = _study_call(_studies(request).programs.import_program, user, study_id, body.name, body.code,
-                        source=body.source, studies=body.studies, include_unassigned=body.include_unassigned,
+                        source=body.source, studies=body.studies, include_unassigned=body.include_unassigned, condition=body.condition,
                         history=body.history, dedup=body.dedup, seed=body.seed,
                         split_labels=body.split_labels, scalars=body.scalars,
                         product=None if not body.include_unassigned else _studies(request).get(user, study_id).product)

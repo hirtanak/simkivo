@@ -50,6 +50,7 @@ import numpy as np
 from sqlalchemy import select
 
 from . import autosim, program_worker, scoring
+from .conditions import UNKNOWN, mesher_version
 from .db import Database, Run, TrajectoryProgram
 from .products import PRODUCTS
 
@@ -224,7 +225,8 @@ class Programs:
                        studies: list[str] | None = None, include_unassigned: bool = False,
                        product: str | None = None, history: str = "csv", dedup: str = "none",
                        split: str = "stratified", split_labels: dict[str, str] | None = None,
-                       seed: int = 0, scalars: list[str] | None = None) -> TrajectoryProgram:
+                       seed: int = 0, scalars: list[str] | None = None,
+                       condition: str | None = None) -> TrajectoryProgram:
         """Store the code and its training data; nothing of the code runs."""
         self.studies.get(user, study_id, "edit")
         train_studies = list(dict.fromkeys([study_id, *(studies or [])]))
@@ -238,7 +240,7 @@ class Programs:
                 split = f"file:{path}"
             ex = autosim.build(prod_name, runs, self.data_dir, studies=train_studies,
                                include_unassigned=include_unassigned, source=history, dedup=dedup,
-                               split=split, seed=seed)
+                               split=split, seed=seed, condition=condition)
         man = ex.manifest
         if "differs" in man["condition"]:
             raise ValueError("a program is trained on one load case; the runs differ in "
@@ -251,7 +253,7 @@ class Programs:
         check = static_check(code)
         spec = {"product": prod_name, "fields": man["fields"], "scalars": names,
                 "dt": man["grid"]["dt"], "window": man["grid"]["window"], "frames": man["grid"]["frames"],
-                "options": man["condition"]["options"],
+                "options": man["condition"]["options"], "mesher_version": man["condition"].get("mesher_version"),
                 "export": {"studies": train_studies, "include_unassigned": include_unassigned,
                            "source": history, "dedup": dedup, "split": man["split"]["method"],
                            "seed": seed, "counts": man["split"]["counts"]}}
@@ -265,6 +267,10 @@ class Programs:
             s.refresh(p)
         autosim.write(ex, self.dir / p.id / "train")
         return p
+
+    def _trained_version(self, b: autosim.Bundle) -> str | None:
+        found = {mesher_version(r) if (r := self.db.get(str(i))) else UNKNOWN for i in b.run_id}
+        return found.pop() if len(found) == 1 else "mixed"
 
     # 2. approve: fit once, evaluate ---------------------------------------------------------
 
@@ -289,6 +295,11 @@ class Programs:
                            source=p.input_spec["export"]["source"])
         if ex.manifest["condition"].get("options") != p.input_spec["options"]:
             raise ValueError("the acceptance runs have another load case than the training data")
+        # programs from before versions were told apart: what their training runs say
+        trained = p.input_spec["mesher_version"] if "mesher_version" in p.input_spec else self._trained_version(b)
+        if ex.manifest["condition"].get("mesher_version") != trained:
+            raise ValueError(f"the acceptance runs were meshed with version {ex.manifest['condition'].get('mesher_version')} "
+                             f"of the mesher, the training data with {trained}")
         autosim.write(ex, self.dir / pid / "acceptance")
         p = self._update(pid, status="fitting", fit_approved_by=admin, acceptance_studies=acceptance,
                          error=None, validation={}, scope={}, approval_sha256="")

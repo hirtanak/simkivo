@@ -146,6 +146,21 @@ def _crash_checks(head: list[str], data: np.ndarray) -> dict:
     return out
 
 
+# a force in the last fifth of the crush of this much of the peak: the last folds close just before the
+# impactor stops, and how high they drive the force depends on the mesh (by 27 % in the comparison of
+# MeshNavo and Gmsh, docs/validation/0.9.0-release-qualification.md), so either may be the peak
+LATE_FORCE_RATIO = 0.8
+
+
+def late_force(travel_mm: np.ndarray, force_kn: np.ndarray) -> float | None:
+    """Largest force from 80 % of the largest travel on, as a share of the largest force of the run."""
+    peak = float(force_kn.max())
+    end = float(travel_mm.max())
+    if not peak > 0 or not end > 0:
+        return None
+    return float(force_kn[int(np.argmax(travel_mm >= 0.8 * end)):].max()) / peak
+
+
 def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float = 0.3,
                gap_mm: float | None = None, th_dt_ms: float | None = None,
                end_time_ms: float | None = None) -> dict:
@@ -160,6 +175,8 @@ def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float
     before the impactor stops, both are the values so far.
 
     th_dt_ms and end_time_ms (what the run was asked to write) tell whether the history is complete.
+    late_force_ratio: the largest force of the last fifth of the crush (and after it) over peak_force_kN;
+    from LATE_FORCE_RATIO on the peak force depends on details of the mesh.
     crush_complete: 1 when it is and the impactor has stopped, judged on unrounded values, else 0.
     Without the start of the history the travel is not known: what follows from it is None.
     """
@@ -213,6 +230,7 @@ def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float
         "crush_complete": int(len(stopped) > 0 and history["history_complete"] == 1),
         "peak_force_kN": round(peak_kn, 2),
         "peak_force_raw_kN": round(float(raw.max()), 2),
+        "late_force_ratio": round(late, 3) if (late := late_force(travel, a["force_kN"])) is not None else None,
         "mean_force_kN": round(mean_kn, 2),
         "crush_force_efficiency": round(mean_kn / peak_kn, 3) if peak_kn else None,
         "final_impactor_velocity_ms": round(float(v[-1]), 6),
@@ -221,7 +239,7 @@ def crash_kpis(th_csv: str, mass_kg: float, velocity_ms: float, filter_ms: float
     } | _crash_checks(head, data) | history
     if v[0] < velocity_ms * (1 - 1e-9):  # it had already hit the tube at the first sample
         out |= dict.fromkeys(("max_crush_mm", "crush_stroke_mm", "crush_stroke_tol_mm", "contact_time_ms",
-                              "mean_force_kN", "crush_force_efficiency", "base_force_work_ratio"))
+                              "mean_force_kN", "late_force_ratio", "crush_force_efficiency", "base_force_work_ratio"))
     return out
 
 

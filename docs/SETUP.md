@@ -13,7 +13,7 @@ flowchart LR
   end
   subgraph server["Simkivo server"]
     W["Dashboard<br/>server.mjs (Next.js)<br/>HTTPS :8443, HTTP :8080 → HTTPS<br/>IP allowlist"]
-    A["API (FastAPI)<br/>127.0.0.1:8000<br/>SQLite, results, case builder<br/>(CadQuery, Gmsh, VTK)"]
+    A["API (FastAPI)<br/>127.0.0.1:8000<br/>SQLite, results, case builder<br/>(CadQuery, MeshNavo, VTK)"]
     W -- "/api/* (loopback)" --> A
   end
   subgraph llm["LLM host (optional)"]
@@ -45,7 +45,7 @@ Browser ──HTTPS :8443──▶ Dashboard (server.mjs) ──loopback──�
 
 What happens in a run:
 
-1. The API builds the case on the server: parametric CAD (CadQuery), meshing (Gmsh), solver input decks.
+1. The API builds the case on the server: parametric CAD (CadQuery), meshing (MeshNavo), solver input decks.
 2. It copies the case to the cluster over SSH, writes a Slurm or PBS job script and submits it.
 3. It polls the scheduler and the solver logs (live progress), then fetches the results as one archive.
 4. It computes KPIs and 3D views, and the dashboard shows them.
@@ -258,13 +258,45 @@ cp local.env.example local.env && chmod 600 local.env   # then edit (section 4)
 uv run simkivo-api user add USERNAME      # first login
 ```
 
-Optional: MeshNavo as a second mesher for the crash box (option `mesher: meshnavo`; Gmsh stays the default).
+`uv sync` builds [MeshNavo](https://github.com/hirtanak/MeshNavo), the mesher of the crash box, from source where it has no wheel: that needs Rust (checked with 1.100.1) and a C linker. There are wheels for macOS arm64 and Linux arm64 (glibc 2.28 or later), not for x86_64. What it can mesh and how its meshes differ from Gmsh's: [simkivo-model](../packages/simkivo-model/README.md#meshnavo-the-mesher-of-the-crash-box).
+
+**Gmsh is not installed.** It is GPL and, in version 5, AGPL software ([why it is left out](compliance/licensing-0.9.0.md#gmsh-is-left-out)). Only the product `bench_cylinder` and crash box runs with `mesher: gmsh` need it: all crash box runs from before 0.9.0, and so further trials under their conditions. To add it for your own use:
 
 ```bash
-uv sync --group meshnavo                   # a later `uv sync` without the group removes it again
+uv sync --group gmsh                       # a later `uv sync` without the group removes it again
 ```
 
-There are wheels for macOS arm64 and Linux arm64 (glibc 2.28 or later). On other machines, x86_64 included, uv builds it from source, which needs Rust (checked with 1.100.1) and a C linker. What it can mesh and how its meshes differ from Gmsh's: [simkivo-model](../packages/simkivo-model/README.md#meshnavo-as-the-mesher-of-the-crash-box).
+Simkivo 0.8.0 used Gmsh 4.15.2; the group installs 5.0.0, which makes other meshes of tubes with beads ([comparison](validation/0.9.0-release-qualification.md#gmsh-4152-and-500)). To repeat an earlier run exactly, use a checkout of `v0.8.0`.
+
+**From the wheels** of a release instead of a checkout (API, CLI and libraries; not the dashboard):
+
+```bash
+uv venv --python 3.12 simkivo && cd simkivo          # with the *.whl files of the release in ../dist
+uv pip install --python bin/python "simkivo-model[meshnavo] @ file://$(ls "$PWD"/../dist/simkivo_model-*.whl)" \
+  $(ls ../dist/*.whl | grep -v simkivo_model-)
+```
+
+Without the extra `meshnavo` everything works except the crash box, which says what is missing. For a machine without network or Rust, build the MeshNavo wheel once on a machine with the same platform and Python (`uv build` or `pip wheel meshnavo`) and install it with the others.
+
+**Update an installation from the wheels** (`scripts/check_upgrade.sh` does this with every release, from 0.8.0 and back):
+
+```bash
+bin/simkivo-api backup --dir ../backup                # with the API stopped; keep the old *.whl files as well
+uv pip install --python bin/python "simkivo-model[meshnavo] @ file://$(ls "$PWD"/../dist/simkivo_model-*.whl)" \
+  $(ls ../dist/*.whl | grep -v simkivo_model-)
+uv pip uninstall --python bin/python gmsh             # came with 0.8.0; an installer does not remove it by itself
+bin/simkivo-api db upgrade && bin/simkivo-api kpis backfill
+```
+
+`kpis backfill` adds what says whether a peak force of an earlier crash box run can be relied on. Until it has run, those runs are not ranked by their peak force.
+
+To go back, install the old wheels and put the backup in place of `simkivo.db`: an older version cannot read a newer database.
+
+Checked platforms: Linux x86_64 (all tests) and macOS arm64 (in daily use). Others, and an installation without network, are not tested.
+
+Runs, studies and models of 0.8.0 stay readable. They do not say which Gmsh version meshed them, so they count as "gmsh of unknown version": new runs are not ranked with them, and a model of them cannot propose or check new designs. Start a new DOE to go on with a study.
+
+Cases that need a mesher that is not installed are refused before a run is created; Simkivo never uses another mesher instead, because the meshes and so the results differ. `scripts/services.sh` starts what is installed and installs nothing. **After every update of the checkout (`git pull`), run `uv sync` (with `--group gmsh` if you added it), build the dashboard, then `scripts/services.sh restart`.**
 
 ### 6.2 A cluster to run on
 

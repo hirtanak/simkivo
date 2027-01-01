@@ -178,10 +178,11 @@ class Runner:
         self.check_ranks(cluster, ntasks)
         if walltime and not WALLTIME.match(walltime):
             raise ValueError(f"walltime {walltime!r}: use HH:MM:SS (or D-HH:MM:SS)")
+        params = p.params.model_validate(params).model_dump()
+        options = p.options.model_validate(options).model_dump()
+        p.require_mesher(options)
         run = self.db.add(Run(
-            owner_id=owner, product=product, cluster=cluster, ntasks=ntasks,
-            params=p.params.model_validate(params).model_dump(),
-            options=p.options.model_validate(options).model_dump(),
+            owner_id=owner, product=product, cluster=cluster, ntasks=ntasks, params=params, options=options,
             label=label or product, state="building", study_id=study_id, trial_id=trial_id,
             walltime=walltime or None, restart_of=restart_of, restart_mode=restart_mode,
             placement=placement))
@@ -238,7 +239,7 @@ class Runner:
             depth += 1
         label = f"{re.sub(r' · (retry|resume) \d+$', '', old.label)} · {mode} {depth}"
         if mode == "retry":
-            return self.create(old.owner_id, old.product, old.cluster, old.params, old.options,
+            return self.create(old.owner_id, old.product, old.cluster, old.params, PRODUCTS[old.product].stored(old.options),
                                old.ntasks, label, old.study_id, old.trial_id, walltime,
                                restart_of=old.id, restart_mode="retry")
         product = PRODUCTS[old.product]
@@ -296,6 +297,7 @@ class Runner:
                 await self._keep_previous_output(run, cluster)
             else:
                 inputs = self.run_dir(run_id) / "case"
+                run = await self._to_build(run_id)
                 if await self._from_cache(run_id):
                     return
                 async with self._build_slots:
@@ -334,6 +336,18 @@ class Runner:
             self._set(run_id, state="ERROR", error=f"{type(e).__name__}: {e}\n"
                       + "".join(traceback.format_exc(limit=3)))
 
+    async def _to_build(self, run_id: str) -> Run:
+        """The run whose case is built next, with its options written out as they were meant when it was
+        stored (a run queued by an earlier version may lack some). Fails when their mesher is not
+        available here: it is never replaced. A case already on its cluster does not come here."""
+        run = self.db.get(run_id)
+        product = PRODUCTS[run.product]
+        options = product.stored(run.options)
+        if options != run.options:
+            run = self._set(run_id, options=options)
+        await asyncio.to_thread(product.require_mesher, options)
+        return run
+
     async def _from_cache(self, run_id: str) -> bool:
         """Look the case up in the result cache before it is built: on a hit the run ends with the
         cached result (True). On a miss the key is kept to store the result when the run ends."""
@@ -346,7 +360,7 @@ class Runner:
         if entry is None:
             return False
         fields = await asyncio.to_thread(self.result_cache.apply, entry, self.run_dir(run_id) / "results")
-        self._set(run_id, build_info={"cache_key": key, "reused_from": entry.run_id}, **fields)
+        self._set(run_id, build_info=entry.build_info, **fields)
         log.info("run %s: result reused from run %s", run_id, entry.run_id)
         return True
 
@@ -379,12 +393,12 @@ class Runner:
             product, cluster = PRODUCTS[first.product], self.cluster(first.cluster)
 
             async def build(rid: str) -> tuple[str, Path, dict] | None:
-                run = self.db.get(rid)
                 inputs = self.run_dir(rid) / "case"
-                if await self._from_cache(rid):  # an identical case was computed before
-                    pending.remove(rid)
-                    return None
                 try:
+                    run = await self._to_build(rid)
+                    if await self._from_cache(rid):  # an identical case was computed before
+                        pending.remove(rid)
+                        return None
                     async with self._build_slots:
                         info = await self._build(product.build_args(inputs, run.params, run.options))
                 except Exception as e:  # noqa: BLE001 - one bad design does not stop the others
@@ -849,6 +863,8 @@ def _public(run: Run) -> dict:
         if v is not None and v.tzinfo is None:  # SQLite drops tzinfo; values are stored in UTC
             v = v.replace(tzinfo=UTC)
         d[k] = v.isoformat() if v else None
+    # {KPI: why it must not order designs or decide a limit}
+    d["uncertain"] = PRODUCTS[run.product].uncertain(run.kpis or {}) if run.state == "COMPLETED" and run.product in PRODUCTS else {}
     return d
 
 

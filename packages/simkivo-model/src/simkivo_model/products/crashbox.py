@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field, model_validator
 
 if TYPE_CHECKING:
-    import cadquery as cq  # loaded where it is used: after Gmsh, see mesh.py
+    import cadquery as cq  # loaded where it is used: after Gmsh, see meshers.py
 
 
 class Bead(BaseModel):

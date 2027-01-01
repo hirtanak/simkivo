@@ -1,11 +1,11 @@
 [project]
 name = "simkivo-workspace"
-version = "0.8.0"
+version = "0.9.0"
 requires-python = ">=3.12"
-license = "GPL-3.0-only"
+license = "MIT OR Apache-2.0"
 authors = [{ name = "Hiroshi Tanaka" }]
 readme = "README.md"
-license-files = ["LICENSE"]
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 description = "HPC simulation platform (monorepo workspace root; each package is published separately)"
 dependencies = []
 
@@ -16,17 +16,24 @@ Issues = "https://github.com/hirtanak/simkivo/issues"
 [tool.uv.workspace]
 members = ["packages/*", "services/*"]
 
+[tool.uv]
+default-groups = ["dev", "meshnavo"]
+
 [tool.uv.sources]
 simkivo-scheduler = { workspace = true }
 simkivo-llm = { workspace = true }
 simkivo-model = { workspace = true }
+simkivo-gmsh = { workspace = true }
 simkivo-api = { workspace = true }
 simkivo-cloud = { workspace = true }
 simkivo-bench = { workspace = true }
 
 [dependency-groups]
-# optional, not installed by default: `uv sync --group meshnavo`
+# the mesher of the crash box, installed by default
 meshnavo = ["simkivo-model[meshnavo]"]
+# meshing with Gmsh, GPL/AGPL software: never installed by default, not part of the releases;
+# `uv sync --group gmsh` (docs/SETUP.md, 6.1)
+gmsh = ["simkivo-gmsh"]
 dev = [
     "simkivo-scheduler",
     "simkivo-llm[anthropic,openai]",  # the online providers are tested here; installs leave them out

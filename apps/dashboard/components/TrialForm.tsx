@@ -17,6 +17,7 @@ interface Plan {
   options?: Record<string, unknown>;
   /** what decides which runs these compare with (load, mesh) */
   conditions?: Record<string, unknown> | null;
+  cautions?: string[];
   plan_id?: string;
 }
 
@@ -238,6 +239,7 @@ export default function TrialForm({ study, product, trials, runs, parentId, pres
               Computed with: {Object.entries(plan.conditions).map(([k, v]) => `${k} ${typeof v === "number" ? fmt(v) : String(v)}`).join(", ")}
             </span>
           )}
+          {plan.cautions?.map((c) => <span key={c} className="secondary" style={{ fontSize: 13 }}>⚠ {c}</span>)}
           {plan.spec.left_out && (
             <span className="secondary" style={{ fontSize: 13 }}>{leftOutText(plan.spec.left_out)}</span>
           )}

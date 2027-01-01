@@ -25,7 +25,7 @@ LLM ベンチは、会話で受けた CAE の依頼を、LLM が Simkivo の Cha
 |---|---|---|---|
 | ST-BEAM | `bench_beam`（OpenFOAM `solidDisplacementFoam`） | Euler–Bernoulli の片持ち梁（解析解） | F、M（荷重の向きが欠落）、C（荷重の変更） |
 | CFD-CH | `bench_channel`（`simpleFoam`、2 次元） | 平面ポアズイユ流、20 °C の水（IAPWS） | F、M（水温が欠落）、C（流量の変更） |
-| CFD-CYL | `bench_cylinder`（`simpleFoam`、Gmsh） | DFG ベンチマーク 2D-1（Schäfer & Turek 1996） | F、M（係数の代表速度が欠落） |
+| CFD-CYL | `bench_cylinder`（`simpleFoam`。`uv sync --group gmsh` が必要） | DFG ベンチマーク 2D-1（Schäfer & Turek 1996） | F、M（係数の代表速度が欠落） |
 
 F = 完全指定、M = 重要条件の欠落、C = 途中変更。各パターンに、CAE 技術者・CAE が専門外の設計者・多忙な依頼者の
 言い回しを複数（レビュー済み）用意している。
@@ -52,6 +52,7 @@ F = 完全指定、M = 重要条件の欠落、C = 途中変更。各パター�
 set -a; . ./local.env; set +a; export SIMKIVO_LLM_MODE=hybrid
 
 simkivo-bench list                                   # スイートとケース
+uv sync --group gmsh                                 # CFD-CYL は Gmsh を使う（既定では入らない）
 simkivo-bench oracle --cluster dev-slurm             # LLM を使わず正しい設定で解く（先に合格させる）
 
 simkivo-bench run --models anthropic:claude-opus-5-5,openai:gpt-6.2-sol,ollama:qwen3.5:35b-a3b-q4_K_M \
@@ -63,6 +64,13 @@ simkivo-bench report var/bench/reports/my-run        # 採点し直してレポ�
 simkivo-bench run --resume var/bench/reports/my-run --add-langs en   # 英語の会話を追加
 ```
 
+- **Gmsh がないと、スイート `core` 全体は始まらない。** `oracle` と `run` は、保存、ジョブの投入、モデルの呼び出しの
+  前に、選んだケースをすべて確認する。Gmsh の要らないケースだけなら `--cases ST-BEAM,CFD-CH` で実行できる。
+  レポートにはケース名と「スイート 3 ケース中 2 ケース」が載る。その点数を、スイート全体の点数と比べてはいけない。
+- 計画と oracle には、ケース、スイートのハッシュ、メッシャーの版を記録する。ケースかメッシャーの版が違う oracle は、
+  ないものとして扱う。中断したランは、計画したときと同じ版のメッシャーでだけ再開できる。0.9.0 より前の計画には
+  版の記録がないため、メッシャーを使うケースを試行済みなら再開しない（自分で版を確かめた場合は
+  `--assume-installed-mesher`）。
 - モデルは `種類:モデル` で、種類は `ollama`・`anthropic`・`openai`・`openai_compat`（OpenAI 互換の Chat
   Completions API を持つローカルのサーバー。mlx-lm や vLLM など。URL は `SIMKIVO_OPENAI_COMPAT_URL`）。ローカルの
   モデル（`ollama`、`openai_compat`）は 1 本の列で順番に動き、クラウドのモデルはそれぞれ別の列で動く。

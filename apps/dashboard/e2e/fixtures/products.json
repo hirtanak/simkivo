@@ -3,6 +3,14 @@
   "name": "crashbox",
   "title": "Crash box (axial impact)",
   "solver": "opencourant",
+  "screening": "For comparing designs, not for absolute values: crush, mean and peak force of one design differ by up to 10 to 15 % between two meshes (a peak force marked as not reliable by far more: 28 % was seen), and the model is not validated against tests. Check a chosen design, and one near a limit, independently.",
+  "spread": {
+   "max_crush_mm": 0.1,
+   "crush_stroke_mm": 0.1,
+   "mean_force_kN": 0.1,
+   "peak_force_kN": 0.15,
+   "crush_force_efficiency": 0.15
+  },
   "params_schema": {
    "$defs": {
     "Bead": {
@@ -148,6 +156,15 @@
      "title": "Element size (mm)",
      "type": "number"
     },
+    "mesher": {
+     "default": "meshnavo",
+     "enum": [
+      "meshnavo",
+      "gmsh"
+     ],
+     "title": "Mesher (gmsh: separate GPL package)",
+     "type": "string"
+    },
     "load": {
      "$ref": "#/$defs/ImpactLoad",
      "title": "Impact load"
@@ -170,6 +187,7 @@
    },
    "options": {
     "element_size_mm": 5.0,
+    "mesher": "meshnavo",
     "load": {
      "mass_kg": 50.0,
      "velocity_ms": 10.0,

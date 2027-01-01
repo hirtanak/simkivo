@@ -19,7 +19,7 @@ flowchart LR
   end
   subgraph server["Simkivo サーバー"]
     W["Dashboard<br/>server.mjs（Next.js）<br/>HTTPS :8443、HTTP :8080 → HTTPS<br/>接続元 IP 制限"]
-    A["API（FastAPI）<br/>127.0.0.1:8000<br/>SQLite、結果、ケース作成<br/>（CadQuery、Gmsh、VTK）"]
+    A["API（FastAPI）<br/>127.0.0.1:8000<br/>SQLite、結果、ケース作成<br/>（CadQuery、MeshNavo、VTK）"]
     W -- "/api/*（ループバック）" --> A
   end
   subgraph llm["LLM ホスト（任意）"]
@@ -51,7 +51,7 @@ flowchart LR
 
 1 件のランの流れ：
 
-1. API がサーバー上でケースを作る（CadQuery による CAD、Gmsh によるメッシュ、ソルバーの入力）。
+1. API がサーバー上でケースを作る（CadQuery による CAD、MeshNavo によるメッシュ、ソルバーの入力）。
 2. SSH でクラスタにコピーし、Slurm / PBS のジョブスクリプトを書いて投入する。
 3. スケジューラとソルバーのログを監視し（進捗のライブ表示）、終了後に結果を 1 つのアーカイブで取得する。
 4. KPI と 3D 表示を作り、Dashboard に表示する。
@@ -264,13 +264,45 @@ cp local.env.example local.env && chmod 600 local.env   # 編集する（4 章�
 uv run simkivo-api user add USERNAME      # 最初のログインを作成
 ```
 
-任意：クラッシュボックスの 2 つ目のメッシャーとして MeshNavo を使える（オプション `mesher: meshnavo`。既定は Gmsh のまま）。
+`uv sync` は、クラッシュボックスのメッシャー [MeshNavo](https://github.com/hirtanak/MeshNavo) も導入します。wheel があるのは macOS arm64 と Linux arm64（glibc 2.28 以上）だけです。x86_64 を含むほかの環境ではソースからビルドするため、Rust（1.100.1 で確認）と C のリンカーが必要です。使える形状と Gmsh のメッシュとの違いは [simkivo-model](../packages/simkivo-model/README.ja.md#クラッシュボックスのメッシャー-meshnavo) を参照してください。
+
+**Gmsh は導入しません。** Gmsh は GPL で、バージョン 5 は AGPL のソフトウェアです（[外した理由](compliance/licensing-0.9.0.md#gmsh-is-left-out)、英語）。必要になるのは、製品 `bench_cylinder` と、`mesher: gmsh` のクラッシュボックスだけです。0.9.0 より前のクラッシュボックスのランはすべて Gmsh なので、同じ条件でトライアルを追加する場合にも必要です。自分で使う場合は、次のように追加します。
 
 ```bash
-uv sync --group meshnavo                   # あとで --group なしの `uv sync` を実行すると外れる
+uv sync --group gmsh                       # あとで --group なしの `uv sync` を実行すると外れる
 ```
 
-wheel があるのは macOS arm64 と Linux arm64（glibc 2.28 以上）だけ。x86_64 を含むほかの環境では uv がソースからビルドするため、Rust（1.100.1 で確認）と C のリンカーが必要。使える形状と Gmsh のメッシュとの違いは [simkivo-model](../packages/simkivo-model/README.ja.md#クラッシュボックスを-meshnavo-でメッシュ化する) を参照。
+Simkivo 0.8.0 の Gmsh は 4.15.2 でした。このグループで入る 5.0.0 は、ビード付きの管で違うメッシュを作ります（[比較](validation/0.9.0-release-qualification.md#gmsh-4152-and-500)、英語）。以前のランを厳密に再現するには、`v0.8.0` のチェックアウトを使ってください。
+
+**リリースの wheel から導入する場合**（API、CLI、ライブラリ。Dashboard は含まれない）：
+
+```bash
+uv venv --python 3.12 simkivo && cd simkivo          # リリースの *.whl を ../dist に置いておく
+uv pip install --python bin/python "simkivo-model[meshnavo] @ file://$(ls "$PWD"/../dist/simkivo_model-*.whl)" \
+  $(ls ../dist/*.whl | grep -v simkivo_model-)
+```
+
+追加指定 `meshnavo` を付けない場合は、クラッシュボックス以外が使えます。クラッシュボックスは、何が足りないかを示して止まります。ネットワークや Rust のない機械には、同じプラットフォームと Python の機械で MeshNavo の wheel を 1 回作り（`pip wheel meshnavo`）、ほかの wheel と一緒に導入します。
+
+**wheel で導入した環境を更新する場合**（リリースごとに `scripts/check_upgrade.sh` が、0.8.0 からの更新と復元を同じ手順で確認しています）：
+
+```bash
+bin/simkivo-api backup --dir ../backup                # API を止めてから。以前の *.whl も残しておく
+uv pip install --python bin/python "simkivo-model[meshnavo] @ file://$(ls "$PWD"/../dist/simkivo_model-*.whl)" \
+  $(ls ../dist/*.whl | grep -v simkivo_model-)
+uv pip uninstall --python bin/python gmsh             # 0.8.0 が導入したもの。更新だけでは消えない
+bin/simkivo-api db upgrade && bin/simkivo-api kpis backfill
+```
+
+`kpis backfill` は、以前のクラッシュボックスのピーク荷重が信頼できるかどうかの確認項目を追加します。実行するまで、それらのランはピーク荷重では順位が付きません。
+
+元に戻すには、以前の wheel を導入し、`simkivo.db` をバックアップに置き換えます。以前の版は、新しいデータベースを読めません。
+
+確認済みの環境は、Linux x86_64（全テスト）と macOS arm64（日常の利用）です。ほかの環境と、ネットワークのない環境への導入は試していません。
+
+0.8.0 のラン、スタディ、モデルは引き続き見られます。どの版の Gmsh で作ったかの記録がないため「版不明の Gmsh」として扱います。新しいランと一緒に順位を付けることはなく、それらで学習したモデルから新しい設計を提案、検証することもできません。スタディを続けるには、新しい DOE から始めてください。
+
+導入していないメッシャーが必要なケースは、ランを作る前に断ります。メッシュが違えば結果も変わるため、別のメッシャーに自動で切り替えることはありません。`scripts/services.sh` は導入済みのものを起動するだけで、何も導入しません。**チェックアウトを更新（`git pull`）したら、毎回 `uv sync`（Gmsh を追加した場合は `--group gmsh` 付き）を実行し、Dashboard をビルドしてから `scripts/services.sh restart` を実行します。**
 
 ### 6.2 計算に使うクラスタ
 

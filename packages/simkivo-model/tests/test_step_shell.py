@@ -3,7 +3,7 @@
 # Derived from the MeshNavo integration geometry and rejection tests (originally MIT OR Apache-2.0).
 # MIT is selected for this file; see packages/simkivo-model/LICENSES/MeshNavo-MIT.txt
 # and docs/compliance/meshnavo-integration.md.
-"""The MeshNavo mesher of the crash box (optional; CI sets SIMKIVO_REQUIRE_MESHNAVO so it always runs)."""
+"""The MeshNavo mesher of the crash box (the default; CI sets SIMKIVO_REQUIRE_MESHNAVO so it always runs)."""
 
 import json
 import os
@@ -13,13 +13,17 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 from simkivo_model import meshers
-from simkivo_model.mesh import ShellMesh, mesh_shell  # Gmsh before CadQuery (see mesh.py)
 from simkivo_model.products.crashbox import Bead, CrashBoxParams, export, midsurface
+from simkivo_model.shell_mesh import ShellMesh
+
+GMSH = meshers.problem("gmsh") is None  # the GPL package simkivo-gmsh: installed only on request
+if GMSH:
+    meshers.load_mesher("gmsh")  # before CadQuery (see simkivo_model.meshers)
 
 if os.environ.get("SIMKIVO_REQUIRE_MESHNAVO"):
     import meshnavo
 else:
-    meshnavo = pytest.importorskip("meshnavo", reason="optional: uv sync --group meshnavo")
+    meshnavo = pytest.importorskip("meshnavo", reason="installed by uv sync")
 
 from simkivo_model import step_shell
 from simkivo_model.step_shell import _check_edge_incidence, read_step_shell
@@ -55,7 +59,9 @@ def test_each_edge_is_divided_by_its_length(tmp_path, params, size):
     assert (s.method, s.levels, len(s.triangles)) == ("edges", None, 0)
     q = ShellMesh(s.nodes, s.quads, s.triangles).quality()
     assert q["edge_mean"] == pytest.approx(size, rel=0.15)
-    gmsh = mesh_shell(path, size)
+    if not GMSH:
+        return
+    gmsh = meshers.mesh_step_shell(path, size, "gmsh")[0]
     assert q["edge_min"] > 0.8 * gmsh.quality()["edge_min"]  # the time step of the solver follows it
     assert q["elements"] == pytest.approx(gmsh.n_elements, rel=0.25)
     uses = edge_uses(s)
@@ -97,7 +103,9 @@ def test_mean_edge_is_the_closest_to_the_element_size(tmp_path, params, size, ha
     free = {n for e, k in uses.items() if k == 1 for n in e}
     assert set(np.round(s.nodes[np.array(sorted(free)) - 1, 2], 6)) == {0.0, 200.0}
     assert len(np.unique(np.round(s.nodes, 6), axis=0)) == len(s.nodes)
-    gmsh_elements = mesh_shell(path, size).n_elements
+    if not GMSH:
+        return
+    gmsh_elements = meshers.mesh_step_shell(path, size, "gmsh")[0].n_elements
     assert gmsh_elements / 4 < len(s.quads) + len(s.triangles) < gmsh_elements * 4
 
 

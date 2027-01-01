@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Adapted for Simkivo from the OpenFOAM tutorial incompressible/simpleFoam/motorBike
+# (GPL-3.0, OpenCFD Ltd. and the OpenFOAM authors). Modified by Hiroshi Tanaka, December 2026.
 # OpenFOAM motorBike tutorial (snappyHexMesh + simpleFoam) in the current directory.
 #   run_motorbike.sh [NPROCS] [ITERATIONS]
 # NPROCS defaults to $SIMKIVO_NPROCS; ITERATIONS defaults to 100 (tutorial: 500).

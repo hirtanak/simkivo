@@ -12,7 +12,7 @@
 
 ▶ **[v0.1.0 から v0.4.0 までの新機能（30 秒、MP4）](docs/assets/simkivo-updates-v0.4.mp4?raw=true)**：設計スタディ、Azure CycleCloud、ベイズ最適化とジョブ配列、シングルサインオンと共有、LLM ベンチ（日本語の字幕付き）。
 
-**Simkivo** は HPC シミュレーションの統合プラットフォームです。バージョンは **0.8.0** です。次のことができます。
+**Simkivo** は HPC シミュレーションの統合プラットフォームです。バージョンは **0.9.0** です。次のことができます。
 
 - 製品のパラメータから、CAD・メッシュ・ソルバーのケースを作る（クラッシュは OpenCourant、CFD は OpenFOAM）
 - SSH 経由で Slurm / PBS / Kubernetes クラスタに投入して計算する（社内、Azure CycleCloud、AWS ParallelCluster）
@@ -22,9 +22,9 @@
 
 | 分野 | 内容 |
 |---|---|
-| 製品 | JSON Schema のフォームで扱うパラメトリックモデル：クラッシュボックス、Ahmed body、motorBike のウインドスクリーン、motorBike の非定常計算、水かけ。参照解付きの検証用製品（片持ち梁、平行平板の流れ、DFG の円柱） |
-| CAD・メッシュ | CadQuery、Gmsh、snappyHexMesh。クラッシュボックスでは任意で MeshNavo も使える |
-| ソルバー | OpenCourant（OpenRadioss のコミュニティ継続版）、OpenFOAM v2606 |
+| 製品 | JSON Schema のフォームで扱うパラメトリックモデル：クラッシュボックス、Ahmed body、motorBike のウインドスクリーン、motorBike の非定常計算、水かけ。参照解付きの検証用製品（片持ち梁、平行平板の流れ、DFG の円柱）と最適化のベンチマーク（梁の断面、10 本・25 本トラス、RAE 2822 翼型） |
+| CAD・メッシュ | CadQuery、MeshNavo、snappyHexMesh。Gmsh は希望する人だけが追加する（同梱しない） |
+| ソルバー | OpenCourant（OpenRadioss のコミュニティ継続版）、OpenFOAM v2606。任意で CalculiX 2.24 と SU2 8.5.0 |
 | クラスタ | SSH 経由の Slurm / PBS / Kubernetes、接続診断、ソルバーの配置、クラウドの起動・停止、アイドル時の自動停止、コア時間と費用の表示 |
 | ターミナル | Azure CycleCloud のクラスタへのブラウザの SSH ターミナル（スケジューラノード、ランのジョブディレクトリや計算ノード）を別タブで開く。ログインごとに有効化し、すべてのセッションを記録。本人の Linux アカウント（新しい Azure のクラスタでは既定）か、クラスタの共有アカウントで開く |
 | クラウド | Azure CycleCloud のサーバーと Slurm / OpenPBS クラスタを Dashboard から作成：読み取りだけの事前チェック、承認する料金付きのプラン、専用のリソースグループ、AMD 優先の VM サイズ、Spot の計算ノード、Slurm / OpenPBS クラスタを単独でもサーバーと一緒にも作成。停止してもスケジューラのディスクは次の起動まで残し、削除で消す |
@@ -58,7 +58,8 @@
 | [`packages/simkivo-cloud`](packages/simkivo-cloud) | クラウドのプロビジョナ（Azure CycleCloud）：サーバーとクラスタの作成・削除、料金付きのプラン |
 | [`packages/simkivo-llm`](packages/simkivo-llm) | LLM プロバイダ（Ollama、Claude API、OpenAI API）、ツール呼び出しのループ |
 | [`packages/simkivo-bench`](packages/simkivo-bench) | LLM ベンチ：ケースのスイート、ハーネス、判定、レポート、CLI `simkivo-bench` |
-| [`packages/simkivo-model`](packages/simkivo-model) | 製品パラメータ → CadQuery → Gmsh / snappyHexMesh → ソルバーのケース、KPI |
+| [`packages/simkivo-model`](packages/simkivo-model) | 製品パラメータ → CadQuery → メッシュ → ソルバーのケース、KPI |
+| [`packages/simkivo-gmsh`](packages/simkivo-gmsh) | Gmsh によるメッシュ作成。GPL-3.0-only で、既定では導入せず、リリースにも含めない |
 | [`services/api`](services/api) | FastAPI のバックエンド：ランのライフサイクル、KPI、3D メッシュ、イベント配信、Chat エージェント |
 | [`apps/dashboard`](apps/dashboard) | Next.js の Dashboard |
 | [`solvers`](solvers) | クラスタで動かすソルバーのラッパー、OpenCourant のインストーラ、サンプルの取得スクリプト |
@@ -70,6 +71,8 @@
 
 ## クイックスタート（開発用）
 
+x86_64 では、`uv sync` が MeshNavo をソースからビルドするため、Rust が必要です（[docs/SETUP.ja.md 6.1](docs/SETUP.ja.md#61-サーバー)）。
+
 ```bash
 uv sync && uv run pytest
 infra/dev-cluster/setup-keys.sh && docker compose -f infra/dev-cluster/compose.yaml up -d --build
@@ -80,7 +83,7 @@ scripts/services.sh start                      # https://localhost:8443
 
 OpenCourant、TLS、実クラスタを含む完全な手順は [docs/SETUP.ja.md](docs/SETUP.ja.md) を参照してください。
 
-## 現状と既知の制限（v0.8.0）
+## 現状と既知の制限（v0.9.0）
 
 - **AutoSim の軌道プログラムは、検査はしますが隔離はしていません。** 取り込んだプログラムは、静的な検査と管理者によるコードのレビューを通ったあと、制限時間付きの別プロセスで動きます。そのプロセス自体は、ネットワークとファイルシステムに触れられます。プログラムは、採用基準に合格した設計の群でだけ有効になります。0.7.1 からは、設計の細区分（例：四面すべてのビード）も判定します。クラッシュボックスの 28 案の受入評価で承認し直すと、最初のプログラムが合格するのはビードなしの設計だけでした。四面のビードはピークが 11.8 % 外れ、残る 1 本の設計は少なすぎて判定できず、2 本の設計は不合格です（つぶれ量の最悪 43 % まで）。そのため、ビードのある設計はすべて適用範囲外と表示されます。予測には GP の値も並べて表示します（0.7.1 で入力を揃えるよう修正しました）。時刻歴を持つ製品は、今は `crashbox` だけです。
 
@@ -107,7 +110,17 @@ OpenCourant、TLS、実クラスタを含む完全な手順は [docs/SETUP.ja.md
 
 Copyright (C) 2026 Hiroshi Tanaka
 
-このプログラムはフリーソフトウェアです。Free Software Foundation が公表した GNU 一般公衆利用許諾書（GPL）バージョン 3 の条件の下で、再配布や改変ができます。有用であることを願って配布しますが、商品性や特定目的への適合性の黙示的な保証も含めて、一切の保証はありません。詳しくは [LICENSE](LICENSE)（英語の原文）を参照してください。
+Simkivo は、[MIT ライセンス](LICENSE-MIT)と [Apache License 2.0](LICENSE-APACHE) のどちらかを選んで利用できます（`MIT OR Apache-2.0`）。次の部分は例外です。
+
+| 部分 | ライセンス |
+|---|---|
+| [`packages/simkivo-gmsh`](packages/simkivo-gmsh)（Gmsh によるメッシュ作成） | GPL-3.0-only |
+| [`solvers/openfoam`](solvers/openfoam)（OpenFOAM の実行スクリプトと設定。一部は OpenFOAM のチュートリアルが元） | GPL-3.0-only |
+| `packages/simkivo-model/src/simkivo_model/step_shell.py` とそのテスト（MeshNavo のコードが元） | MIT |
+
+`uv sync` とリリースの配布物には Gmsh が入りません。バージョン 5 のバイナリは AGPL のソフトウェアで、それを含む環境の配布やネットワーク越しの提供には、このプロジェクトでは引き受けない条件が付くためです。自分で使う場合は `uv sync --group gmsh` で追加できます（[考慮点](docs/compliance/licensing-0.9.0.md#gmsh-is-left-out)、英語）。0.8.0 までの版は GPL-3.0-only で公開したもので、今後もその条件で利用できます。確認した内容は [docs/compliance/licensing-0.9.0.md](docs/compliance/licensing-0.9.0.md)（英語）にあります。
+
+特に断りがない限り、MIT OR Apache-2.0 の部分に取り込むことを意図して提出された貢献は、Apache-2.0 の定義に従い、追加の条件なしで同じデュアルライセンスになります。
 
 ## 商標とサードパーティのソフトウェア
 
@@ -116,7 +129,7 @@ Copyright (C) 2026 Hiroshi Tanaka
 - `solvers/openfoam/les/` の OpenFOAM の設定は、OpenFOAM のチュートリアル `incompressible/pisoFoam/LES/motorBike` を元にしています。motorBike の形状と、`incompressible/simpleFoam/motorBike` および `multiphase/interFoam/RAS/motorBike` のケース（定常空力と水かけの製品のひな形）は、実行時に利用者の OpenFOAM のインストールからコピーします。このリポジトリでは再配布していません。
 - ソルバーのサンプルに使う OpenCourant の QA モデルは © Siemens Industry Software Inc. で、ライセンスは CC BY-NC 4.0（非商用のみ）です。このリポジトリには含めていません。`solvers/opencourant/fetch_samples.sh` でダウンロードします。
 - OpenRadioss は各権利者の商標です。OpenCourant は OpenRadioss の独立したコミュニティ継続版です。
-- Python と JavaScript の依存パッケージには、それぞれのライセンスが適用されます（`uv.lock` と `apps/dashboard/package-lock.json` を参照）。Gmsh は GPL-2.0-or-later で、このプロジェクトのライセンスと両立します。任意で使う MeshNavo は MIT OR Apache-2.0 です。`packages/simkivo-model/src/simkivo_model/step_shell.py` は MeshNavo のプロジェクトのコードを元にしています（MIT。`packages/simkivo-model/LICENSES` を参照）。
+- Python と JavaScript の依存パッケージには、それぞれのライセンスが適用されます（`uv.lock` と `apps/dashboard/package-lock.json` を参照）。Gmsh は GPL-2.0-or-later で、5.0.0 のバイナリは全体として AGPL-3.0-or-later です。使うのは `simkivo-gmsh` だけで、どちらも既定では導入しません。MeshNavo は MIT OR Apache-2.0 です。`packages/simkivo-model/src/simkivo_model/step_shell.py` は MeshNavo のプロジェクトのコードを元にしています（MIT。`packages/simkivo-model/LICENSES` を参照）。
 
 ## 作者
 

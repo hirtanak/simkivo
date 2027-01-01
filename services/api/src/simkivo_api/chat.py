@@ -37,11 +37,22 @@ from simkivo_llm import (
     current_mode,
 )
 from simkivo_llm import create_provider as _create_provider
+from simkivo_model import meshers
 from simkivo_model.products import bench_beam, bench_channel, bench_cylinder
 
 from . import logs
-from .analysis import change_pct, feasible, pareto, rank, verdict, violations
-from .conditions import condition_key, describe, main_group
+from .analysis import (
+    cautions,
+    change_pct,
+    decide,
+    pareto,
+    qualified,
+    rank,
+    reliable,
+    verdict,
+    violations,
+)
+from .conditions import describe, main_group, run_key
 from .db import ChatSession, ChatStore, LlmUsage, Run, Study
 from .events import Broker
 from .placement import AUTO, is_auto
@@ -58,6 +69,7 @@ MCP = "mcp"  # provider of the chats that hold MCP clients' requests for approva
 MAX_LISTED_FILES = 300
 MAX_READ_BYTES = 20_000_000
 MAX_LINES = 400
+MAX_CAUTIONS = 10  # runs whose cautions get_study lists
 MAX_READ_CHARS = 16_000  # per reply: a solver log line is ~100 characters
 MAX_IMAGE_BYTES = 3_000_000
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
@@ -191,6 +203,8 @@ def _run_brief(run: Run, full: bool = False) -> dict:
          "cluster": run.cluster, "kpis": {k: v for k, v in (run.kpis or {}).items()
                                           if not isinstance(v, bool)},
          "url": f"/runs/{run.id}"}
+    if run.state == "COMPLETED" and (unsure := PRODUCTS[run.product].uncertain(run.kpis or {})):
+        d["not_reliable"] = list(unsure)
     if full:
         d |= {"params": run.params, "options": run.options, "ntasks": run.ntasks,
               "error": (run.error or "")[-600:] or None, "created_at": _public(run)["created_at"],
@@ -347,7 +361,8 @@ class Toolbox:
                 "baseline and the Pareto-optimal set for two objectives. Select runs by study (and "
                 "trial), ids or label prefix. Without sort_by, a study's objectives are used. With "
                 "constraints (the study's, or given here) only runs that satisfy them are ranked "
-                "first and form the Pareto set; the others follow with their violations. Failed runs, and "
+                "first and form the Pareto set; the others follow with their violations. rank null, feasible null "
+                "and not_reliable mean not decided: such a run is never the best design. Failed runs, and "
                 "runs whose KPIs cannot be compared (e.g. the crash was not over), are in not_ranked.",
                 _obj({"product": {"type": "string", "enum": products},
                       "study_id": {"type": "string"},
@@ -510,9 +525,15 @@ class Toolbox:
         except KeyError:
             raise ValueError(f"study {study_id!r} not found; use list_studies") from None
 
+    def _require_mesher(self, product: str, options: dict | None, base_run_id: str | None) -> None:
+        PRODUCTS[product].require_mesher(self._resolve(product, None, options, base_run_id)[1])
+
     async def get_product(self, product: str) -> dict:
         p = PRODUCTS[product]
+        missing = {m: why for m in p.meshers if (why := meshers.problem(m))}
         return {"name": p.name, "title": p.title, "solver": p.solver,
+                **({"meshers_not_installed": missing} if missing else {}),
+                **({"scope": p.screening.text} if p.screening else {}),
                 "params": _schema_summary(p.params.model_json_schema()),
                 "options": _schema_summary(p.options.model_json_schema()),
                 "kpis": [{"key": k, "unit": u, "better": b} for k, u, b in p.kpi_columns]}
@@ -601,7 +622,7 @@ class Toolbox:
             raise ValueError("runs belong to different products")
         base_out = _no_reference(base)
         out = [r.label for r in others if not comparable(r)]
-        kpis = []
+        kpis, screening = [], PRODUCTS[base.product].screening
         for key, unit, better in PRODUCTS[base.product].kpi_columns:
             b = base.kpis.get(key)
             row = {"kpi": key, "unit": unit, "better": better, "baseline": b, "designs": []}
@@ -609,8 +630,9 @@ class Toolbox:
                 v = r.kpis.get(key)
                 pct = change_pct(v, b) if not base_out and comparable(r) else None
                 pct = round(pct, 1) if pct is not None else None
+                sure = all(reliable(screening, x.kpis, [key]) for x in (base, r))
                 row["designs"].append({"run": r.label, "value": v, "change_vs_baseline_pct": pct,
-                                       "verdict": verdict(pct, better)})
+                                       "verdict": verdict(pct, better) if sure or pct is None else "not decided"})
             kpis.append(row)
         ids = [base.id, *(r.id for r in others)]
         return {"baseline": {"id": base.id, "label": base.label, "params": base.params},
@@ -620,6 +642,13 @@ class Toolbox:
                 **({"baseline_note": "no change is given, the baseline cannot be compared with: " + base_out}
                    if base_out else {}),
                 **({"not_comparable": out} if out else {}),
+                **({"conditions": [{"differs_in": c["label"], "runs": [r.label for r in (base, *others) if r.id in c["run_ids"]]}
+                                   for c in groups],
+                    "conditions_note": "computed under different conditions: differences are not only due to the designs"}
+                   if (groups := describe([base, *others])) else {}),
+                **({"scope": screening.text} if screening else {}),
+                **({"cautions": say} if (say := {r.label: c for r in (base, *others) if comparable(r) and (
+                    c := cautions(screening, r.kpis, list(PRODUCTS[base.product].better)))}) else {}),
                 "kpis": kpis, "compare_url": "/compare?ids=" + ",".join(ids)}
 
     async def check_design(self, product: str, params: dict | None = None,
@@ -655,6 +684,7 @@ class Toolbox:
                 raise ValueError(f"study {study.name!r} is a {study.product} study")
         else:
             plan_designs(self.runner.db, self.owner, product, base_run_id, designs, doe)  # fail early
+            self._require_mesher(product, options, base_run_id)
             study = self.studies.create(self.owner, label_prefix, product)
         kind, spec = ("manual", {"designs": designs}) if designs else ("doe", dict(doe or {}))
         return await self.create_trial(kind, {**spec, "base_run_id": base_run_id}, cluster,
@@ -668,7 +698,7 @@ class Toolbox:
                 continue
             d = self.studies.summary(self.owner, st)
             out.append({k: d[k] for k in ("id", "name", "product", "status", "objectives",
-                                          "constraints", "runs", "completed", "feasible", "active",
+                                          "constraints", "runs", "completed", "feasible", "undecided", "active",
                                           "trials_count", "best")}
                        | {"url": f"/studies?id={st.id}"})
         return out
@@ -679,10 +709,12 @@ class Toolbox:
         base = self.runner.db.get(st.baseline_run_id) if st.baseline_run_id else None
         return {"id": st.id, "name": st.name, "product": st.product, "status": st.status,
                 "description": st.description, "objectives": d["objectives"],
-                "constraints": d["constraints"],
+                "constraints": d["constraints"], **({"scope": d["screening"]} if d["screening"] else {}),
+                **({"cautions": say[:MAX_CAUTIONS], "runs_with_cautions": len(say)} if (say := [
+                    {"run_id": i, "cautions": c} for i, c in d["cautions"].items()]) else {}),
                 "baseline": {"id": base.id, "label": base.label} if base else None,
                 "trials_count": d["trials_count"], "runs_total": d["runs"],
-                "runs_completed": d["completed"], "runs_feasible": d["feasible"], "best": d["best"],
+                "runs_completed": d["completed"], "runs_feasible": d["feasible"], "runs_undecided": d["undecided"], "best": d["best"],
                 "budget": d["budget"],
                 "trials": [{k: t.get(k) for k in ("id", "seq", "label", "kind", "parent_trial_id",
                                                    "note", "runs", "completed", "active", "best")}
@@ -771,7 +803,7 @@ class Toolbox:
         return {"surrogate_id": sg.id, "kind": sg.kind, "screened": r["n"], "predict_ms": r["predict_ms"],
                 "objectives": r["objectives"], "accuracy": self._accuracy(sg),
                 **{k: r[k] for k in ("status", "all_checked", "study_objectives", "constraints", "feasible_designs",
-                                     "unchecked_constraints", "training_conditions", "can_check") if r.get(k) is not None and r[k] != []},
+                                     "unchecked_constraints", "training_conditions", "can_check", "cautions") if r.get(k) is not None and r[k] != []},
                 "best_designs": [{"params": d["params"],
                                   **({"feasible_p": d["feasible_p"]} if "feasible_p" in d else {}),
                                   "predicted": {k: {"mean": round(m, 6), "sd": round(s, 6)}
@@ -785,6 +817,7 @@ class Toolbox:
         st = self._study(study_id)
         sg = self._surrogate(st, surrogate_id)
         return {"surrogate_id": sg.id, "accuracy": self._accuracy(sg),
+                **({"cautions": say} if (say := self.studies.surrogates.cautions(st, sg)) else {}),
                 "predictions": self.studies.surrogates.predict(self.owner, st.id, sg.id, designs)}
 
     async def create_study(self, name: str, product: str, objectives: list[str] | None = None,
@@ -864,8 +897,7 @@ class Toolbox:
                 else next((r for r in runs if r.state == "COMPLETED" and "baseline" in r.label.lower()), None))
 
         def same_as_base(r: Run) -> bool:
-            return base is not None and comparable(base) and (condition_key(product, r.options)
-                                         == condition_key(product, base.options))
+            return base is not None and comparable(base) and run_key(r) == run_key(base)
         # a study compares only runs under the same conditions; runs named by the user are all
         # ranked, with the differences said
         designs = [r for r in cands if not base or r.id != base.id]
@@ -877,22 +909,31 @@ class Toolbox:
             other = {r.id for r in cands if r.id not in keep}
             cands = [r for r in cands if r.id not in other]
         done = [cands[i] for i in rank([r.kpis for r in cands], sort_by, better[sort_by])]
-        if cons:  # feasible designs first, each part in KPI order
-            done = ([r for r in done if feasible(r.kpis, cons)]
-                    + [r for r in done if not feasible(r.kpis, cons)])
+        # what may be ranked first, then what is not decided, then what breaks a constraint, each in KPI order
+        screening, used = PRODUCTS[product].screening, list(filter(None, (sort_by, second_objective)))
+        state = {r.id: decide(screening, r.kpis, cons) for r in done}
+        first = {done[i].id for i in qualified(screening, [r.kpis for r in done], [sort_by], cons)}
+        done.sort(key=lambda r: 0 if r.id in first else 2 if state[r.id] == "infeasible" else 1)
         base_out = _no_reference(base) if base else None
 
         def pct(r: Run, k: str):
             p = change_pct(r.kpis.get(k), base.kpis.get(k) if base else None)
             return round(p, 2) if p is not None else None
 
+        def change(r: Run, k: str) -> dict:
+            sure = all(reliable(screening, x.kpis, [k]) for x in (base, r))
+            return {"pct": (p := pct(r, k)), "verdict": verdict(p, better[k]) if sure or p is None else "not decided"}
+
         front: list[str] = []
+        raw: list[str] = []
         if second_objective:
             objs = {sort_by: better[sort_by], second_objective: better[second_objective]}
             # designs only, as on the study page: the baseline is the reference, not a candidate
-            cands = [r for r in done if (not base or r.id != base.id)
-                     and (not cons or feasible(r.kpis, cons))]
-            front = [cands[i].label for i in pareto([r.kpis for r in cands], objs)]
+            cands = [r for r in done if not base or r.id != base.id]
+            sure = [cands[i] for i in qualified(screening, [r.kpis for r in cands], used, cons)]
+            front = [sure[i].label for i in pareto([r.kpis for r in sure], objs)]
+            every = [r for r in cands if not violations(r.kpis, cons)]
+            raw = [every[i].label for i in pareto([r.kpis for r in every], objs)]
         return {
             "sort_by": sort_by, "better": better[sort_by], "baseline": base.label if base else None,
             "baseline_kpis": ({k: base.kpis.get(k) for k in filter(None, (sort_by, second_objective))}
@@ -912,15 +953,20 @@ class Toolbox:
                else {"baseline_note": "the baseline was computed under other conditions than ranked runs: "
                                  "do not compare those with it, and no change is given for them"}
                if base and done and any(not same_as_base(r) for r in done) else {}),
-            "ranking": [{"rank": i + 1, "label": r.label, "id": r.id, sort_by: r.kpis[sort_by],
+            **({"scope": screening.text} if screening else {}),
+            "ranking": [{"rank": i + 1 if r.id in first else None, "label": r.label, "id": r.id, sort_by: r.kpis[sort_by],
                          **({second_objective: r.kpis.get(second_objective)} if second_objective else {}),
                          # per objective: % change and whether that is better or worse, so the
                          # answer never has to work out the sign itself
-                         "vs_baseline": {k: {"pct": pct(r, k), "verdict": verdict(pct(r, k), better[k])}
+                         "vs_baseline": {k: change(r, k)
                                          for k in filter(None, (sort_by, second_objective))}
                          if same_as_base(r) and r.id != base.id else None,
                          "params": r.params,
-                         **({"feasible": feasible(r.kpis, cons),
+                         **({"cautions": say} if (say := cautions(screening, r.kpis, used, cons)) else {}),
+                         **({"not_reliable": bad} if (bad := [k for k in dict.fromkeys([*used, *(c["kpi"] for c in cons)])
+                                                             if not reliable(screening, r.kpis, [k])]) else {}),
+                         # None: not decided (a value near its limit, or one that depends on the mesh)
+                         **({"feasible": {"feasible": True, "infeasible": False}.get(state[r.id]),
                              "violations": [{k: v[k] for k in ("kpi", "op", "value", "actual")}
                                             for v in violations(r.kpis, cons) or []]}
                             if cons else {}),
@@ -928,7 +974,10 @@ class Toolbox:
                             if (est := _derived(product, r.params)).get("tube_mass_kg") else {})}
                         for i, r in enumerate(done[:30])],
             "pareto_optimal": front,
-            **({"constraints": cons, "feasible_runs": sum(feasible(r.kpis, cons) for r in done)}
+            **({"pareto_exploratory": raw, "pareto_exploratory_note": "also counts values and limits that are not "
+                "decided: for exploring only, never the answer"} if raw != front else {}),
+            **({"constraints": cons, "feasible_runs": list(state.values()).count("feasible"),
+                "undecided_runs": list(state.values()).count("undecided")}
                if cons else {}),
             "study_url": (f"/studies?id={study.id}" + (f"&trial={trial_id}" if trial_id else "")
                           if study else f"/study?product={product}"
@@ -986,6 +1035,7 @@ class Toolbox:
             try:
                 params, options = self._resolve(a["product"], a.get("params"), a.get("options"),
                                                 a.get("base_run_id"))
+                PRODUCTS[a["product"]].require_mesher(options)
                 cluster, placement = self._place(a, a["product"])
                 self.runner.require_cluster(self.owner, cluster)
                 self.runner.check_ranks(cluster, a.get("ntasks", 4))
@@ -1004,6 +1054,7 @@ class Toolbox:
                 if call.name == "submit_study":
                     designs = plan_designs(self.runner.db, self.owner, a["product"],
                                            a.get("base_run_id"), a.get("designs"), a.get("doe"))
+                    self._require_mesher(a["product"], a.get("options"), a.get("base_run_id"))
                     patches, study, spec = [p for p, _ in designs], None, {}
                     if a.get("study_id"):
                         study = self._study(a["study_id"])
@@ -1037,7 +1088,7 @@ class Toolbox:
                     "kind": a.get("kind") or ("manual" if a.get("designs") else "doe"),
                     "cluster": cluster, "ntasks": a.get("ntasks", 4), **_placement_note(placement),
                     "base_run": base.label if base else None,
-                    **({k: planned[k] for k in ("conditions", "plan_id")} if call.name == "create_trial" else {}),
+                    **({k: planned[k] for k in ("conditions", "plan_id", "cautions")} if call.name == "create_trial" else {}),
                     "ignored_params": spec.get("ignored_params"), "left_out": spec.get("left_out"),
                     "count": len(patches) + bool(a.get("include_baseline")),
                     "include_baseline": bool(a.get("include_baseline")),
@@ -1145,7 +1196,8 @@ How to work:
 - Limits on results the user states (e.g. "stress at most 200 MPa", "deflection within 2 mm")
   are study constraints: pass them to create_study or set_study_constraints in the KPI's unit, so
   the best design, rank_runs, the Pareto set, refine and suggest only count designs that meet
-  them. A design that breaks a constraint is never the answer, however good its objectives.
+  them. A design that breaks a constraint is never the answer, however good its objectives, and
+  neither is one that is "undecided" or "not_reliable": say that it needs an independent check.
 {DIAGNOSIS_HINT if hint else ""}- A run that failed at its wall-clock limit (failure "walltime" in get_run) can continue with
   restart_run mode resume if its product supports it, usually with a longer walltime; any other
   failed run is retried with mode retry. Explain the failure (error, failure) first.
@@ -1167,6 +1219,8 @@ How to work:
   or residual_energy_ratio (<=, the impactor's remaining kinetic energy).
   For an allowable stroke constrain crush_stroke_mm (<=, from the first contact); max_crush_mm
   also counts the initial gap.
+- Where a tool gives `cautions` or a `scope`, tell the user: a run with a caution on peak_force_kN is not
+  the best design, nor within or over a peak force limit, by that value. Say that chosen designs and those near a limit need an independent check.
 - Units: crash box geometry in mm, impact speed in m/s, mass in kg; Ahmed body geometry in mm.
 - Say when a number is an estimate (check_design) rather than a simulation result.
 - Mention dashboard links as plain paths like /runs/<id> or /compare?ids=a,b.

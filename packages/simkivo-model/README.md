@@ -2,18 +2,18 @@
 
 [日本語](README.ja.md)
 
-Turns product parameters (JSON) into case directories a solver can run: CAD (CadQuery) → mesh (Gmsh or snappyHexMesh) → solver input → KPI extraction.
+Turns product parameters (JSON) into case directories a solver can run: CAD (CadQuery) → mesh (MeshNavo, snappyHexMesh or, on request, Gmsh) → solver input → KPI extraction.
 
 | Product | CAD | Mesh | Solver | KPIs |
 |---|---|---|---|---|
-| `crashbox` square tube with beads (crush triggers) | Mid-surface loft in CadQuery | Quad shells with Gmsh (100 % quads without beads) or, optionally, MeshNavo | OpenCourant: rigid wall + moving wall (mass, initial velocity) + self-contact TYPE7, units g-mm-ms | Absorbed energy, crush, peak and mean force, CFE |
+| `crashbox` square tube with beads (crush triggers) | Mid-surface loft in CadQuery | Quad shells with MeshNavo or, on request, Gmsh | OpenCourant: rigid wall + moving wall (mass, initial velocity) + self-contact TYPE7, units g-mm-ms | Absorbed energy, crush, peak and mean force, CFE |
 | `ahmed` Ahmed body | CadQuery, variable slant angle | snappyHexMesh on the cluster | OpenFOAM simpleFoam, k-ω SST, moving ground | Cd, Cl (mean and spread of the last 50 iterations) |
 | `motorbike-screen` windscreen on the tutorial motorBike | CadQuery screen (length, rake, width) replacing the tutorial's | snappyHexMesh | simpleFoam, forces per part (screen, rider, helmet) | Cd, Cl, part Cd |
 | `motorbike-les` transient motorBike | Tutorial geometry | snappyHexMesh, 806k cells | pimpleFoam DDES, adaptive time step | Mean and RMS Cd, Cl, dominant lift frequency, Strouhal number |
 | `motorbike-splash` water dumped on the motorBike | Tutorial geometry | Dynamic interface refinement | interFoam (VOF) | Peak downward load, time of peak, impulse |
 | `bench-beam` cantilever with an end load (LLM bench) | Block, plane stress | blockMesh, 20 cells through the depth | solidDisplacementFoam, stops on the residual; parallel on real clusters (at least 1000 cells per rank), 1 rank in the dev containers; reactions from equilibrium | Tip deflection, reaction, root moment |
 | `bench-channel` laminar flow between parallel plates (LLM bench) | 2D channel | blockMesh | simpleFoam (laminar) | Pressure drop between two sections, flow balance |
-| `bench-cylinder` 2D laminar flow past a cylinder (LLM bench, DFG 2D-1) | Channel with a cylinder | Gmsh, boundary-layer quads, extruded one cell, gmshToFoam | simpleFoam (laminar), parabolic inlet | Cd, Cl (chosen reference velocity and length), force per depth, front-rear pressure difference |
+| `bench-cylinder` 2D laminar flow past a cylinder (LLM bench, DFG 2D-1) | Channel with a cylinder | Gmsh (on request), boundary-layer quads, extruded one cell, gmshToFoam | simpleFoam (laminar), parabolic inlet | Cd, Cl (chosen reference velocity and length), force per depth, front-rear pressure difference |
 
 ```bash
 simkivo-model schema crashbox                 # JSON Schema of the parameters (UI forms, LLM tools)
@@ -24,9 +24,9 @@ simkivo-model motorbike-screen -o runs/s1 --params '{"length": 0.2, "rake_deg": 
 
 Each command writes the case and prints JSON with the solver command to run on the cluster. Reference results and how to reproduce every sample are in [docs/SAMPLES.md](../../docs/SAMPLES.md).
 
-## MeshNavo as the mesher of the crash box
+## MeshNavo, the mesher of the crash box
 
-`simkivo-model crashbox --mesher meshnavo` (option `mesher: meshnavo` of the product) meshes with [MeshNavo](https://github.com/hirtanak/MeshNavo) 0.5 instead of Gmsh, the default. Install it with `uv sync --group meshnavo` or `simkivo-model[meshnavo]`; without a wheel for your machine (x86_64, for example) this builds it from source and needs Rust.
+`simkivo-model crashbox` meshes with [MeshNavo](https://github.com/hirtanak/MeshNavo) 0.5, installed by `uv sync` or `simkivo-model[meshnavo]`. Without a wheel for your machine (x86_64, for example) this builds it from source and needs Rust. `--mesher gmsh` (option `mesher: gmsh` of the product) uses Gmsh, the only mesher up to 0.8.0. It is in the GPL-3.0 package [simkivo-gmsh](../simkivo-gmsh), which you add on purpose: `uv sync --group gmsh`.
 
 - **Geometry**: one connected STEP shell of flat faces without holes, bounded by straight edges. Curved faces or edges, holes, separate shells and gaps are refused with an error.
 - **Element size**: `--size` is the mean element edge to come close to. When every face of the shell has four sides (convex), each edge gets the number of elements that fits its length; opposite edges of a face get the same number, so neighbouring faces share their nodes and the mesh is all quads. Simkivo makes this grid from blocks meshed by MeshNavo.
@@ -58,7 +58,9 @@ On the plain tube both meshers make the same 5 mm grid. The absorbed energy says
 | 3 | 37.86 / 37.46 (−1.1 %) | 114.8 / 116.8 (+1.8 %) | 65.2 / 65.8 (+0.9 %) | 66 / 69 s |
 | 2 | 39.41 / 39.34 (−0.2 %) | 110.5 / 110.5 (0.0 %) | 62.8 / 62.9 (+0.2 %) | 218 / 254 s |
 
-The values themselves have not converged at 2 mm: from 3 to 2 mm the crush still grows by 4 to 5 %. With either mesher, the default 5 mm gives 15 to 18 % less crush and 17 to 22 % more mean force than 2 mm. Use 5 mm results to compare designs with care, not as absolute values, and do not mix the two meshers or element sizes in one study. Other beads, sizes and loads were not checked, nor was any result compared with a test. Treat MeshNavo as experimental.
+The values themselves have not converged at 2 mm: from 3 to 2 mm the crush still grows by 4 to 5 %. With either mesher, the default 5 mm gives 15 to 18 % less crush and 17 to 22 % more mean force than 2 mm. Use 5 mm results to compare designs with care, not as absolute values, and do not mix the two meshers or element sizes in one study. No result was compared with a test.
+
+**What it is good for.** Eighteen designs (no bead to three, on two or four walls, narrow, near the end) were solved with both meshers, and the comparison runs before every release: [qualification](../../docs/validation/0.9.0-release-qualification.md). At 5 mm, crush differs by up to 7 %, mean force by up to 8 % and peak force by up to 10.4 %, apart from the peak forces described next, and both choose nearly the same designs. Use MeshNavo at 5 mm to compare designs (screening), and check the finalists independently. With beads on all four walls the peak can come at the very end of the crush, when the last folds close; that value depends on the mesh, with either mesher (113 to 166 kN for one design), and smaller elements do not settle it. The KPI `late_force_ratio` tells: from 0.8 on, Simkivo marks the peak force as not reliable, in the run, studies, chat and MCP. Other loads and materials were not checked.
 
 ### Crash box KPIs
 

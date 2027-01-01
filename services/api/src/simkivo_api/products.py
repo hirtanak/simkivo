@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 from pydantic import BaseModel, Field, model_validator
-from simkivo_model import kpi
+from simkivo_model import kpi, meshers
 from simkivo_model.meshers import Mesher
 from simkivo_model.opencourant_deck import ImpactLoad, Material, RunControl
 from simkivo_model.products import (
@@ -35,7 +35,7 @@ from . import results
 
 class CrashOptions(BaseModel):
     element_size_mm: float = Field(5.0, gt=0.5, le=20, title="Element size (mm)")
-    mesher: Mesher = Field("gmsh", title="Mesher (meshnavo: optional package)")
+    mesher: Mesher = Field(meshers.DEFAULT, title="Mesher (gmsh: separate GPL package)")
     load: ImpactLoad = Field(default_factory=ImpactLoad, title="Impact load")
     run: RunControl = Field(default_factory=RunControl, title="Run control")
 
@@ -76,6 +76,17 @@ class Trajectory:
     sample: Callable[[np.random.Generator, dict[str, np.ndarray]], dict] | None = None
 
 
+@dataclass(frozen=True)
+class Screening:
+    """A product whose results compare designs but are no predictions: what to say wherever designs are
+    chosen by them (analysis.cautions)."""
+    text: str
+    # KPI -> share of its value that another mesh of the same design can change (from the comparison of
+    # the meshers, scripts/qualify_meshnavo.py, which fails when a decision changes without a caution)
+    spread: dict[str, float]
+    unsure: Callable[[dict], dict[str, str]]  # KPIs of a run -> {KPI not to be relied on: why}
+
+
 @dataclass
 class Product:
     name: str
@@ -106,6 +117,8 @@ class Product:
     # options -> what runs must share for their KPIs to be compared or learnt from together (load,
     # mesh, solver run); None: options are not told apart (e.g. a study varies them)
     condition: Callable[[dict], dict] | None = None
+    # set when the KPIs are good for comparing designs only
+    screening: Screening | None = None
     # 3D views for the viewer: (results dir, options) -> {view name: mesh json}
     meshes: Callable[[Path, dict], dict[str, dict]] | None = None
     # the full-resolution surface field kept for field surrogates (results/field.npz):
@@ -124,19 +137,47 @@ class Product:
     resumable: bool = False
     # time histories for trajectory models (the AutoSim export); None = not offered
     trajectory: Trajectory | None = None
+    # the optional meshers it can use; more than one: the option `mesher` chooses
+    meshers: tuple[str, ...] = ()
+    # what stored options without an entry meant when they were written: later defaults differ
+    legacy_options: dict | None = None
+
+    def stored(self, options: dict | None) -> dict:
+        """Options of an earlier run (cache, export), completed as they were meant."""
+        return {**(self.legacy_options or {}), **(options or {})}
+
+    def mesher(self, options: dict) -> str | None:
+        """The optional mesher a case with these (complete or stored) options uses."""
+        return self.stored(options).get("mesher", self.meshers[0]) if self.meshers else None
+
+    def require_mesher(self, options: dict) -> None:
+        """ValueError when this installation lacks the case's mesher. Never replaced by another one:
+        the meshes, and so the results, differ."""
+        mesher = self.mesher(options)
+        if mesher and (why := meshers.problem(mesher)):
+            raise meshers.MesherUnavailable(why)
 
     def describe(self) -> dict[str, Any]:
         return {
             "name": self.name, "title": self.title, "solver": self.solver,
+            # optional meshers: name -> why it cannot be used here, None when it can
+            "meshers": {m: meshers.problem(m) for m in self.meshers},
             "params_schema": self.params.model_json_schema(),
             "options_schema": self.options.model_json_schema(),
             "defaults": {"params": self.params().model_dump(), "options": self.options().model_dump()},
             "kpi_columns": [{"key": k, "unit": u, "better": b} for k, u, b in self.kpi_columns],
             "checks": [{"key": k, "unit": u} for k, u in self.checks],
             "objectives": self.objectives, "valid_when": self.valid_when, "walltime": self.walltime, "resumable": self.resumable,
+            "screening": self.screening and self.screening.text,
+            # KPI -> share of a limit within which the KPI does not decide it (analysis.decide)
+            "spread": self.screening.spread if self.screening else {},
             "surface_field": self.field is not None and self.field_parts is not None,
             "trajectory": self.trajectory is not None and self.trajectory.initial is not None,
         }
+
+    def uncertain(self, kpis: dict) -> dict[str, str]:
+        """The KPIs of a run that order no designs and decide no limit, and why (analysis.reliable)."""
+        return self.screening.unsure(kpis) if self.screening else {}
 
     @property
     def better(self) -> dict[str, str]:
@@ -163,7 +204,35 @@ def _crash_kpis(res: Path, options: dict, params: dict | None = None) -> dict:
     if th:
         out |= kpi.crash_kpis(th, o.load.mass_kg, o.load.velocity_ms, gap_mm=o.load.gap_mm,
                                th_dt_ms=o.run.th_dt_ms, end_time_ms=o.run.end_time_ms)
+        if why := _crash_unsure(out).get("peak_force_kN"):
+            out["_warnings"] = [*out.get("_warnings", []), why]
     return out
+
+
+def _crash_unsure(kpis: dict) -> dict[str, str]:
+    """The KPIs of a run that depend on details of its mesh, and why."""
+    if not isinstance(kpis.get("peak_force_kN"), (int, float)):
+        return {}
+    late = kpis.get("late_force_ratio")
+    if late is None:
+        why = ("peak_force_kN is not judged: this run is from before late_force_ratio "
+               "(`simkivo-api kpis backfill` adds it)")
+    elif late >= kpi.LATE_FORCE_RATIO:
+        why = (f"peak_force_kN is not reliable for this design: in the last fifth of the crush the force reaches {late:.0%} of it, "
+               "and that depends on the mesh (two meshers differed by 27 % at 5 and at 3 mm; smaller elements do not "
+               "settle it). Do not rank the design or decide a limit by it")
+    else:
+        return {}
+    return {"peak_force_kN": why, "crush_force_efficiency": why.replace("peak_force_kN", "crush_force_efficiency", 1)}
+
+
+_CRASH_SCREENING = Screening(
+    "For comparing designs, not for absolute values: crush, mean and peak force of one design differ by up to "
+    "10 to 15 % between two meshes (a peak force marked as not reliable by far more: 28 % was seen), and the model is not validated against tests. Check a chosen design, and one "
+    "near a limit, independently.",
+    spread={"max_crush_mm": 0.10, "crush_stroke_mm": 0.10, "mean_force_kN": 0.10, "peak_force_kN": 0.15,
+            "crush_force_efficiency": 0.15},
+    unsure=_crash_unsure)
 
 
 def _crash_series(res: Path, options: dict) -> dict:
@@ -217,10 +286,13 @@ def _crash_sample(rng: np.random.Generator, train: dict[str, np.ndarray]) -> dic
             continue
 
 
+# runs, exports and programs from before the choice of mesher have no entry: they used Gmsh
+_LEGACY_CRASH = {"mesher": "gmsh"}
+
+
 def _crash_condition(options: dict) -> dict:
-    o = CrashOptions.model_validate(options).model_dump()
+    o = CrashOptions.model_validate({**_LEGACY_CRASH, **options}).model_dump()
     o["run"].pop("anim_frames", None)  # animation output only
-    # runs, exports and programs from before the choice of mesher have no entry: they used Gmsh
     if o["mesher"] == "gmsh":
         del o["mesher"]
     return o
@@ -232,7 +304,7 @@ def _speed_condition(options: dict) -> dict:
 
 
 def _crash_problem(options: dict) -> str:
-    o, m = CrashOptions.model_validate(options), Material()
+    o, m = CrashOptions.model_validate({**_LEGACY_CRASH, **options}), Material()
     ke = 0.5 * o.load.mass_kg * o.load.velocity_ms**2
     by = "" if o.mesher == "gmsh" else " (mean edge length, meshed with MeshNavo)"
     return (
@@ -616,6 +688,7 @@ PRODUCTS: dict[str, Product] = {
     "crashbox": Product(
         name="crashbox", title="Crash box (axial impact)", solver="opencourant",
         params=CrashBoxParams, options=CrashOptions, build_args=_crash_build, meshes=_crash_meshes,
+        meshers=("meshnavo", "gmsh"), legacy_options=_LEGACY_CRASH,
         results=["CRASHBOXT01.csv", "CRASHBOX_0000.out", "CRASHBOX_0001.out",
                  "CRASHBOXA[0-9][0-9][0-9].vtk", "job*.out"],
         kpis=_crash_kpis, series=_crash_series,
@@ -640,7 +713,7 @@ PRODUCTS: dict[str, Product] = {
         checks=[("energy_error_pct", "%"), ("energy_balance_error_pct", "%"), ("hourglass_energy_ratio", ""),
                 ("contact_energy_ratio", ""), ("contact_energy_max_ratio", ""), ("added_mass_pct", "%"),
                 ("base_force_work_ratio", ""),
-                ("peak_force_raw_kN", "kN"), ("contact_time_ms", "ms"), ("stop_time_ms", "ms"),
+                ("peak_force_raw_kN", "kN"), ("late_force_ratio", ""), ("contact_time_ms", "ms"), ("stop_time_ms", "ms"),
                 ("crush_stroke_tol_mm", "mm"), ("history_complete", ""), ("history_max_gap_ms", "ms"),
                 ("history_dropped_rows", "")],
         objectives=["max_crush_mm", "peak_force_kN"],
@@ -650,7 +723,7 @@ PRODUCTS: dict[str, Product] = {
         # Nor can a run be compared whose time history has holes. Both are in crush_complete (kpi.py)
         valid_when=[{"kpi": "crush_complete", "op": ">=", "value": 1}],
         judged=("crush_complete", "history_complete"),
-        condition=_crash_condition,
+        condition=_crash_condition, screening=_CRASH_SCREENING,
     ),
     "ahmed": Product(
         name="ahmed", title="Ahmed body (external aero)", solver="openfoam",
@@ -768,7 +841,7 @@ PRODUCTS: dict[str, Product] = {
     "bench_cylinder": Product(
         name="bench_cylinder", title="2D laminar flow past a cylinder in a channel", solver="openfoam",
         params=bench_cylinder.CylinderParams, options=bench_cylinder.CylinderOptions,
-        build_args=_bench_build("bench-cylinder"),
+        build_args=_bench_build("bench-cylinder"), meshers=("gmsh",),
         results=list(_CYL.values()) + ["log.checkMesh", "job*.out"],
         kpis=_cylinder_kpis, series=_cylinder_series,
         kpi_columns=[("Cd", "", "lower"), ("Cl", "", "none"), ("dp_front_rear_pa", "Pa", "none"),

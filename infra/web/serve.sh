@@ -17,7 +17,7 @@ running() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 start() {
   [ -f "$VAR/tls/server.crt" ] || "$ROOT/infra/web/gen-tls.sh" "$VAR/tls"
   if running "$VAR/api.pid"; then echo "api already running"; else
-    (cd "$ROOT" && nohup uv run simkivo-api >> "$VAR/api.log" 2>&1 & echo $! > "$VAR/api.pid")
+    (cd "$ROOT" && nohup uv run --no-sync simkivo-api >> "$VAR/api.log" 2>&1 & echo $! > "$VAR/api.pid")
     echo "api started (log $VAR/api.log)"
   fi
   if running "$VAR/web.pid"; then echo "web already running"; else

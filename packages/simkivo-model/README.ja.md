@@ -2,18 +2,18 @@
 
 [English](README.md)
 
-製品パラメータ（JSON）から、ソルバーに渡せるケースディレクトリを作る。CAD（CadQuery）→ メッシュ（Gmsh / snappyHexMesh）→ 入力デッキ → KPI 抽出。
+製品パラメータ（JSON）から、ソルバーに渡せるケースディレクトリを作る。CAD（CadQuery）→ メッシュ（MeshNavo / snappyHexMesh、希望すれば Gmsh）→ 入力デッキ → KPI 抽出。
 
 | 製品 | CAD | メッシュ | ソルバー | KPI |
 |---|---|---|---|---|
-| `crashbox` 角管＋ビード（クラッシュトリガー） | CadQuery で中立面をロフト（ルールド面） | Gmsh で四角形シェル（ビード無しは 100% 四角形）。任意で MeshNavo も使える | OpenCourant：固定壁＋移動壁（質量・初速度）＋自己接触 TYPE7。単位は g-mm-ms | 吸収エネルギー、圧壊量、ピーク荷重、平均荷重、CFE（平均荷重 / ピーク荷重） |
+| `crashbox` 角管＋ビード（クラッシュトリガー） | CadQuery で中立面をロフト（ルールド面） | MeshNavo で四角形シェル。希望すれば Gmsh も使える | OpenCourant：固定壁＋移動壁（質量・初速度）＋自己接触 TYPE7。単位は g-mm-ms | 吸収エネルギー、圧壊量、ピーク荷重、平均荷重、CFE（平均荷重 / ピーク荷重） |
 | `ahmed` Ahmed body | CadQuery（前端 R100、スラント角を可変） | クラスタ側の snappyHexMesh（motorBike チュートリアルの設定を流用） | OpenFOAM simpleFoam、kOmegaSST、移動地面 | Cd、Cl（最後の50反復の平均と標準偏差） |
 | `motorbike-screen` チュートリアルの motorBike のウインドスクリーン | CadQuery のスクリーン（長さ・傾斜角・幅）で元のものを置き換え | snappyHexMesh | simpleFoam、部品ごとの力（スクリーン・ライダー・ヘルメット） | Cd、Cl、部品ごとの Cd |
 | `motorbike-les` motorBike の非定常計算 | チュートリアルの形状 | snappyHexMesh、81 万セル | pimpleFoam の DDES、可変時間刻み | 平均・RMS の Cd、Cl、揚力の卓越周波数、ストローハル数 |
 | `motorbike-splash` motorBike に水をかける | チュートリアルの形状 | 水面に合わせた動的細分化 | interFoam（VOF） | 下向き荷重のピーク、その時刻、力積 |
 | `bench-beam` 先端荷重の片持ち梁（LLM ベンチ） | 直方体、平面応力 | blockMesh、深さ方向 20 セル | solidDisplacementFoam、残差で停止。実クラスタでは並列（1 ランクあたり 1000 セル以上）、開発用コンテナでは 1 ランク。反力はつり合いから | 先端変位、反力、根元のモーメント |
 | `bench-channel` 平行平板間の層流（LLM ベンチ） | 2 次元の流路 | blockMesh | simpleFoam（層流） | 2 断面間の圧力損失、流量の収支 |
-| `bench-cylinder` 円柱まわりの 2 次元層流（LLM ベンチ、DFG 2D-1） | 円柱のある流路 | Gmsh、境界層の四角形、1 セル押し出し、gmshToFoam | simpleFoam（層流）、放物線の入口 | Cd、Cl（代表速度・長さを指定）、奥行きあたりの力、前後の圧力差 |
+| `bench-cylinder` 円柱まわりの 2 次元層流（LLM ベンチ、DFG 2D-1） | 円柱のある流路 | Gmsh（別途追加）、境界層の四角形、1 セル押し出し、gmshToFoam | simpleFoam（層流）、放物線の入口 | Cd、Cl（代表速度・長さを指定）、奥行きあたりの力、前後の圧力差 |
 
 ```bash
 simkivo-model schema crashbox                          # LLM ツールや UI フォーム向けの JSON Schema
@@ -23,9 +23,9 @@ uv run python examples/p2_crashbox.py --cluster dev-slurm   # 3 案を構築 →
 uv run python examples/p2_ahmed.py --cluster dev-pbs --angles 25 35
 ```
 
-## クラッシュボックスを MeshNavo でメッシュ化する
+## クラッシュボックスのメッシャー MeshNavo
 
-`simkivo-model crashbox --mesher meshnavo`（製品のオプションでは `mesher: meshnavo`）を指定すると、既定の Gmsh の代わりに [MeshNavo](https://github.com/hirtanak/MeshNavo) 0.5 でメッシュを作る。`uv sync --group meshnavo` か `simkivo-model[meshnavo]` で導入する。wheel がない環境（x86_64 など）ではソースからビルドされるため、Rust が必要。
+`simkivo-model crashbox` は [MeshNavo](https://github.com/hirtanak/MeshNavo) 0.5 でメッシュを作る。`uv sync` か `simkivo-model[meshnavo]` で導入される。wheel がない環境（x86_64 など）ではソースからビルドされるため、Rust が必要。`--mesher gmsh`（製品のオプションでは `mesher: gmsh`）を指定すると、0.8.0 までの唯一のメッシャーだった Gmsh を使う。GPL-3.0 の別パッケージ [simkivo-gmsh](../simkivo-gmsh) にあり、使う人だけが `uv sync --group gmsh` で追加する。
 
 - **使える形状**：穴のない平面と直線の辺でできた、つながった 1 つの STEP シェル。曲面、曲線の辺、穴、分かれたシェル、すき間はエラーになる。
 - **要素サイズ**：`--size` は平均辺長の目標値。すべての面が凸の四辺形なら、辺ごとに長さに合った分割数を決める。面の向かい合う辺は同じ分割数になるため、隣り合う面の節点が一致し、要素はすべて四角形になる。この格子は、MeshNavo で作ったブロックを Simkivo が並べて作る。
@@ -57,7 +57,9 @@ uv run python examples/p2_ahmed.py --cluster dev-pbs --angles 25 35
 | 3 | 37.86 / 37.46 (−1.1 %) | 114.8 / 116.8 (+1.8 %) | 65.2 / 65.8 (+0.9 %) | 66 / 69 s |
 | 2 | 39.41 / 39.34 (−0.2 %) | 110.5 / 110.5 (0.0 %) | 62.8 / 62.9 (+0.2 %) | 218 / 254 s |
 
-値そのものは 2 mm でも収束しておらず、3 mm から 2 mm にすると圧壊量が 4〜5 % 増える。既定の 5 mm では、どちらのメッシャーでも 2 mm より圧壊量が 15〜18 % 小さく、平均荷重が 17〜22 % 高い。5 mm の結果は絶対値として使わず、案の比較に使うときも注意する。メッシャーや要素サイズを 1 つのスタディに混ぜない。ほかのビード、寸法、荷重では確かめておらず、実験とも比べていない。MeshNavo は実験用として扱う。
+値そのものは 2 mm でも収束しておらず、3 mm から 2 mm にすると圧壊量が 4〜5 % 増える。既定の 5 mm では、どちらのメッシャーでも 2 mm より圧壊量が 15〜18 % 小さく、平均荷重が 17〜22 % 高い。5 mm の結果は絶対値として使わず、案の比較に使うときも注意する。メッシャーや要素サイズを 1 つのスタディに混ぜない。実験とは比べていない。
+
+**使える範囲**：18 設計（ビードなし〜3 本、2 面または 4 面、幅の狭いもの、端の近く）を両方のメッシャーで解いて比べた。この比較はリリースのたびに行う（[検証記録](../../docs/validation/0.9.0-release-qualification.md)、英語）。5 mm での差は、次に述べる場合を除いて、圧壊量が 7 % 以内、平均荷重が 8 % 以内、ピーク荷重が 10.4 % 以内で、選ばれる設計もほぼ同じ。5 mm の MeshNavo は設計どうしの比較（絞り込み）に使い、残った案は別の方法で確かめる。4 面すべてにビードがあると、最後の折り目が閉じる圧壊の終わりにピークが出ることがある。その値はどちらのメッシャーでもメッシュに左右される（同じ設計で 113〜166 kN）。要素を小さくしても決まらない。KPI `late_force_ratio` が 0.8 以上のとき、Simkivo はラン、スタディ、チャット、MCP で、ピーク荷重を信頼できないと表示する。ほかの荷重条件と材料では確かめていない。
 
 ## 検証結果（2026-12-02、dev-cluster、4〜6 MPI）
 

@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Adapted for Simkivo from the OpenFOAM tutorial incompressible/pisoFoam/LES/motorBike
+# (GPL-3.0, OpenCFD Ltd. and the OpenFOAM authors). Modified by Hiroshi Tanaka, December 2026.
 # motorBike transient DDES (long run) based on tutorials/incompressible/pisoFoam/LES/motorBike.
 #   1) snappyHexMesh + simpleFoam (initial field)  2) pimpleFoam DDES with adaptive time step
 #

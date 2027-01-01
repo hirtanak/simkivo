@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Adapted for Simkivo from the OpenFOAM tutorial multiphase/interFoam/RAS/motorBike
+# (GPL-3.0, OpenCFD Ltd. and the OpenFOAM authors). Modified by Hiroshi Tanaka, December 2026.
 # Water dumped on the motorBike: interFoam (VOF) with interface-adaptive refinement, based on
 # tutorials/multiphase/interFoam/RAS/motorBike. Writes free-surface frames for animation and
 # the force history on the bike/rider.
